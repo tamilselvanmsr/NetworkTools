@@ -6,6 +6,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructMsghdr
 import android.system.StructPollfd
+import android.util.Log
 import androidx.annotation.RequiresApi
 import io.github.tamilselvanmsr.networktools.core.lan.LinkLayer
 import io.github.tamilselvanmsr.networktools.core.net.Ip
@@ -117,7 +118,7 @@ private fun echoRequest(sequence: Int, ipv6: Boolean): ByteArray = ByteArray(40)
  * that target API 32 or later; that is why the "full" build targets 31.
  */
 object NeighbourTable {
-    fun read(): Map<String, String> = runCatching { netlink() }.getOrNull()?.takeIf { it.isNotEmpty() }
+    fun read(): Map<String, String> = runCatching { netlink() }.onFailure { Log.w("NetworkTools", "The kernel's neighbour table is out of reach", it) }.getOrNull()?.takeIf { it.isNotEmpty() }
         ?: runCatching { command() }.getOrNull()?.takeIf { it.isNotEmpty() }
         ?: runCatching { procFile() }.getOrDefault(emptyMap())
 

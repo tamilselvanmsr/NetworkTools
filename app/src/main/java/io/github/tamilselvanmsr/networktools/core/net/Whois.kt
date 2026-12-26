@@ -1,6 +1,8 @@
 package io.github.tamilselvanmsr.networktools.core.net
 
 object Whois {
+    private const val IANA = "whois.iana.org"
+
     data class Result(val server: String, val text: String)
 
     /** Starts at IANA and follows referrals to the registry and then the registrar. */
@@ -8,7 +10,7 @@ object Whois {
         val subject = TargetParser.hostOf(query)
         val results = mutableListOf<Result>()
         val visited = mutableSetOf<String>()
-        var server: String? = "whois.iana.org"
+        var server: String? = IANA
         while (server != null && visited.add(server) && results.size < 4) {
             val result = try {
                 Result(server, ask(server, subject, timeoutMs))
@@ -53,15 +55,20 @@ object Whois {
             "Expires" to listOf("Registry Expiry Date", "Registrar Registration Expiration Date", "paid-till", "expires"),
             "Status" to listOf("Domain Status", "status"),
         )
-        val lines = results.asReversed().flatMap { it.text.lines() }.mapNotNull { line ->
+        // IANA describes the whole top-level domain or address block, not the one that was asked about.
+        val lines = results.filter { it.server != IANA || results.size == 1 }.asReversed().flatMap { it.text.lines() }.mapNotNull { line ->
             val key = line.substringBefore(':', "").trim()
             val value = line.substringAfter(':', "").trim()
-            if (key.isEmpty() || value.isEmpty()) null else key to value
+            if (key.isEmpty() || value.isEmpty() || hidden.any { value.contains(it, ignoreCase = true) }) null else key to value
         }
         return wanted.mapNotNull { (label, keys) ->
-            keys.firstNotNullOfOrNull { key -> lines.firstOrNull { it.first.equals(key, ignoreCase = true) } }?.let { label to it.second.substringBefore(" http") }
+            keys.firstNotNullOfOrNull { key -> lines.firstOrNull { it.first.equals(key, ignoreCase = true) } }?.let { label to it.second.substringBefore(" http").replace(timeOfDay, "$1") }
         }
     }
+
+    /** What registries write in place of a private person's details. */
+    private val hidden = listOf("redacted", "data protected", "not disclosed")
+    private val timeOfDay = Regex("""^(\d{4}-\d\d-\d\d)[T ]\d\d:.*$""")
 }
 
 object WakeOnLan {

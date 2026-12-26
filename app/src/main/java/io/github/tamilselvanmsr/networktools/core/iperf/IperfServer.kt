@@ -23,6 +23,8 @@ class IperfServer(
     private val onReport: (IperfReport) -> Unit = {},
 ) : AutoCloseable {
     private val sockets = CopyOnWriteArrayList<AutoCloseable>()
+    private val streams = CopyOnWriteArrayList<Stream>()
+    private var workers = emptyList<Thread>()
 
     @Volatile
     private var closed = false
@@ -31,7 +33,8 @@ class IperfServer(
     override fun close() {
         closed = true
         if (::listener.isInitialized) listener.closeQuietly()
-        sockets.forEach { it.closeQuietly() }
+        streams.forEach { it.running = false }
+        sockets.forEach { it.wake() }
     }
 
     /** Serves one test after another until it is closed. */
@@ -56,8 +59,9 @@ class IperfServer(
                 if (closed) return
                 onEvent("Test with $peer failed: ${error.message}")
             } finally {
-                sockets.forEach { it.closeQuietly() }
-                sockets.clear()
+                release(sockets, streams, workers)
+                streams.clear()
+                workers = emptyList()
             }
             if (!closed) onEvent("Waiting for a client")
         }
@@ -87,7 +91,7 @@ class IperfServer(
         } else null
         output.state(Wire.CREATE_STREAMS)
         val byPeer = HashMap<SocketAddress, Stream>()
-        val streams = (0 until receiving + sending).map { index ->
+        streams += (0 until receiving + sending).map { index ->
             val id = Wire.streamId(index)
             if (datagrams != null) {
                 acceptUdp(datagrams, byPeer.keys).let { address -> Stream(id, index >= receiving, null, datagrams, address, blockSize).also { byPeer[address] = it } }
@@ -99,10 +103,11 @@ class IperfServer(
         output.state(Wire.TEST_RUNNING)
         onEvent("Testing with $peer")
 
-        val threads = streams.filter { it.sending || !udp }.map { stream ->
+        datagrams?.soTimeout = 500
+        workers = streams.filter { it.sending || !udp }.map { stream ->
             Thread({ runCatching { if (stream.sending) stream.send(rate) else stream.receiveTcp() } }, "iperf-server-${stream.id}")
         } + if (datagrams != null) listOf(Thread({ receiveAll(datagrams, byPeer) }, "iperf-server-udp")) else emptyList()
-        threads.forEach {
+        workers.forEach {
             it.isDaemon = true
             it.start()
         }
@@ -137,10 +142,15 @@ class IperfServer(
 
     /** All UDP streams share this socket and are told apart by the client's port. */
     private fun acceptUdp(socket: DatagramSocket, known: Set<SocketAddress>): SocketAddress {
-        socket.soTimeout = 10_000
+        socket.soTimeout = 500
+        val deadline = System.nanoTime() + 10_000_000_000L
         while (true) {
             val packet = DatagramPacket(ByteArray(2048), 2048)
-            socket.receive(packet)
+            try {
+                socket.receive(packet)
+            } catch (timeout: SocketTimeoutException) {
+                if (closed || System.nanoTime() > deadline) throw timeout else continue
+            }
             if (packet.socketAddress in known) continue
             socket.send(DatagramPacket(Wire.udpWelcome, Wire.udpWelcome.size, packet.socketAddress))
             return packet.socketAddress
@@ -151,7 +161,7 @@ class IperfServer(
         val buffer = ByteArray(65_536)
         val packet = DatagramPacket(buffer, buffer.size)
         try {
-            while (!closed) {
+            while (streams.values.any { it.running }) {
                 packet.length = buffer.size
                 try {
                     socket.receive(packet)

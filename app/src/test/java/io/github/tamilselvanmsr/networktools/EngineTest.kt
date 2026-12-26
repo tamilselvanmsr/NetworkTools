@@ -5,6 +5,12 @@ import io.github.tamilselvanmsr.networktools.core.iperf.IperfConfig
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfDirection
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfReport
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfServer
+import io.github.tamilselvanmsr.networktools.core.lan.LanScanner
+import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
+import io.github.tamilselvanmsr.networktools.core.lan.LinkLayer
+import io.github.tamilselvanmsr.networktools.core.net.Ip
+import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
+import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.core.scan.PortResult
 import io.github.tamilselvanmsr.networktools.core.scan.PortScanner
 import io.github.tamilselvanmsr.networktools.core.scan.PortState
@@ -12,6 +18,7 @@ import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import io.github.tamilselvanmsr.networktools.core.trace.ProbeReply
 import io.github.tamilselvanmsr.networktools.core.trace.TraceEngine
 import io.github.tamilselvanmsr.networktools.core.trace.Traceroute
+import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -119,7 +126,8 @@ class EngineTest {
     fun iperfClientAndServerAgree() {
         val port = freePort()
         val reports = CopyOnWriteArrayList<IperfReport>()
-        val server = IperfServer(port, onReport = { reports += it })
+        val events = CopyOnWriteArrayList<String>()
+        val server = IperfServer(port, onEvent = { events += it }, onReport = { reports += it })
         thread(isDaemon = true) { server.run() }
         Thread.sleep(300)
         server.use {
@@ -132,7 +140,33 @@ class EngineTest {
             assertEquals(8_000_000.0, udp.upload!!.bitsPerSecond, 1_500_000.0)
             assertEquals(0.0, udp.upload.lossPercent, 1.0)
         }
-        assertEquals(4, reports.size)
+        assertEquals("$events", 4, reports.size)
+        assertTrue("$events", events.none { "failed" in it })
         assertNotNull(reports[1].upload)
+    }
+
+    /** A block set aside for documentation, so nothing real is scanned. */
+    @Test
+    fun scansOffTheCallersThread() = runBlocking {
+        val caller = Thread.currentThread()
+        val threads = CopyOnWriteArrayList<Thread>()
+        val link = object : LinkLayer {
+            override suspend fun sweep(addresses: List<Int>, timeoutMs: Int, onReply: (address: Int, rttMs: Double, ttl: Int?) -> Unit) {
+                threads += Thread.currentThread()
+                addresses.firstOrNull { Ip.format(it) == "192.0.2.2" }?.let { onReply(it, 1.5, 64) }
+            }
+
+            override fun neighbours(): Map<String, String> {
+                threads += Thread.currentThread()
+                return mapOf("192.0.2.2" to "B8:27:EB:01:02:03", "198.51.100.1" to "B8:27:EB:04:05:06")
+            }
+        }
+        val target = LanTarget(Subnet.parse("192.0.2.0/29")!!, "192.0.2.1", null, emptyList())
+        val vendors = File("src/main/assets/oui.dat").inputStream().use { OuiDatabase.load(it) }
+        val found = LanScanner(target, link, vendors, aggressive = false).run()
+        assertTrue(threads.isNotEmpty() && caller !in threads)
+        assertEquals(listOf("192.0.2.1", "192.0.2.2"), found.map { it.ip })
+        assertEquals("B8:27:EB:01:02:03", found[1].mac)
+        assertTrue(found[1].vendor.orEmpty(), found[1].vendor.orEmpty().contains("Raspberry"))
     }
 }

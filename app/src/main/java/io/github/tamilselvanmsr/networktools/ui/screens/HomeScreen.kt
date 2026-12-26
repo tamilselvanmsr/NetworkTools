@@ -53,8 +53,10 @@ fun HomeScreen(open: Open) {
     val connection by network.changes().collectAsStateWithLifecycle(Connection())
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     LazyVerticalGrid(
+        // Outside the scrolling part, so nothing slides under the clock.
+        modifier = Modifier.padding(top = insets.calculateTopPadding()),
         columns = GridCells.Adaptive(160.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = insets.calculateTopPadding() + 12.dp, bottom = insets.calculateBottomPadding() + 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = insets.calculateBottomPadding() + 24.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

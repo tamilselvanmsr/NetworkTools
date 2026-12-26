@@ -184,6 +184,10 @@ class ProtocolTest {
         assertNull(Whois.referral("nothing here"))
         assertEquals("Google LLC", AsnLookup.tidy("GOOGLE - Google LLC, US"))
         assertNotNull(Whois.summary(listOf(Whois.Result("x", "Domain Name: EXAMPLE.COM\nCreation Date: 1995"))).firstOrNull { it.first == "Created" })
+        val summary = Whois.summary(listOf(Whois.Result("x", "Registrant Organization: REDACTED FOR PRIVACY\nCreation Date: 2007-10-09T18:20:50Z\nRegistrant Country: US")))
+        assertEquals(listOf("Country" to "US", "Created" to "2007-10-09"), summary)
+        val registry = Whois.Result("whois.iana.org", "domain: COM\norganisation: VeriSign Global Registry Services\ncreated: 1985-01-01")
+        assertEquals(listOf("Domain" to "EXAMPLE.COM"), Whois.summary(listOf(registry, Whois.Result("whois.verisign-grs.com", "Domain Name: EXAMPLE.COM"))))
     }
 
     @Test

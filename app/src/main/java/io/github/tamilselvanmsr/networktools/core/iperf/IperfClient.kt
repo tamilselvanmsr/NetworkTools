@@ -20,13 +20,17 @@ import org.json.JSONObject
 /** An iperf3 client that speaks the real protocol, so it works with any standard iperf3 server. */
 class IperfClient(private val config: IperfConfig, private val binder: NetBinder = NetBinder.Default, private val onInterval: (IperfInterval) -> Unit = {}) : AutoCloseable {
     private val sockets = CopyOnWriteArrayList<AutoCloseable>()
+    private val streams = CopyOnWriteArrayList<Stream>()
+    private var workers = emptyList<Thread>()
 
     @Volatile
     private var closed = false
 
+    /** Stops a running test. [run] then cleans up and returns with an error. */
     override fun close() {
         closed = true
-        sockets.forEach { it.closeQuietly() }
+        streams.forEach { it.running = false }
+        sockets.forEach { it.wake() }
     }
 
     private fun <T : AutoCloseable> track(socket: T): T {
@@ -43,7 +47,8 @@ class IperfClient(private val config: IperfConfig, private val binder: NetBinder
         } catch (error: SocketTimeoutException) {
             throw IOException("The iperf3 server at ${config.host}:${config.port} did not answer in time", error)
         } finally {
-            close()
+            closed = true
+            release(sockets, streams, workers)
         }
     }
 
@@ -57,7 +62,6 @@ class IperfClient(private val config: IperfConfig, private val binder: NetBinder
 
         val blockSize = if (config.blockSize > 0) config.blockSize else if (config.udp) 1400 else 131_072
         val rate = if (config.udp && config.bitsPerSecond == 0L) 10_000_000L else config.bitsPerSecond
-        val streams = mutableListOf<Stream>()
         var seconds = config.seconds.toDouble()
         var remote: JSONObject? = null
 
@@ -132,7 +136,7 @@ class IperfClient(private val config: IperfConfig, private val binder: NetBinder
 
     private fun transfer(control: Socket, streams: List<Stream>, rate: Long): Double {
         val failure = AtomicReference<Throwable>()
-        val threads = streams.map { stream ->
+        workers = streams.map { stream ->
             Thread({
                 try {
                     when {
@@ -146,7 +150,7 @@ class IperfClient(private val config: IperfConfig, private val binder: NetBinder
             }, "iperf-${stream.id}").apply { isDaemon = true }
         }
         val started = System.nanoTime()
-        threads.forEach { it.start() }
+        workers.forEach { it.start() }
         var previous = started
         var sentBefore = 0L
         var receivedBefore = 0L

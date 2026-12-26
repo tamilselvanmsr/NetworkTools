@@ -29,6 +29,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /** ICMP and the neighbour table need system calls that only the platform layer can make. */
@@ -101,7 +102,8 @@ class LanScanner(
         }
     }
 
-    suspend fun run(): List<LanDevice> = coroutineScope {
+    /** Safe to call from any thread. The work never runs on the caller's: Android refuses network calls on its main thread. */
+    suspend fun run(): List<LanDevice> = withContext(Dispatchers.IO) {
         val hosts = target.subnet.hosts().toList()
         update(target.selfIp, "This device")
         onProgress(LanProgress("Looking for devices", 0.02f))

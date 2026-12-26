@@ -3,7 +3,9 @@ package io.github.tamilselvanmsr.networktools.platform
 import android.app.Application
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.StrictMode
 import androidx.core.content.edit
+import io.github.tamilselvanmsr.networktools.BuildConfig
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -80,4 +82,10 @@ class Store(context: Context) {
 
 class NetworkToolsApp : Application() {
     val services: Services by lazy { Services(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // On top of Android's own rule, which refuses network calls on the main thread.
+        if (BuildConfig.DEBUG) StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder(StrictMode.getThreadPolicy()).detectDiskReads().detectDiskWrites().detectCustomSlowCalls().penaltyLog().build())
+    }
 }

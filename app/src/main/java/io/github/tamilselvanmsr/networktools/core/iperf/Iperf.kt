@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.core.iperf
 
+import io.github.tamilselvanmsr.networktools.core.net.closeQuietly
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
@@ -66,6 +67,29 @@ internal object Wire {
 
     /** iperf3 numbers its streams 1, 3, 4, 5... and refuses results that do not match. */
     fun streamId(index: Int): Int = if (index == 0) 1 else index + 2
+}
+
+/** Ends whatever a thread is doing with this socket. An open connection is only shut down: [release] closes it later. */
+internal fun AutoCloseable.wake() {
+    if (this is Socket && isConnected) {
+        runCatching { shutdownInput() }
+        runCatching { shutdownOutput() }
+    } else if (this !is DatagramSocket) {
+        closeQuietly()
+    }
+}
+
+/**
+ * Closes the sockets once nothing uses them any more. Closing one under a thread that is still sending lets the system
+ * give its handle to the next connection, and the leftover data then ends up in there.
+ */
+internal fun release(sockets: MutableList<AutoCloseable>, streams: List<Stream>, workers: List<Thread>) {
+    streams.forEach { it.running = false }
+    sockets.forEach { it.wake() }
+    val deadline = System.nanoTime() + 3_000_000_000L
+    workers.forEach { it.join(maxOf(1L, (deadline - System.nanoTime()) / 1_000_000)) }
+    sockets.forEach { it.closeQuietly() }
+    sockets.clear()
 }
 
 /** One data connection. The counters are read from other threads while the test runs. */
