@@ -1,5 +1,7 @@
 package io.github.tamilselvanmsr.networktools.core.lan
 
+import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
+import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.DnsClient
 import io.github.tamilselvanmsr.networktools.core.net.HttpProbe
 import io.github.tamilselvanmsr.networktools.core.net.Ip
@@ -8,18 +10,22 @@ import io.github.tamilselvanmsr.networktools.core.net.Mdns
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.net.NetBios
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
+import io.github.tamilselvanmsr.networktools.core.net.SmartHome
 import io.github.tamilselvanmsr.networktools.core.net.Smb
 import io.github.tamilselvanmsr.networktools.core.net.Snmp
 import io.github.tamilselvanmsr.networktools.core.net.Ssdp
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.core.net.WsDiscovery
 import io.github.tamilselvanmsr.networktools.core.net.openUdp
+import io.github.tamilselvanmsr.networktools.core.net.unescapeXml
 import io.github.tamilselvanmsr.networktools.core.scan.PortCatalog
 import io.github.tamilselvanmsr.networktools.core.scan.PortScanner
 import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import java.net.DatagramPacket
+import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,20 +38,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
+/** An address the kernel has matched to a MAC address. [confirmed] means it heard from it within the last seconds. */
+data class Neighbour(val ip: String, val mac: String, val confirmed: Boolean)
+
 /** ICMP and the neighbour table need system calls that only the platform layer can make. */
 interface LinkLayer {
     /** Pings every address at once and reports each reply as it arrives. */
     suspend fun sweep(addresses: List<Int>, timeoutMs: Int, onReply: (address: Int, rttMs: Double, ttl: Int?) -> Unit)
 
-    /** IP to MAC address for every neighbour the kernel has resolved. Empty where Android withholds it. */
-    fun neighbours(): Map<String, String>
+    /** IPv4 and IPv6 neighbours. Empty where Android withholds them. */
+    fun neighbours(): List<Neighbour>
+
+    /** Greets every IPv6 device at once and returns the link-local addresses that answer. Their MAC addresses land in [neighbours]. */
+    suspend fun greetIpv6(timeoutMs: Int): List<String> = emptyList()
 }
+
+/** What the phone knows about itself without asking anybody. */
+data class SelfInfo(val name: String = "", val maker: String = "", val modelCode: String = "", val os: String = "", val ipv6: List<String> = emptyList())
 
 data class LanTarget(
     val subnet: Subnet,
     val selfIp: String,
     val gateway: String?,
     val dnsServers: List<String>,
+    val self: SelfInfo = SelfInfo(),
 )
 
 data class LanProgress(val stage: String, val fraction: Float)
@@ -55,9 +71,11 @@ class LanScanner(
     private val target: LanTarget,
     private val link: LinkLayer,
     private val vendors: OuiDatabase,
+    private val models: ModelDatabase,
     private val aggressive: Boolean,
+    private val book: DeviceBook = DeviceBook(),
     private val binder: NetBinder = NetBinder.Default,
-    private val onProgress: (LanProgress) -> Unit = {},
+    private val report: (LanProgress) -> Unit = {},
     private val onDevices: (List<LanDevice>) -> Unit = {},
 ) {
     private val devices = ConcurrentHashMap<String, LanDevice>()
@@ -67,14 +85,24 @@ class LanScanner(
         val value = Ip.parseV4(ip) ?: return
         if (value !in target.subnet || value == target.subnet.network && target.subnet.prefix < 31 || value == target.subnet.broadcast && target.subnet.prefix < 31) return
         synchronized(devices) {
-            val before = devices[ip] ?: LanDevice(ip, isGateway = ip == target.gateway, isSelf = ip == target.selfIp)
+            val before = devices[ip] ?: LanDevice(ip, isGateway = ip == target.gateway, isSelf = ip == target.selfIp, remembered = book.find(ip, null)?.details)
             var after = change(before)
             if (foundBy != null) after = after.copy(foundBy = after.foundBy + foundBy)
-            if (after.mac != before.mac) after = after.copy(vendor = after.mac?.let { vendors.lookup(it) })
+            if (after.mac != before.mac) after = after.copy(vendor = after.mac?.let { vendors.lookup(it) }, remembered = book.find(ip, after.mac)?.details)
+            if (after.product == null && after != before) after = after.copy(product = after.identityTexts().firstNotNullOfOrNull { models.find(it) })
             if (after == before && devices.containsKey(ip)) return
             devices[ip] = DeviceClassifier.classify(after)
         }
         publish()
+    }
+
+    @Volatile
+    private var furthest = 0f
+
+    /** Stages overlap, and a bar that moves back looks broken. */
+    private fun onProgress(progress: LanProgress) {
+        furthest = maxOf(furthest, progress.fraction)
+        report(progress.copy(fraction = furthest))
     }
 
     @Volatile
@@ -92,30 +120,42 @@ class LanScanner(
         update(ip) { it.copy(mac = clean) }
     }
 
+    /** An old table entry may belong to a device that has left, so on its own it proves nothing. */
     private fun readNeighbours() {
-        for ((ip, mac) in link.neighbours()) {
-            val value = Ip.parseV4(ip) ?: continue
-            if (value in target.subnet && Mac.isUsable(mac)) {
-                update(ip, "ARP")
-                setMac(ip, mac)
+        val neighbours = link.neighbours().filter { Mac.isUsable(it.mac) }
+        for (neighbour in neighbours) {
+            val value = Ip.parseV4(neighbour.ip) ?: continue
+            if (value !in target.subnet) continue
+            if (neighbour.confirmed || devices.containsKey(neighbour.ip)) {
+                update(neighbour.ip, "ARP".takeIf { neighbour.confirmed })
+                setMac(neighbour.ip, neighbour.mac)
             }
         }
+        val byMac = neighbours.filter { it.ip.contains(':') }.groupBy({ Mac.normalize(it.mac) }, { it.ip })
+        for (device in devices.values.toList()) byMac[device.mac ?: continue]?.let { addIpv6(device.ip, it) }
+    }
+
+    private fun addIpv6(ip: String, addresses: Collection<String>) {
+        val clean = addresses.map { it.substringBefore('%') }.filter { AddressRanges.scopeOf(it) in listOf(AddressScope.PUBLIC, AddressScope.UNIQUE_LOCAL, AddressScope.LINK_LOCAL) }
+        if (clean.isNotEmpty()) update(ip) { it.copy(ipv6 = (it.ipv6 + clean).distinct().sortedBy { address -> address.startsWith("fe80") }) }
     }
 
     /** Safe to call from any thread. The work never runs on the caller's: Android refuses network calls on its main thread. */
     suspend fun run(): List<LanDevice> = withContext(Dispatchers.IO) {
         val hosts = target.subnet.hosts().toList()
-        update(target.selfIp, "This device")
+        val self = target.self
+        update(target.selfIp, "This device") { it.copy(apiName = self.name, apiMaker = self.maker, apiModel = self.modelCode, apiOs = self.os, product = models.lookup(self.modelCode), ipv6 = self.ipv6) }
         onProgress(LanProgress("Looking for devices", 0.02f))
 
-        val listening = if (aggressive) 9000L else 4500L
+        val listening = if (aggressive) 9000L else 6000L
         val alive = { isActive }
-        val announcements = listOf(
+        val announcements = mutableListOf(
             launch(io) {
                 Mdns.browse(listening, binder, alive) { result ->
                     for ((ip, services) in result.services.groupBy { it.address }) update(ip, "mDNS") { it.copy(services = services) }
                     for ((ip, name) in result.hostNames) update(ip, "mDNS") { it.copy(mdnsName = name) }
                     for ((ip, mac) in result.macs) if (devices[ip]?.mac == null) setMac(ip, mac)
+                    for ((ip, addresses) in result.ipv6) if (devices.containsKey(ip)) addIpv6(ip, addresses)
                 }
             },
             launch(io) {
@@ -134,8 +174,18 @@ class LanScanner(
         )
 
         sweep(hosts)
-        onProgress(LanProgress("Asking devices for their names", if (aggressive) 0.35f else 0.6f))
-        val identified = ConcurrentHashMap.newKeySet<String>()
+        announcements += launch(io) {
+            val everyone = if (hosts.size <= 1024) hosts else devices.keys.mapNotNull { Ip.parseV4(it) }
+            SmartHome.discover(listOf(InetAddress.getByName("255.255.255.255"), Ip.toInet(target.subnet.broadcast)), everyone.map(Ip::toInet), listening - 1000, binder) { found ->
+                update(found.address, found.brand) { device -> device.copy(smart = device.smart?.plus(found) ?: found) }
+                if (devices[found.address]?.mac == null) setMac(found.address, found.mac)
+            }
+        }
+        announcements += launch(io) {
+            link.greetIpv6(1500)
+            readNeighbours()
+        }
+        onProgress(LanProgress("Asking devices for their names", if (aggressive) 0.2f else 0.4f))
         identifyNew(identified).joinAll()
 
         if (aggressive) {
@@ -149,18 +199,26 @@ class LanScanner(
                     }
                 }.join()
             }
-            probePorts()
         }
+        probePorts(if (aggressive) 0.25f else 0.45f, 0.9f)
 
         onProgress(LanProgress("Waiting for slow devices", 0.92f))
         announcements.joinAll()
         readNeighbours()
         // mDNS and SSDP turn up sleeping devices that never answered the sweep.
         identifyNew(identified).joinAll()
+        probePorts(0.93f, 0.97f)
+        verifyAnnounced()
         publish(force = true)
         onProgress(LanProgress("Done", 1f))
         devices.values.sortedWith(compareBy(Ip.comparator) { it.ip })
     }
+
+    private val identified: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val probed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** The ports that every device was asked about. */
+    val checkedPorts: Set<Int> get() = PortCatalog.fingerprint.toSet()
 
     private suspend fun sweep(hosts: List<Int>) = coroutineScope {
         val passes = if (aggressive) 3 else 2
@@ -186,6 +244,8 @@ class LanScanner(
                 update(result.host, "TCP") { it.copy(rttMs = it.rttMs ?: result.rttMs) }
             }
         }
+        // The kernel needs a moment to hear back about addresses it already knew.
+        delay(300)
         readNeighbours()
     }
 
@@ -223,46 +283,110 @@ class LanScanner(
             }
         }
 
-    private suspend fun probePorts() = coroutineScope {
-        val hosts = devices.keys.filter { it != target.selfIp }.mapNotNull { Ip.parseV4(it) }.map(Ip::toInet)
+    /**
+     * Checks the most telling ports of every device. Aggressive scans go on to ports 1 to 10,000 and the well-known
+     * ones above, except where a firewall swallows every probe or the device is too small to take it.
+     */
+    private suspend fun probePorts(from: Float, to: Float) = coroutineScope {
+        val hosts = devices.keys.filter { probed.add(it) }.mapNotNull { Ip.parseV4(it) }.map(Ip::toInet)
         if (hosts.isEmpty()) return@coroutineScope
-        val total = hosts.size * PortCatalog.fingerprint.size
-        var finished = 0
-        PortScanner.multi(hosts, PortCatalog.fingerprint, connections = 400, timeoutMs = 1200, retries = 1, binder = binder) { result ->
-            finished++
-            if (finished % 50 == 0) onProgress(LanProgress("Checking ports on ${hosts.size} devices", 0.4f + 0.3f * finished / total))
-            if (result.state == PortState.OPEN) update(result.host) { device -> device.copy(ports = (device.ports + result).sortedBy { it.port }) }
+        val answers = ConcurrentHashMap<String, IntArray>()
+        fun progress(stage: String, share: Float) = onProgress(LanProgress(stage, from + (to - from) * share.coerceIn(0f, 1f)))
+
+        suspend fun check(addresses: List<InetAddress>, ports: IntArray, retries: Int, stage: String, start: Float, end: Float) {
+            if (addresses.isEmpty() || ports.isEmpty()) return
+            val total = addresses.size.toLong() * ports.size
+            var finished = 0L
+            PortScanner.multi(
+                addresses, ports, connections = if (aggressive) 400 else 256, timeoutMs = if (aggressive) 1200 else 700, retries = retries, binder = binder,
+                isDone = { address -> answers[address.hostAddress.orEmpty()]?.let { it[1] > 400 && it[1] > it[0] } == true },
+            ) { result ->
+                val tally = answers.getOrPut(result.host) { IntArray(2) }
+                tally[if (result.state == PortState.FILTERED) 1 else 0]++
+                if (++finished % 64 == 0L) progress(stage, start + (end - start) * finished / total)
+                if (result.state == PortState.OPEN) update(result.host) { device -> if (device.ports.any { it.port == result.port }) device else device.copy(ports = (device.ports + result).sortedBy { it.port }) }
+            }
         }
-        val open = devices.values.flatMap { device -> device.ports.map { device.ip to it } }
-        val identified = java.util.concurrent.atomic.AtomicInteger()
+
+        check(hosts, PortCatalog.fingerprint, if (aggressive) 1 else 0, "Checking ports on ${count(hosts.size)}", 0f, if (aggressive) 0.15f else 0.5f)
+        if (aggressive) {
+            val known = PortCatalog.fingerprint.toSet()
+            val (open, closed) = hosts.partition { host -> answers[host.hostAddress.orEmpty()]?.let { it[0] >= it[1] } == true && devices[host.hostAddress.orEmpty()]?.smart == null }
+            val reach = (120_000 / maxOf(1, open.size)).coerceIn(1024, 10_000)
+            val wide = ((1..reach).toSet() + PortCatalog.common.toSet() - known).sorted().toIntArray()
+            check(closed, PortCatalog.common.filterNot { it in known }.toIntArray(), 0, "Checking well-known ports", 0.15f, 0.25f)
+            check(open, wide, 0, "Checking ${"%,d".format(wide.size)} ports on ${count(open.size)}", 0.25f, 0.8f)
+        }
+        detect(hosts.mapNotNull { devices[it.hostAddress.orEmpty()] }) { progress("Identifying services", (if (aggressive) 0.8f else 0.5f) + (if (aggressive) 0.2f else 0.5f) * it) }
+        hosts.mapNotNull { devices[it.hostAddress.orEmpty()] }.map { device -> launch(io) { askInfoPage(device) } }.joinAll()
+    }
+
+    private fun count(devices: Int) = if (devices == 1) "1 device" else "$devices devices"
+
+    private suspend fun detect(targets: List<LanDevice>, onShare: (Float) -> Unit) = coroutineScope {
+        val open = targets.flatMap { device -> device.ports.filter { it.service == null }.map { device.ip to it } }
+        val done = AtomicInteger()
         open.map { (ip, result) ->
             launch(io) {
-                ServiceDetector.detect(ip, result.port, 2000, binder)?.let { service ->
+                ServiceDetector.detect(ip, result.port, if (aggressive) 2000 else 1500, binder)?.let { service ->
                     update(ip) { device -> device.copy(ports = device.ports.map { if (it.port == result.port) it.copy(service = service) else it }) }
                 }
-                onProgress(LanProgress("Identifying services", 0.7f + 0.2f * identified.incrementAndGet() / open.size))
+                onShare(done.incrementAndGet().toFloat() / open.size)
             }
         }.joinAll()
-        devices.values.map { device -> launch(io) { askInfoPage(device) } }.joinAll()
+    }
+
+    /** Announced services sit on any port, so those are checked one by one. */
+    private suspend fun verifyAnnounced() = coroutineScope {
+        val targets = devices.values.mapNotNull { device ->
+            val ports = device.services.filter { it.port > 0 && !it.isUdp }.map { it.port }.toSet() - device.ports.map { it.port }.toSet()
+            Ip.parseV4(device.ip)?.takeIf { ports.isNotEmpty() }?.let { Ip.toInet(it) to ports.toIntArray() }
+        }
+        targets.map { (address, ports) ->
+            launch(io) {
+                val missing = ports.toMutableSet()
+                // Small servers take one visitor at a time and may be between two of them.
+                repeat(2) { attempt ->
+                    if (missing.isEmpty()) return@launch
+                    if (attempt > 0) delay(1000)
+                    PortScanner.tcp(address, missing.toIntArray(), connections = 16, timeoutMs = 1500, binder = binder) { result ->
+                        if (result.state == PortState.OPEN) {
+                            missing -= result.port
+                            update(result.host) { it.copy(ports = (it.ports + result).sortedBy { port -> port.port }) }
+                        }
+                    }
+                }
+            }
+        }.joinAll()
+        detect(targets.mapNotNull { devices[it.first.hostAddress.orEmpty()] }) {}
     }
 
     /** Several product families describe themselves on a local page that needs no login. */
     private fun askInfoPage(device: LanDevice) {
         val open = device.ports.map { it.port }.toSet()
         fun json(port: Int, path: String): JSONObject? = runCatching { JSONObject(HttpProbe.fetch(device.ip, port, false, path, 2000, binder).body) }.getOrNull()
-        fun apply(name: String, model: String, mac: String) {
+        fun apply(name: String, model: String, mac: String, maker: String = "", os: String = "") {
             if (name.isEmpty() && model.isEmpty() && mac.isEmpty()) return
-            update(device.ip) { it.copy(apiName = name.ifEmpty { it.apiName }, apiModel = model.ifEmpty { it.apiModel }) }
+            update(device.ip) { it.copy(apiName = name.ifEmpty { it.apiName }, apiModel = model.ifEmpty { it.apiModel }, apiMaker = maker.ifEmpty { it.apiMaker }, apiOs = os.ifEmpty { it.apiOs }) }
             if (devices[device.ip]?.mac == null) setMac(device.ip, mac)
         }
         if (8008 in open) {
             json(8008, "/setup/eureka_info?params=name,device_info")?.let { info ->
                 val details = info.optJSONObject("device_info")
-                apply(info.optString("name"), listOf(details?.optString("manufacturer").orEmpty(), details?.optString("model_name").orEmpty()).filter { it.isNotEmpty() }.joinToString(" "), details?.optString("mac_address").orEmpty())
+                apply(info.optString("name"), details?.optString("model_name").orEmpty(), details?.optString("mac_address").orEmpty(), details?.optString("manufacturer").orEmpty())
             }
         }
         if (8001 in open) {
-            json(8001, "/api/v2/")?.optJSONObject("device")?.let { apply(it.optString("name"), "Samsung ${it.optString("modelName")}".trim(), it.optString("wifiMac")) }
+            json(8001, "/api/v2/")?.optJSONObject("device")?.let { apply(it.optString("name"), it.optString("modelName"), it.optString("wifiMac"), "Samsung", it.optString("OS")) }
+        }
+        if (8060 in open) {
+            runCatching { HttpProbe.fetch(device.ip, 8060, false, "/query/device-info", 2000, binder).body }.getOrNull()?.let { xml ->
+                fun tag(name: String) = Regex("<$name>(.*?)</$name>").find(xml)?.groupValues?.get(1)?.let(::unescapeXml).orEmpty()
+                apply(tag("user-device-name").ifEmpty { tag("friendly-device-name") }, tag("model-name"), tag("wifi-mac"), tag("vendor-name"), "Roku OS ${tag("software-version")}".trim())
+            }
+        }
+        if (80 in open && device.services.any { it.typeName == "wled" }) {
+            json(80, "/json/info")?.let { apply(it.optString("name"), "WLED ${it.optString("ver")}".trim(), it.optString("mac")) }
         }
         if (80 in open && (device.vendor.orEmpty().contains("Philips Lighting") || device.vendor.orEmpty().contains("Signify"))) {
             json(80, "/api/config")?.let { apply(it.optString("name"), it.optString("modelid"), it.optString("mac")) }

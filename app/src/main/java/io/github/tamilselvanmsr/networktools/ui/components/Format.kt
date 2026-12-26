@@ -22,6 +22,32 @@ fun bytesText(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+/** Bytes per second, as downloads show it. One byte is eight bits, so 80 Mbps are 10 MB/s. */
+fun byteRate(bytesPerSecond: Double): Pair<String, String> = when {
+    bytesPerSecond >= 1e9 -> decimals(bytesPerSecond / 1e9) to "GB/s"
+    bytesPerSecond >= 1e6 -> decimals(bytesPerSecond / 1e6) to "MB/s"
+    bytesPerSecond >= 1e3 -> String.format(Locale.US, "%.0f", bytesPerSecond / 1e3) to "KB/s"
+    else -> String.format(Locale.US, "%.0f", bytesPerSecond) to "B/s"
+}
+
+fun byteRateText(bytesPerSecond: Double): String = byteRate(bytesPerSecond).let { "${it.first} ${it.second}" }
+
+/** Always in megabytes, so that amounts can be compared. */
+fun megabytes(bytes: Double): String = String.format(Locale.US, if (bytes >= 1e8) "%,.0f" else if (bytes >= 1e6) "%,.1f" else "%.2f", bytes / 1e6)
+
+/** "just now", "12 min ago", "yesterday", then the date. */
+fun ago(time: Long, now: Long = System.currentTimeMillis()): String {
+    val minutes = (now - time) / 60_000
+    return when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 24 * 60 -> "${minutes / 60} h ago"
+        minutes < 48 * 60 -> "yesterday"
+        minutes < 14 * 24 * 60 -> "${minutes / (24 * 60)} days ago"
+        else -> "on ${date(time)}"
+    }
+}
+
 fun millis(value: Double): String = String.format(Locale.US, if (value >= 100) "%.0f" else if (value >= 1) "%.1f" else "%.2f", value)
 
 fun millisText(value: Double?): String = if (value == null) "–" else "${millis(value)} ms"

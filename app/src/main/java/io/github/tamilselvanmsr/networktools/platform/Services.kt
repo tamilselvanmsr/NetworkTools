@@ -6,6 +6,8 @@ import android.net.wifi.WifiManager
 import android.os.StrictMode
 import androidx.core.content.edit
 import io.github.tamilselvanmsr.networktools.BuildConfig
+import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
+import io.github.tamilselvanmsr.networktools.core.lan.ModelDatabase
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -27,6 +29,13 @@ class Services(private val context: Context) {
     /** Parsing the vendor list takes a moment, so it happens in the background on first use. */
     suspend fun vendors(): OuiDatabase = lock.withLock {
         database ?: withContext(Dispatchers.IO) { runCatching { context.assets.open("oui.dat").use(OuiDatabase::load) }.getOrDefault(OuiDatabase.Empty) }.also { database = it }
+    }
+
+    private var modelList: ModelDatabase? = null
+
+    /** Which phone a model code stands for. */
+    suspend fun models(): ModelDatabase = lock.withLock {
+        modelList ?: withContext(Dispatchers.IO) { runCatching { ModelDatabase(context.assets.open("models.dat").use { it.readBytes() }) }.getOrDefault(ModelDatabase.Empty) }.also { modelList = it }
     }
 
     /** Wi-Fi chips drop multicast to save power unless someone asks for it; discovery depends on multicast. */
@@ -59,10 +68,12 @@ class Store(context: Context) {
 
     fun setFlag(name: String, value: Boolean) = preferences.edit { putBoolean("flag.$name", value) }
 
-    /** Devices seen on a network before, so that newcomers stand out. */
-    fun known(place: String): Set<String> = preferences.getStringSet("known.$place", null)?.toSet().orEmpty()
+    /** The devices seen on a network, so that newcomers stand out and absent ones stay listed. */
+    fun book(place: String): DeviceBook = preferences.getString("book.$place", null)?.let(DeviceBook::parse) ?: DeviceBook()
 
-    fun setKnown(place: String, devices: Set<String>) = preferences.edit { putStringSet("known.$place", devices) }
+    fun setBook(place: String, book: DeviceBook) = preferences.edit { putString("book.$place", book.toJson()) }
+
+    fun forget(place: String) = preferences.edit { remove("book.$place") }
 
     fun speedHistory(): List<SpeedRecord> = runCatching {
         val array = JSONArray(preferences.getString("speed.history", "[]"))

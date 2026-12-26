@@ -23,12 +23,14 @@ object Ssdp {
     private const val GROUP = "239.255.255.250"
     private const val PORT = 1900
 
-    fun discover(durationMs: Long, binder: NetBinder = NetBinder.Default, isActive: () -> Boolean = { true }): Map<String, Map<String, String>> {
+    private val everything = listOf("ssdp:all", "upnp:rootdevice", "roku:ecp", "urn:dial-multiscreen-org:service:dial:1")
+
+    fun discover(durationMs: Long, binder: NetBinder = NetBinder.Default, isActive: () -> Boolean = { true }, targets: List<String> = everything): Map<String, Map<String, String>> {
         val replies = LinkedHashMap<String, Map<String, String>>()
         binder.openUdp(250).use { socket ->
             val group = InetAddress.getByName(GROUP)
             fun ask() {
-                for (target in listOf("ssdp:all", "upnp:rootdevice", "roku:ecp", "urn:dial-multiscreen-org:service:dial:1")) {
+                for (target in targets) {
                     val request = "M-SEARCH * HTTP/1.1\r\nHOST: $GROUP:$PORT\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: $target\r\n\r\n".toByteArray()
                     runCatching { socket.send(DatagramPacket(request, request.size, group, PORT)) }
                 }

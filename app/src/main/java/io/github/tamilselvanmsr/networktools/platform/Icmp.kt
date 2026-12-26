@@ -9,6 +9,7 @@ import android.system.StructPollfd
 import android.util.Log
 import androidx.annotation.RequiresApi
 import io.github.tamilselvanmsr.networktools.core.lan.LinkLayer
+import io.github.tamilselvanmsr.networktools.core.lan.Neighbour
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.core.ping.PingParser
@@ -52,7 +53,7 @@ private fun waitFor(fd: FileDescriptor, timeoutMs: Int): Int {
 }
 
 /** Pings through an unprivileged ICMP socket, and reads MAC addresses straight from the kernel. */
-class AndroidLinkLayer(private val network: Network?) : LinkLayer {
+class AndroidLinkLayer(private val network: Network?, private val interfaceName: String = "") : LinkLayer {
     override suspend fun sweep(addresses: List<Int>, timeoutMs: Int, onReply: (address: Int, rttMs: Double, ttl: Int?) -> Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
@@ -103,7 +104,40 @@ class AndroidLinkLayer(private val network: Network?) : LinkLayer {
         }
     }.getOrNull()
 
-    override fun neighbours(): Map<String, String> = NeighbourTable.read()
+    override fun neighbours(): List<Neighbour> = NeighbourTable.read()
+
+    override suspend fun greetIpv6(timeoutMs: Int): List<String> = withContext(Dispatchers.IO) {
+        val found = LinkedHashSet<String>()
+        runCatching {
+            val index = Os.if_nametoindex(interfaceName)
+            if (index == 0) return@runCatching
+            // ff02::1, which every IPv6 device on the link listens to.
+            val everyone = Inet6Address.getByAddress(null, ByteArray(16).also {
+                it[0] = 0xFF.toByte()
+                it[1] = 2
+                it[15] = 1
+            }, index)
+            Os.socket(OsConstants.AF_INET6, OsConstants.SOCK_DGRAM, OsConstants.IPPROTO_ICMPV6).useFd { fd ->
+                runCatching { network?.bindSocket(fd) }
+                val buffer = ByteBuffer.allocateDirect(1500)
+                repeat(2) { attempt ->
+                    val echo = echoRequest(attempt, ipv6 = true)
+                    Os.sendto(fd, echo, 0, echo.size, 0, everyone, 0)
+                    val deadline = System.nanoTime() + timeoutMs * 500_000L
+                    while (System.nanoTime() < deadline) {
+                        ensureActive()
+                        if (waitFor(fd, 50) and OsConstants.POLLIN == 0) continue
+                        buffer.clear()
+                        val from = InetSocketAddress(0)
+                        Os.recvfrom(fd, buffer, 0, from)
+                        from.address?.hostAddress?.let { found += it.substringBefore('%') }
+                    }
+                }
+            }
+        }
+        ensureActive()
+        found.toList()
+    }
 }
 
 private fun echoRequest(sequence: Int, ipv6: Boolean): ByteArray = ByteArray(40).also {
@@ -114,19 +148,21 @@ private fun echoRequest(sequence: Int, ipv6: Boolean): ByteArray = ByteArray(40)
 }
 
 /**
- * The kernel's list of link-layer neighbours (ARP). Android hides the usual files, and hides this too from apps
+ * The kernel's list of link-layer neighbours (ARP, and its IPv6 counterpart). Android hides the usual files, and hides this too from apps
  * that target API 32 or later; that is why the "full" build targets 31.
  */
 object NeighbourTable {
-    fun read(): Map<String, String> = runCatching { netlink() }.onFailure { Log.w("NetworkTools", "The kernel's neighbour table is out of reach", it) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    fun read(): List<Neighbour> = runCatching { netlink() }.onFailure { Log.w("NetworkTools", "The kernel's neighbour table is out of reach", it) }.getOrNull()?.takeIf { it.isNotEmpty() }
         ?: runCatching { command() }.getOrNull()?.takeIf { it.isNotEmpty() }
-        ?: runCatching { procFile() }.getOrDefault(emptyMap())
+        ?: runCatching { procFile() }.getOrDefault(emptyList())
 
-    private fun netlink(): Map<String, String> {
-        val result = LinkedHashMap<String, String>()
+    private fun netlink(): List<Neighbour> = dump(OsConstants.AF_INET) + runCatching { dump(OsConstants.AF_INET6) }.getOrDefault(emptyList())
+
+    private fun dump(family: Int): List<Neighbour> {
+        val result = mutableListOf<Neighbour>()
         Os.socket(Linux.AF_NETLINK, OsConstants.SOCK_DGRAM, Linux.NETLINK_ROUTE).useFd { fd ->
-            // RTM_GETNEIGH, as a dump of the whole IPv4 table.
-            val request = ByteBuffer.allocate(28).order(ByteOrder.nativeOrder()).putInt(28).putShort(30).putShort(0x301).putInt(1).putInt(0).put(OsConstants.AF_INET.toByte())
+            // RTM_GETNEIGH, as a dump of the whole table.
+            val request = ByteBuffer.allocate(28).order(ByteOrder.nativeOrder()).putInt(28).putShort(30).putShort(0x301).putInt(1).putInt(0).put(family.toByte())
             Os.write(fd, request.array(), 0, 28)
             val bytes = ByteArray(65_536)
             while (waitFor(fd, 1000) and OsConstants.POLLIN != 0) {
@@ -145,7 +181,7 @@ object NeighbourTable {
         return result
     }
 
-    private fun neighbour(bytes: ByteArray, data: ByteBuffer, start: Int, end: Int): Pair<String, String>? {
+    private fun neighbour(bytes: ByteArray, data: ByteBuffer, start: Int, end: Int): Neighbour? {
         val state = data.getShort(start + 24).toInt()
         // Skip entries that are still being resolved or that failed.
         if (state and (0x01 or 0x20) != 0) return null
@@ -156,23 +192,25 @@ object NeighbourTable {
             val length = data.getShort(offset).toInt() and 0xFFFF
             if (length < 4) break
             when (data.getShort(offset + 2).toInt()) {
-                1 -> if (length == 8) address = Ip.format(Ip.fromBytes(bytes, offset + 4))
+                1 -> if (length == 8) address = Ip.format(Ip.fromBytes(bytes, offset + 4)) else if (length == 20) address = InetAddress.getByAddress(bytes.copyOfRange(offset + 4, offset + 20)).hostAddress
                 2 -> if (length == 10) mac = Mac.format(bytes, offset + 4)
             }
             offset += (length + 3) and 3.inv()
         }
-        return if (address != null && mac != null && Mac.isUsable(mac)) address to mac else null
+        // Reachable or permanent, rather than merely known from earlier.
+        return if (address != null && mac != null && Mac.isUsable(mac)) Neighbour(address, mac, state and (0x02 or 0x80) != 0) else null
     }
 
-    private fun command(): Map<String, String> {
-        val process = ProcessBuilder("/system/bin/ip", "-4", "neigh", "show").redirectErrorStream(true).start()
+    private fun command(): List<Neighbour> {
+        val process = ProcessBuilder("/system/bin/ip", "neigh", "show").redirectErrorStream(true).start()
         return process.inputStream.bufferedReader().useLines { lines ->
-            lines.mapNotNull { Regex("""^(\S+) .*lladdr (\S+) (?!FAILED|INCOMPLETE)""").find(it) }.associate { it.groupValues[1] to it.groupValues[2].uppercase() }
+            lines.mapNotNull { Regex("""^(\S+) .*lladdr (\S+) .*?([A-Z]+)$""").find(it.trim()) }.filter { it.groupValues[3] != "FAILED" && it.groupValues[3] != "INCOMPLETE" }
+                .map { Neighbour(it.groupValues[1], it.groupValues[2].uppercase(), it.groupValues[3] == "REACHABLE" || it.groupValues[3] == "PERMANENT") }.toList()
         }
     }
 
-    private fun procFile(): Map<String, String> = java.io.File("/proc/net/arp").readLines().drop(1).map { it.split(Regex("\\s+")) }
-        .filter { it.size >= 4 && Mac.isUsable(it[3]) }.associate { it[0] to it[3].uppercase() }
+    private fun procFile(): List<Neighbour> = java.io.File("/proc/net/arp").readLines().drop(1).map { it.split(Regex("\\s+")) }
+        .filter { it.size >= 4 && Mac.isUsable(it[3]) }.map { Neighbour(it[0], it[3].uppercase(), true) }
 }
 
 enum class TraceMethod(val label: String) { ICMP("ICMP"), UDP("UDP") }

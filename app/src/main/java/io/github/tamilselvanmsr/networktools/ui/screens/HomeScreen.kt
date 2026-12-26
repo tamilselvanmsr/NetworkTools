@@ -1,110 +1,234 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CellTower
-import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.Lan
-import androidx.compose.material.icons.rounded.VpnKey
-import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.tamilselvanmsr.networktools.platform.Connection
+import io.github.tamilselvanmsr.networktools.core.net.Ip
+import io.github.tamilselvanmsr.networktools.core.net.ServiceHealth
+import io.github.tamilselvanmsr.networktools.core.net.WebService
 import io.github.tamilselvanmsr.networktools.platform.LinkKind
-import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.Open
+import io.github.tamilselvanmsr.networktools.ui.OverviewModel
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolGroup
+import io.github.tamilselvanmsr.networktools.ui.components.AddressGrid
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
-import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
-import io.github.tamilselvanmsr.networktools.ui.components.wifiLevel
+import io.github.tamilselvanmsr.networktools.ui.components.Legend
+import io.github.tamilselvanmsr.networktools.ui.components.Line
+import io.github.tamilselvanmsr.networktools.ui.components.LineChart
+import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.PathView
+import io.github.tamilselvanmsr.networktools.ui.components.Sparkline
+import io.github.tamilselvanmsr.networktools.ui.components.Tone
+import io.github.tamilselvanmsr.networktools.ui.components.byteRateText
+import io.github.tamilselvanmsr.networktools.ui.components.color
+import io.github.tamilselvanmsr.networktools.ui.components.millisText
+import io.github.tamilselvanmsr.networktools.ui.signalPercent
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 
+private enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), TOOLS("Tools", Icons.Rounded.Apps) }
+
 @Composable
-fun HomeScreen(open: Open) {
-    val network = (LocalContext.current.applicationContext as NetworkToolsApp).services.network
-    val connection by network.changes().collectAsStateWithLifecycle(Connection())
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
-    LazyVerticalGrid(
-        // Outside the scrolling part, so nothing slides under the clock.
-        modifier = Modifier.padding(top = insets.calculateTopPadding()),
-        columns = GridCells.Adaptive(160.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = insets.calculateBottomPadding() + 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        item(span = { GridItemSpan(maxLineSpan) }) { ConnectionCard(connection) { open(Tool.INFO, "") } }
-        for (group in ToolGroup.entries) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(group.title, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel) {
+    var tab by rememberSaveable { mutableStateOf(HomeTab.OVERVIEW) }
+    Scaffold(
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
+                HomeTab.entries.forEach { item -> NavigationBarItem(selected = tab == item, onClick = { tab = item }, icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.title) }) }
             }
-            items(Tool.entries.filter { it.group == group }) { tool -> ToolCard(tool) { open(tool, "") } }
+        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { padding ->
+        // The status bar's height stays outside the scrolling part, so nothing slides under the clock.
+        val insets = WindowInsets.safeDrawing.asPaddingValues()
+        Box(Modifier.fillMaxSize().padding(padding).padding(top = insets.calculateTopPadding()), contentAlignment = Alignment.TopCenter) {
+            when (tab) {
+                HomeTab.OVERVIEW -> OverviewPage(open, overview, lan)
+                HomeTab.TOOLS -> ToolsPage(open)
+            }
         }
     }
 }
 
 @Composable
-private fun ConnectionCard(connection: Connection, onClick: () -> Unit) {
-    val name = when {
-        connection.kind == LinkKind.WIFI -> connection.wifi?.ssid?.ifEmpty { null } ?: "Wi-Fi"
-        else -> connection.kind.label
-    }
-    val icon = when (connection.kind) {
-        LinkKind.WIFI -> Icons.Rounded.Wifi
-        LinkKind.MOBILE -> Icons.Rounded.CellTower
-        LinkKind.VPN -> Icons.Rounded.VpnKey
-        LinkKind.NONE -> Icons.Rounded.CloudOff
-        else -> Icons.Rounded.Lan
-    }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Connection details", onClick = onClick)) {
-        Column(Modifier.padding(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                IconTile(icon, active = connection.kind != LinkKind.NONE)
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val state = when {
-                        connection.kind == LinkKind.NONE -> "Join a network to begin"
-                        connection.captivePortal -> "Sign-in needed"
-                        connection.validated -> "Online"
-                        else -> "No internet"
+private fun OverviewPage(open: Open, overview: OverviewModel, lan: LanModel) {
+    LazyColumn(Modifier.fillMaxSize().widthIn(max = 640.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            val path = internetPath(overview, lan.entries.firstOrNull { it.device.isGateway }, open)
+            Panel { PathView(path.nodes, path.links) }
+        }
+        if (overview.connection.kind != LinkKind.NONE) item { ServicesPanel(overview.health) }
+        val wifi = overview.connection.wifi
+        val subnet = lan.subnet
+        if (wifi != null || subnet != null) item {
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (wifi != null) {
+                    val rssi = overview.signal.lastOrNull { it != null }?.toInt() ?: wifi.rssi
+                    DashCard("Wi-Fi signal", "${signalPercent(rssi)}%", "$rssi dBm · ${signalWord(rssi)}", Modifier.weight(1f), { open(Tool.WIFI, "") }) {
+                        Sparkline(overview.signal, -95.0..-35.0, OverviewModel.SAMPLES, "Signal strength over the last minute, now $rssi dBm", Modifier.weight(1f).heightIn(min = 72.dp))
                     }
-                    Text(listOf(state, connection.wifi?.generation.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                connection.wifi?.let { SignalBars(wifiLevel(it.rssi), "Signal ${it.rssi} dBm") }
+                if (subnet != null) {
+                    val online = lan.online
+                    val offline = lan.offline
+                    DashCard("Local network", "${online.size} online", if (offline.isEmpty()) "$subnet" else "${offline.size} offline · $subnet", Modifier.weight(1f), { open(Tool.LAN, "") }) {
+                        fun addresses(entries: List<LanEntry>) = entries.mapNotNull { Ip.parseV4(it.device.ip) }.toSet()
+                        AddressGrid(subnet, addresses(online), addresses(offline), subnet.address)
+                    }
+                }
             }
-            if (connection.ipv4.isNotEmpty() || connection.ipv6.isNotEmpty()) {
-                Spacer(Modifier.height(16.dp))
-                Text(connection.ipv4.ifEmpty { connection.ipv6.first().substringBefore('/') }, style = AppTheme.mono.copy(fontSize = 24.sp, lineHeight = 30.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val details = listOf(if (connection.gateway.isEmpty()) "" else "Gateway ${connection.gateway}", connection.subnet?.takeIf { connection.kind != LinkKind.MOBILE }?.let { "/${it.prefix}" }.orEmpty())
-                Text(details.filter { it.isNotEmpty() }.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (overview.connection.kind != LinkKind.NONE) item { TrafficPanel(overview) }
+    }
+}
+
+private fun signalWord(rssi: Int): String = when {
+    rssi >= -55 -> "excellent"
+    rssi >= -67 -> "good"
+    rssi >= -77 -> "fair"
+    else -> "weak"
+}
+
+@Composable
+private fun DashCard(title: String, value: String, detail: String, modifier: Modifier, onClick: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxHeight().clip(MaterialTheme.shapes.large).clickable(onClick = onClick), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(14.dp)) {
+            Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            content()
+        }
+    }
+}
+
+private fun ServiceHealth.State.tone(): Tone = when (this) {
+    ServiceHealth.State.CHECKING -> Tone.NEUTRAL
+    ServiceHealth.State.UP -> Tone.GOOD
+    ServiceHealth.State.SLOW -> Tone.WARNING
+    ServiceHealth.State.DOWN -> Tone.CRITICAL
+}
+
+@Composable
+private fun ServicesPanel(health: Map<WebService, ServiceHealth>) {
+    var chosen by remember { mutableStateOf<WebService?>(null) }
+    val waiting = ServiceHealth(ServiceHealth.State.CHECKING)
+    Panel(padding = PaddingValues(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            WebService.entries.forEach { service ->
+                val state = health[service] ?: waiting
+                Column(
+                    Modifier.weight(1f).clip(MaterialTheme.shapes.small).background(if (chosen == service) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable(onClickLabel = "Details") { chosen = service.takeIf { it != chosen } }.semantics { contentDescription = "${service.title}: ${state.state.label}" }.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(service.short, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Box(Modifier.size(8.dp).background(state.state.tone().color(), CircleShape))
+                }
             }
+        }
+        val service = chosen
+        val text = if (service != null) {
+            val state = health[service] ?: waiting
+            listOf(service.title, state.note.ifEmpty { state.state.label }, state.millis?.let { "answered in ${millisText(it)}" }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+        } else {
+            val states = WebService.entries.map { (health[it] ?: waiting).state }
+            val down = WebService.entries.filter { health[it]?.state == ServiceHealth.State.DOWN }
+            when {
+                states.any { it == ServiceHealth.State.CHECKING } -> "Checking the big web services"
+                down.size == states.size -> "None of the big web services can be reached"
+                down.isNotEmpty() -> "Not reachable: ${down.joinToString { it.title }}"
+                states.any { it == ServiceHealth.State.SLOW } -> "All reachable, some answer slowly"
+                else -> "All ${states.size} web services answer"
+            }
+        }
+        Text(text, Modifier.padding(start = 2.dp, top = 9.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun TrafficPanel(overview: OverviewModel) {
+    val samples = overview.traffic
+    // A full minute from the start: the empty part fills up from the right.
+    val empty = List(OverviewModel.SAMPLES - samples.size) { null }
+    val last = samples.lastOrNull()
+    Panel {
+        Text("Traffic of this phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Legend(
+            listOf("Download ${byteRateText(last?.received ?: 0.0)}" to AppTheme.signals.series1, "Upload ${byteRateText(last?.sent ?: 0.0)}" to AppTheme.signals.series2), Modifier.padding(top = 6.dp, bottom = 10.dp),
+        )
+        LineChart(
+            listOf(Line("Download", empty + samples.map { it.received }, AppTheme.signals.series1), Line("Upload", empty + samples.map { it.sent }, AppTheme.signals.series2)),
+            ::byteRateText, "Traffic over the last minute", height = 110.dp, missing = "–", atLeast = 10_000.0, showGaps = false, pointLabel = { "${OverviewModel.SAMPLES - 1 - it} s ago" },
+        )
+    }
+}
+
+/** Two columns on every phone, however narrow, and more where there is room. */
+private object ToolColumns : GridCells {
+    override fun Density.calculateCrossAxisCellSizes(availableSize: Int, spacing: Int): List<Int> {
+        val columns = maxOf(2, (availableSize + spacing) / (170.dp.roundToPx() + spacing))
+        val width = (availableSize - spacing * (columns - 1)) / columns
+        return List(columns) { width }
+    }
+}
+
+@Composable
+private fun ToolsPage(open: Open) {
+    LazyVerticalGrid(
+        ToolColumns, Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        for (group in ToolGroup.entries) {
+            item(span = { GridItemSpan(maxLineSpan) }) { Text(group.title, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            items(Tool.entries.filter { it.group == group }) { tool -> ToolCard(tool) { open(tool, "") } }
         }
     }
 }
@@ -112,10 +236,10 @@ private fun ConnectionCard(connection: Connection, onClick: () -> Unit) {
 @Composable
 private fun ToolCard(tool: Tool, onClick: () -> Unit) {
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClick = onClick)) {
-        Column(Modifier.heightIn(min = 124.dp).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.heightIn(min = 120.dp).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
             IconTile(tool.icon)
             Column(Modifier.padding(top = 12.dp)) {
-                Text(tool.title, style = MaterialTheme.typography.titleSmall)
+                Text(tool.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(tool.summary, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

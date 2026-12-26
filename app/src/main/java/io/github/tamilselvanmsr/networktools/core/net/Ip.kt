@@ -56,14 +56,7 @@ object Ip {
     }
 
     /** Public addresses are the only ones worth sending to a geolocation service. */
-    fun isPublic(text: String): Boolean {
-        val address = runCatching { if (isLiteral(text)) InetAddress.getByName(text.substringBefore('%')) else null }.getOrNull() ?: return false
-        if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress || address.isMulticastAddress || address.isAnyLocalAddress) return false
-        val v4 = fromInet(address) ?: return (address.address[0].toInt() and 0xFE) != 0xFC
-        val first = v4 ushr 24
-        val second = v4 ushr 16 and 0xFF
-        return !(first == 100 && second in 64..127) && first != 0 && first < 224
-    }
+    fun isPublic(text: String): Boolean = AddressRanges.scopeOf(text) == AddressScope.PUBLIC
 }
 
 data class Subnet(val address: Int, val prefix: Int) {

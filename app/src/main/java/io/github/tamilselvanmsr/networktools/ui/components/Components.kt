@@ -79,6 +79,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 
@@ -138,7 +139,7 @@ fun Context.shareText(subject: String, text: String) {
 /** One fact. Press and hold copies it. Draws nothing when there is no value, so callers can list everything. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Fact(label: String, value: String?, mono: Boolean = false) {
+fun Fact(label: String, value: String?, mono: Boolean = false, content: (@Composable () -> Unit)? = null) {
     if (value.isNullOrBlank()) return
     val context = LocalContext.current
     Row(
@@ -146,7 +147,11 @@ fun Fact(label: String, value: String?, mono: Boolean = false) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(label, Modifier.widthIn(min = 96.dp, max = 132.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+        if (content != null) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { content() }
+        } else {
+            Text(value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+        }
     }
 }
 
@@ -316,12 +321,12 @@ fun EmptyState(icon: ImageVector, title: String, text: String) {
 }
 
 @Composable
-fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, active: Boolean = false) {
+fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, active: Boolean = false, size: Dp = 40.dp, dimmed: Boolean = false) {
     Box(
-        modifier.size(40.dp).background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)),
+        modifier.size(size).background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = if (dimmed) MaterialTheme.colorScheme.outline else if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(size * 0.55f))
     }
 }
 

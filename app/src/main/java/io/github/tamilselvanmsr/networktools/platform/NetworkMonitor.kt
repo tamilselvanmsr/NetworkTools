@@ -10,7 +10,9 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.provider.Settings
 import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
+import io.github.tamilselvanmsr.networktools.core.lan.SelfInfo
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
@@ -69,7 +71,16 @@ data class Connection(
 
 data class InterfaceInfo(val name: String, val addresses: List<String>, val mtu: Int, val up: Boolean, val loopback: Boolean, val pointToPoint: Boolean)
 
+/** A local network and the way to pin sockets to it. */
+class Lan(val target: LanTarget, val network: Network?, interfaceName: String) {
+    val link = AndroidLinkLayer(network, interfaceName)
+    val binder = AndroidBinder(network)
+
+    operator fun contains(address: String): Boolean = Ip.parseV4(address)?.let { it in target.subnet } == true
+}
+
 class NetworkMonitor(context: Context) {
+    private val resolver = context.contentResolver
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
 
@@ -103,20 +114,32 @@ class NetworkMonitor(context: Context) {
         } == true
     }
 
+    /** The network that apps use when they do not choose one. */
+    fun defaultNetwork(): Network? = connectivity.activeNetwork
+
+    /** The Wi-Fi or Ethernet connection, whichever connection the internet goes through. */
+    fun lanConnection(): Connection? = lanNetwork()?.let(::describe)?.takeIf { it.subnet != null }
+
     /** What a LAN scan should cover: the Wi-Fi or Ethernet network, or this phone's own hotspot. */
-    fun lanTarget(): Pair<LanTarget, Network?>? {
+    fun lanTarget(): Lan? {
         val network = lanNetwork()
         network?.let(::describe)?.let { link ->
-            link.subnet?.let { return LanTarget(it, link.ipv4, link.gateway.ifEmpty { null }, link.dns) to network }
+            link.subnet?.let { return Lan(LanTarget(it, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6)), network, link.interfaceName) }
         }
         for (candidate in networkInterfaces()) {
             if (!candidate.isUp || candidate.isLoopback || candidate.isPointToPoint || mobileNames.any { candidate.name.startsWith(it) }) continue
             val address = candidate.interfaceAddresses.firstOrNull { it.address is Inet4Address && it.address.isSiteLocalAddress } ?: continue
             val value = Ip.fromInet(address.address) ?: continue
-            return LanTarget(Subnet(value, address.networkPrefixLength.toInt()), Ip.format(value), null, emptyList()) to null
+            val ipv6 = candidate.interfaceAddresses.filter { it.address !is Inet4Address }.map { it.address.hostAddress.orEmpty() }
+            return Lan(LanTarget(Subnet(value, address.networkPrefixLength.toInt()), Ip.format(value), null, emptyList(), self(ipv6)), null, candidate.name)
         }
         return null
     }
+
+    private fun self(ipv6: List<String>) = SelfInfo(phoneName, Build.MANUFACTURER.replaceFirstChar(Char::uppercase), Build.MODEL, "Android ${Build.VERSION.RELEASE}", ipv6.map { it.substringBefore('/').substringBefore('%') })
+
+    /** The name its owner gave this phone, as other devices see it over Bluetooth and Wi-Fi Direct. */
+    val phoneName: String by lazy { runCatching { Settings.Global.getString(resolver, Settings.Global.DEVICE_NAME) }.getOrNull().orEmpty() }
 
     fun dnsServer(): String = active().dns.firstOrNull { Ip.parseV4(it) != null } ?: active().dns.firstOrNull() ?: "1.1.1.1"
 

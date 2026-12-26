@@ -1,8 +1,14 @@
 package io.github.tamilselvanmsr.networktools
 
+import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
+import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
+import io.github.tamilselvanmsr.networktools.core.net.Nat
+import io.github.tamilselvanmsr.networktools.core.net.NatKind
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
+import io.github.tamilselvanmsr.networktools.core.net.PublicAddressClient
+import io.github.tamilselvanmsr.networktools.core.net.RouterWan
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.core.net.TargetParser
 import io.github.tamilselvanmsr.networktools.core.net.WakeOnLan
@@ -92,5 +98,55 @@ class AddressTest {
         assertEquals("Raspberry Pi Foundation", database.lookup("B8:27:EB:12:34:56"))
         assertTrue(database.lookup("3C:5A:B4:00:00:00")!!.contains("Google"))
         assertNull(database.lookup("02:00:00:00:00:01"))
+    }
+
+    @Test
+    fun addressScopes() {
+        val expected = mapOf(
+            "192.168.1.50" to AddressScope.PRIVATE, "10.255.0.1" to AddressScope.PRIVATE, "172.31.9.9" to AddressScope.PRIVATE, "172.32.0.1" to AddressScope.PUBLIC,
+            "100.64.0.1" to AddressScope.CGNAT, "100.127.255.255" to AddressScope.CGNAT, "100.128.0.1" to AddressScope.PUBLIC, "8.8.8.8" to AddressScope.PUBLIC, "127.0.0.1" to AddressScope.LOOPBACK,
+            "169.254.3.4" to AddressScope.LINK_LOCAL, "224.0.0.251" to AddressScope.MULTICAST, "255.255.255.255" to AddressScope.BROADCAST, "240.0.0.1" to AddressScope.RESERVED,
+            "2606:4700:4700::1111" to AddressScope.PUBLIC, "fe80::1%wlan0" to AddressScope.LINK_LOCAL, "fd12::1/64" to AddressScope.UNIQUE_LOCAL, "::1" to AddressScope.LOOPBACK, "2001:db8::1" to AddressScope.DOCUMENTATION, "ff02::1" to AddressScope.MULTICAST,
+        )
+        for ((address, scope) in expected) assertEquals(address, scope, AddressRanges.scopeOf(address))
+        for (text in listOf("example.com", "", "1.2.3")) assertNull(text, AddressRanges.scopeOf(text))
+        assertEquals("192.168.0.0/16", AddressRanges.of("192.168.1.1")?.block)
+        assertNull(AddressRanges.of("8.8.8.8"))
+        val shared = AddressRanges.of("100.64.0.1")!!
+        assertEquals(listOf("100.64.0.0", "100.127.255.255", "4194304"), listOf(shared.first, shared.last, shared.size.toString()))
+    }
+
+    @Test
+    fun scopesOfWholeBlocks() {
+        fun scope(block: String) = AddressRanges.scopeOf(Subnet.parse(block)!!)
+        assertEquals(AddressScope.PRIVATE, scope("10.0.0.0/22"))
+        assertEquals(AddressScope.CGNAT, scope("100.64.0.0/10"))
+        assertEquals(AddressScope.PUBLIC, scope("8.8.8.0/24"))
+        assertNull("from private into public", scope("192.168.0.0/15"))
+        assertNull("everything", scope("0.0.0.0/0"))
+        assertNull("private and more", scope("172.0.0.0/8"))
+    }
+
+    @Test
+    fun natKinds() {
+        val home = "192.168.1.5"
+        val public = "122.164.10.20"
+        assertEquals(NatKind.NONE, Nat.classify(public, public, null, emptyList(), mobile = false))
+        assertEquals(NatKind.ROUTER, Nat.classify(home, public, public, listOf("100.64.0.1"), mobile = false))
+        assertEquals(NatKind.CGNAT, Nat.classify(home, public, "100.72.3.4", emptyList(), mobile = false))
+        assertEquals(NatKind.DOUBLE, Nat.classify(home, public, "192.168.0.7", emptyList(), mobile = false))
+        assertEquals(NatKind.CGNAT, Nat.classify(home, public, null, listOf("100.64.0.1", "182.79.1.1"), mobile = false))
+        assertEquals(NatKind.UNKNOWN, Nat.classify(home, public, null, listOf("10.1.1.1"), mobile = false))
+        assertEquals(NatKind.MOBILE, Nat.classify("10.120.1.1", public, null, emptyList(), mobile = true))
+        assertEquals("122.164.10.20", PublicAddressClient.parse("fl=1\nh=1.1.1.1\nip=122.164.10.20\nloc=IN\n"))
+        assertEquals("122.164.10.20", PublicAddressClient.parse("122.164.10.20\n"))
+    }
+
+    @Test
+    fun routersTellTheirOutsideAddress() {
+        assertEquals("100.72.3.4", RouterWan.parseNatPmp(byteArrayOf(0, 128.toByte(), 0, 0, 0, 0, 0, 9, 100, 72, 3, 4), 12))
+        assertNull(RouterWan.parseNatPmp(byteArrayOf(0, 128.toByte(), 0, 3, 0, 0, 0, 9, 0, 0, 0, 0), 12))
+        val xml = "<service><serviceType>urn:schemas-upnp-org:service:Layer3Forwarding:1</serviceType><controlURL>/l3</controlURL></service><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>\n<controlURL>/ctl/IPConn</controlURL></service>"
+        assertEquals(listOf("urn:schemas-upnp-org:service:WANIPConnection:1" to "/ctl/IPConn"), RouterWan.controlPoints(xml))
     }
 }

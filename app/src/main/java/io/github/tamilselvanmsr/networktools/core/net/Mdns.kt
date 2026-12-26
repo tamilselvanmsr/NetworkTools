@@ -15,9 +15,15 @@ data class MdnsService(
 ) {
     /** "Living Room TV", without the service type and the DNS escapes. */
     val label: String get() = instance.removeSuffix(".$type").removeSuffix(".").replace("\\.", ".").replace("\\\\", "\\")
+
+    /** "homedroid", for the type "_homedroid._tcp.local". */
+    val typeName: String get() = type.substringBefore("._").removePrefix("_")
+
+    val isUdp: Boolean get() = type.contains("._udp")
 }
 
-data class MdnsResult(val services: List<MdnsService>, val hostNames: Map<String, String>, val macs: Map<String, String>)
+/** Everything is keyed by IPv4 address. [ipv6] holds the other addresses that the same host name has. */
+data class MdnsResult(val services: List<MdnsService>, val hostNames: Map<String, String>, val macs: Map<String, String>, val ipv6: Map<String, Set<String>> = emptyMap())
 
 /** Multicast DNS / DNS-SD browser (Bonjour, Avahi, Chromecast, AirPlay, printers, HomeKit, Matter...). */
 object Mdns {
@@ -31,7 +37,7 @@ object Mdns {
         "_ipp._tcp", "_ipps._tcp", "_printer._tcp", "_pdl-datastream._tcp", "_scanner._tcp", "_uscan._tcp", "_spotify-connect._tcp", "_sonos._tcp",
         "_androidtvremote2._tcp", "_amzn-wplay._tcp", "_amzn-alexa._tcp", "_hue._tcp", "_esphomelib._tcp", "_shelly._tcp", "_miio._udp", "_mqtt._tcp",
         "_matter._tcp", "_matterc._udp", "_meshcop._udp", "_home-assistant._tcp", "_plexmediasvr._tcp", "_rtsp._tcp", "_axis-video._tcp", "_nvstream._tcp",
-        "_adb-tls-connect._tcp", "_adb._tcp", "_sleep-proxy._udp", "_wled._tcp", "_tuya._tcp", "_viziocast._tcp", "_roku-rcp._tcp", "_philipstv_rpc._tcp",
+        "_adb-tls-connect._tcp", "_adb._tcp", "_FC9F5ED42C8A._tcp", "_homedroid._tcp", "_ewelink._tcp", "_dyson_mqtt._tcp", "_touch-able._tcp", "_daap._tcp", "_ftp._tcp", "_webdav._tcp", "_octoprint._tcp", "_sleep-proxy._udp", "_wled._tcp", "_tuya._tcp", "_viziocast._tcp", "_roku-rcp._tcp", "_philipstv_rpc._tcp",
     )
 
     /** Listens for [durationMs], asking again about every service type and instance it hears of. */
@@ -79,7 +85,11 @@ object Mdns {
                                 next += record.target to DnsType.SRV.code
                                 next += record.target to DnsType.TXT.code
                             }
-                        DnsType.SRV.code -> if (!state.hasAddress(record.target)) next += record.target to DnsType.A.code
+                        DnsType.SRV.code -> {
+                            if (!state.hasAddress(record.target)) next += record.target to DnsType.A.code
+                            next += record.target to DnsType.AAAA.code
+                        }
+                        DnsType.A.code -> next += record.name to DnsType.AAAA.code
                     }
                 }
                 ask(next)
@@ -112,6 +122,7 @@ object Mdns {
 
         private val instances = LinkedHashMap<String, Instance>()
         private val addresses = HashMap<String, MutableSet<String>>()
+        private val addresses6 = HashMap<String, MutableSet<String>>()
         private val sources = HashMap<String, String>()
         private val eui = HashMap<String, String>()
 
@@ -145,8 +156,10 @@ object Mdns {
                         addresses.getOrPut(key) { linkedSetOf() } += record.data
                         sources[source] = record.name
                     }
-                    DnsType.AAAA.code -> runCatching { InetAddress.getByName(record.data).address }.getOrNull()
-                        ?.let { Mac.fromEui64(it) }?.let { eui[source] = it }
+                    DnsType.AAAA.code -> runCatching { InetAddress.getByName(record.data) }.getOrNull()?.let { address ->
+                        addresses6.getOrPut(key) { linkedSetOf() } += address.hostAddress.orEmpty().substringBefore('%')
+                        Mac.fromEui64(address.address)?.let { eui[source] = it }
+                    }
                 }
             }
         }
@@ -161,9 +174,11 @@ object Mdns {
             }
             val hostNames = HashMap<String, String>()
             for ((host, list) in addresses) for (address in list) hostNames[address] = sources.values.firstOrNull { it.equals(host, ignoreCase = true) } ?: host
+            val ipv6 = HashMap<String, Set<String>>()
+            for ((host, list) in addresses) addresses6[host]?.let { others -> for (address in list) ipv6[address] = ipv6[address].orEmpty() + others }
             val macs = HashMap(eui)
             for (service in services) macFrom(service)?.let { macs[service.address] = it }
-            return MdnsResult(services, hostNames.mapValues { it.value.trimEnd('.').removeSuffix(".local") }, macs)
+            return MdnsResult(services, hostNames.mapValues { it.value.trimEnd('.').removeSuffix(".local") }, macs, ipv6)
         }
 
         /** Some services publish the hardware address, which is the only source of it on newer Android versions. */

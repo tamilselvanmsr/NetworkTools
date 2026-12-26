@@ -48,6 +48,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RangeBar
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
+import io.github.tamilselvanmsr.networktools.ui.components.ScopeTag
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
@@ -187,7 +188,10 @@ private fun HopRow(hop: Hop, scale: Double, onClick: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(hop.address ?: "No reply", Modifier.weight(1f), style = AppTheme.mono, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (hop.address == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                if (hop.address != null) Text(millisText(hop.average), style = MaterialTheme.typography.titleSmall)
+                hop.address?.let { address ->
+                    ScopeTag(address)
+                    Text(millisText(hop.average), style = MaterialTheme.typography.titleSmall)
+                }
             }
             if (hop.name.isNotEmpty()) Text(hop.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val owner = listOf(hop.asn?.let { "AS${it.number} ${it.owner}" }.orEmpty(), hop.location).filter { it.isNotEmpty() }.joinToString("  ·  ")

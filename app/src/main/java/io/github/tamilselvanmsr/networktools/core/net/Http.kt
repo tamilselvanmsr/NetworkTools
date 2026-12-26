@@ -138,7 +138,7 @@ object Tls {
 }
 
 object HttpProbe {
-    /** A bare HTTP/1.1 GET that works with odd embedded servers and can be pinned to a network. */
+    /** A bare HTTP/1.1 request that works with odd embedded servers and can be pinned to a network. */
     fun fetch(
         host: String,
         port: Int,
@@ -148,6 +148,9 @@ object HttpProbe {
         binder: NetBinder = NetBinder.Default,
         maxBytes: Int = 64 * 1024,
         hostHeader: String = host,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        content: ByteArray = ByteArray(0),
     ): HttpReply {
         val raw = Socket()
         try {
@@ -159,7 +162,12 @@ object HttpProbe {
             val suffix = if (port == (if (tls) 443 else 80)) "" else ":$port"
             val name = if (hostHeader.contains(':')) "[$hostHeader]" else hostHeader
             socket.getOutputStream().write(
-                "GET $path HTTP/1.1\r\nHost: $name$suffix\r\nUser-Agent: Mozilla/5.0 (Android) NetworkTools\r\nAccept: */*\r\nConnection: close\r\n\r\n".toByteArray(),
+                buildString {
+                    append("$method $path HTTP/1.1\r\nHost: $name$suffix\r\nUser-Agent: Mozilla/5.0 (Android) NetworkTools\r\nAccept: */*\r\nConnection: close\r\n")
+                    for ((key, value) in headers) append("$key: $value\r\n")
+                    if (content.isNotEmpty()) append("Content-Length: ${content.size}\r\n")
+                    append("\r\n")
+                }.toByteArray() + content,
             )
             socket.getOutputStream().flush()
             return parse(readLimited(socket.getInputStream(), maxBytes), info)

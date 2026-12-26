@@ -19,7 +19,7 @@ import sys
 
 SUFFIXES = re.compile(
     r"[,.]?\s+(incorporated|inc|corporation|corp|company|co|limited|ltd|llc|l\.l\.c|gmbh|"
-    r"s\.a|sa|ag|ab|b\.v|bv|pty|plc|s\.r\.l|srl|s\.p\.a|spa|kg|oy|a/s|as)\.?$",
+    r"s\.a|sa|ag|ab|b\.v|bv|pty|plc|private|pvt|s\.r\.l|srl|s\.p\.a|spa|kg|oy|a/s|as)\.?$",
     re.IGNORECASE,
 )
 

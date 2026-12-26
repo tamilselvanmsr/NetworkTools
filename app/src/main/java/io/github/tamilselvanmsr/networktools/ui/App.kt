@@ -40,7 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.screens.CellScreen
@@ -49,6 +52,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.DnsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.InfoScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.IperfScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.LanModel
 import io.github.tamilselvanmsr.networktools.ui.screens.LanScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PingScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PortsScreen
@@ -104,6 +108,19 @@ fun App() {
     val back = { if (stack.size > 1) stack = stack.dropLast(1) }
     BackHandler(enabled = stack.size > 1, onBack = back)
     val holder = rememberSaveableStateHolder()
+    val overview: OverviewModel = viewModel()
+    val lan: LanModel = viewModel()
+    val shown = stack.last().tool
+    // Both only work while a page that shows them is in front, and stop with the app.
+    LifecycleStartEffect(shown, overview) {
+        val job = if (shown == Tool.HOME || shown == Tool.DEVICE || shown == Tool.INFO) lifecycleScope.launch { overview.watch(dashboard = shown == Tool.HOME) } else null
+        onStopOrDispose { job?.cancel() }
+    }
+    val local = shown == Tool.HOME || shown == Tool.LAN || shown == Tool.DEVICE
+    LifecycleStartEffect(local, lan) {
+        val job = if (local) lifecycleScope.launch { lan.watch() } else null
+        onStopOrDispose { job?.cancel() }
+    }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         AnimatedContent(
             targetState = stack.last(),
@@ -116,9 +133,9 @@ fun App() {
         ) { entry ->
             holder.SaveableStateProvider(entry.id) {
                 when (entry.tool) {
-                    Tool.HOME -> HomeScreen(open)
-                    Tool.LAN -> LanScreen(back, open)
-                    Tool.DEVICE -> DeviceScreen(entry.argument, back, open)
+                    Tool.HOME -> HomeScreen(open, overview, lan)
+                    Tool.LAN -> LanScreen(back, open, lan)
+                    Tool.DEVICE -> DeviceScreen(entry.argument, back, open, lan, overview)
                     Tool.PORTS -> PortsScreen(entry, back)
                     Tool.WIFI -> WifiScreen(back)
                     Tool.CELLS -> CellScreen(back)
@@ -126,7 +143,7 @@ fun App() {
                     Tool.TRACE -> TraceScreen(entry, back, open)
                     Tool.SPEED -> SpeedScreen(back)
                     Tool.IPERF -> IperfScreen(back)
-                    Tool.INFO -> InfoScreen(back, open)
+                    Tool.INFO -> InfoScreen(back, open, overview)
                     Tool.DNS -> DnsScreen(entry, back)
                     Tool.WHOIS -> WhoisScreen(entry, back)
                     Tool.WEB -> WebScreen(entry, back)

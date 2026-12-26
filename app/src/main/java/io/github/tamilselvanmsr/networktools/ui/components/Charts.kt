@@ -1,18 +1,31 @@
 package io.github.tamilselvanmsr.networktools.ui.components
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -32,6 +45,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiBand
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiChannel
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiNetwork
@@ -65,6 +79,10 @@ fun LineChart(
     height: Dp = 150.dp,
     fromZero: Boolean = true,
     missing: String = "No reply",
+    /** The top of the scale never drops below this, so that idle noise does not fill the chart. */
+    atLeast: Double = 0.0,
+    /** Marks missing values on the baseline, for when each one is a lost packet. */
+    showGaps: Boolean = true,
     pointLabel: (Int) -> String = { "${it + 1}" },
 ) {
     val measurer = rememberTextMeasurer()
@@ -95,7 +113,7 @@ fun LineChart(
     ) {
         val known = lines.flatMap { it.values }.filterNotNull()
         val count = lines.maxOfOrNull { it.values.size } ?: 0
-        val top = known.maxOrNull() ?: 1.0
+        val top = maxOf(known.maxOrNull() ?: 1.0, atLeast)
         val low = if (fromZero) 0.0 else known.minOrNull() ?: 0.0
         val step = niceStep((top - low).coerceAtLeast(if (fromZero) top * 0.1 else 10.0).coerceAtLeast(1e-6), 3)
         val minimum = floor(low / step) * step
@@ -116,7 +134,7 @@ fun LineChart(
         }
         for (line in lines) {
             drawSeries(line, ::x, ::y, plotBottom, area = lines.size == 1)
-            if (line === lines.first()) {
+            if (showGaps && line === lines.first()) {
                 line.values.forEachIndexed { index, value -> if (value == null) drawLine(gap, Offset(x(index), plotBottom), Offset(x(index), plotBottom - 8.dp.toPx()), 2.dp.toPx(), StrokeCap.Round) }
             }
             val last = line.values.indexOfLast { it != null }
@@ -136,6 +154,75 @@ fun LineChart(
             }
             val text = lines.joinToString("  ") { line -> (if (lines.size > 1) "${line.name} " else "") + (line.values.getOrNull(index)?.let(format) ?: missing) } + "  ·  " + pointLabel(index)
             drawBubble(measurer, text, strong, x(index), plotTop, left, bubble)
+        }
+    }
+}
+
+/** The shape of recent values without an axis, for beside a large number that says how much it is. */
+@Composable
+fun Sparkline(values: List<Double?>, range: ClosedFloatingPointRange<Double>, capacity: Int, description: String, modifier: Modifier = Modifier) {
+    val color = AppTheme.signals.series1
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val base = AppTheme.signals.hairline
+    Canvas(modifier.fillMaxWidth().semantics { contentDescription = description }) {
+        val inset = 6.dp.toPx()
+        val bottom = size.height - 1.dp.toPx()
+        // New values enter on the right, so a short history does not stretch across the whole width.
+        fun x(index: Int) = size.width - inset - (values.size - 1 - index) * (size.width - inset) / (capacity - 1)
+        fun y(value: Double) = bottom - ((value - range.start) / (range.endInclusive - range.start)).coerceIn(0.0, 1.0).toFloat() * (bottom - inset)
+        drawLine(base, Offset(0f, bottom), Offset(size.width, bottom), 1.dp.toPx())
+        drawSeries(Line("", values, color), ::x, ::y, bottom, area = true)
+        val last = values.indexOfLast { it != null }
+        if (last >= 0) {
+            val end = Offset(x(last), y(values[last]!!))
+            drawCircle(surface, 6.dp.toPx(), end)
+            drawCircle(color, 4.dp.toPx(), end)
+        }
+    }
+}
+
+/** Every address of a network as a small square: filled when a device answers there, outlined when one used to. */
+@Composable
+fun AddressGrid(subnet: Subnet, online: Set<Int>, offline: Set<Int>, self: Int, modifier: Modifier = Modifier, columns: Int = 16) {
+    val present = AppTheme.signals.series1
+    val own = MaterialTheme.colorScheme.onSurface
+    val absent = MaterialTheme.colorScheme.outline
+    val free = MaterialTheme.colorScheme.surfaceContainerHighest
+    // Large networks show the 256 addresses around this phone.
+    val shown = subnet.limitedTo(256)
+    val cells = shown.size.toInt()
+    val rows = ceil(cells / columns.toDouble()).toInt()
+    Canvas(modifier.fillMaxWidth().aspectRatio(columns / maxOf(1, rows).toFloat()).semantics { contentDescription = "${count(online.size, "device")} online among the addresses of $shown" }) {
+        val gap = 2.dp.toPx()
+        val side = (size.width - gap * (columns - 1)) / columns
+        val radius = CornerRadius(minOf(2.dp.toPx(), side / 3))
+        for (cell in 0 until cells) {
+            val address = shown.network + cell
+            val corner = Offset(cell % columns * (side + gap), cell / columns * (side + gap))
+            when (address) {
+                self -> drawRoundRect(own, corner, Size(side, side), radius)
+                in online -> drawRoundRect(present, corner, Size(side, side), radius)
+                in offline -> {
+                    val line = 1.dp.toPx()
+                    drawRoundRect(absent, corner + Offset(line / 2, line / 2), Size(side - line, side - line), radius, style = Stroke(line))
+                }
+                else -> drawRoundRect(free, corner, Size(side, side), radius)
+            }
+        }
+    }
+}
+
+/** Names the lines of a chart, with their latest readings. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Legend(entries: List<Pair<String, Color>>, modifier: Modifier = Modifier) {
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        entries.forEach { (text, color) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(width = 14.dp, height = 3.dp).background(color, RoundedCornerShape(2.dp)))
+                Spacer(Modifier.width(6.dp))
+                Text(text, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

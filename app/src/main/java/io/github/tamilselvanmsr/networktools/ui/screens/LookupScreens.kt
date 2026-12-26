@@ -1,11 +1,13 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
 import android.app.Application
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -27,6 +29,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
+import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.DnsAnswer
 import io.github.tamilselvanmsr.networktools.core.net.DnsClient
 import io.github.tamilselvanmsr.networktools.core.net.DnsRecord
@@ -36,13 +40,13 @@ import io.github.tamilselvanmsr.networktools.core.net.HttpReply
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.IpInfo
 import io.github.tamilselvanmsr.networktools.core.net.IpInfoClient
+import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.core.net.TargetParser
 import io.github.tamilselvanmsr.networktools.core.net.Tls
 import io.github.tamilselvanmsr.networktools.core.net.WakeOnLan
 import io.github.tamilselvanmsr.networktools.core.net.Whois
 import io.github.tamilselvanmsr.networktools.core.net.commonNameOf
-import io.github.tamilselvanmsr.networktools.platform.AndroidBinder
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
 import io.github.tamilselvanmsr.networktools.ui.Tool
@@ -54,6 +58,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.HostField
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.RangeRow
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.Tag
@@ -264,10 +269,10 @@ class WebModel(application: Application) : ToolModel(application) {
         val port = if (uri.port > 0) uri.port else if (secure) 443 else 80
         host = name
         services.store.remember("web", text)
-        val local = services.network.lanTarget()?.takeIf { (target, _) -> Ip.parseV4(name)?.let { it in target.subnet } == true }
+        val local = services.network.lanTarget()?.takeIf { name in it }
         val started = System.nanoTime()
         reply = withContext(Dispatchers.IO) {
-            HttpProbe.fetch(name, port, secure, uri.rawPath.ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: ""), 8000, AndroidBinder(local?.second))
+            HttpProbe.fetch(name, port, secure, uri.rawPath.ifEmpty { "/" } + (uri.rawQuery?.let { "?$it" } ?: ""), 8000, local?.binder ?: NetBinder.Default)
         }
         elapsed = (System.nanoTime() - started) / 1e6
         if (secure) versions = withContext(Dispatchers.IO) { Tls.supportedVersions(name, port) }
@@ -343,14 +348,18 @@ fun SubnetScreen(onBack: () -> Unit) {
         }
         if (subnet == null) {
             item { Notice("Enter an address with a prefix or mask, such as 10.0.0.0/22 or 10.0.0.0/255.255.252.0.") }
+            ranges { text = it }
             return@ToolScreen
         }
+        val scope = AddressRanges.scopeOf(subnet)
+        val range = AddressRanges.of(Ip.format(subnet.network))
         item {
             FactPanel(
                 "Block", fact("Network", subnet.toString(), true), fact("Mask", Ip.format(subnet.mask), true), fact("Wildcard", Ip.format(subnet.wildcard), true), fact("First host", Ip.format(subnet.firstHost), true), fact("Last host", Ip.format(subnet.lastHost), true),
-                fact("Broadcast", if (subnet.prefix >= 31) null else Ip.format(subnet.broadcast), true), fact("Usable hosts", "%,d".format(subnet.hostCount)), fact("Kind", kindOf(subnet)), fact("Mask in binary", (3 downTo 0).joinToString(".") { (subnet.mask ushr it * 8 and 0xFF).toString(2).padStart(8, '0') }, true),
+                fact("Broadcast", if (subnet.prefix >= 31) null else Ip.format(subnet.broadcast), true), fact("Usable hosts", "%,d".format(subnet.hostCount)), fact("Kind", scope?.label ?: "Mixed: it spans several kinds of range"), fact("Part of", range?.takeIf { scope != null }?.let { "${it.block}, ${it.standard}" }), fact("Mask in binary", (3 downTo 0).joinToString(".") { (subnet.mask ushr it * 8 and 0xFF).toString(2).padStart(8, '0') }, true),
             )
         }
+        if (scope != null) item { Notice(scope.summary, if (scope == AddressScope.CGNAT) Tone.WARNING else Tone.INFO) }
         if (subnet.prefix < 32) {
             val options = (subnet.prefix + 1..minOf(32, subnet.prefix + 8)).toList()
             val chosen = split.takeIf { it in options } ?: options.first()
@@ -366,20 +375,19 @@ fun SubnetScreen(onBack: () -> Unit) {
                 }
             }
         }
+        ranges { text = it }
     }
 }
 
-private fun kindOf(subnet: Subnet): String {
-    val first = subnet.network ushr 24
-    val second = subnet.network ushr 16 and 0xFF
-    return when {
-        first == 10 || first == 192 && second == 168 || first == 172 && second in 16..31 -> "Private"
-        first == 100 && second in 64..127 -> "Shared by providers (CGNAT)"
-        first == 127 -> "Loopback"
-        first == 169 && second == 254 -> "Link-local"
-        first in 224..239 -> "Multicast"
-        first >= 240 || first == 0 -> "Reserved"
-        else -> "Public"
+/** Which addresses are private, shared, public or special. An IPv4 range opens in the calculator. */
+private fun LazyListScope.ranges(onChoose: (String) -> Unit) {
+    for ((title, list) in listOf("IPv4 ranges" to AddressRanges.v4, "IPv6 ranges" to AddressRanges.v6)) {
+        item(key = title) { SectionTitle(title, trailing = if (title.startsWith("IPv4")) "All others are public" else "") }
+        itemsIndexed(list, key = { _, range -> range.block }) { index, range ->
+            ListRow(index == 0, index == list.lastIndex) {
+                RangeRow(range, (if (range.isIpv4) Modifier.clickable(onClickLabel = "Open in the calculator") { onChoose(range.block) } else Modifier).padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        }
     }
 }
 
@@ -401,9 +409,9 @@ class WakeModel(application: Application) : ToolModel(application) {
     fun send() = begin {
         sent = ""
         WakeOnLan.packet(mac)
-        val target = services.network.lanTarget() ?: throw java.io.IOException("Connect to the same network as the computer first.")
-        val address = broadcast.trim().ifEmpty { Ip.format(target.first.subnet.broadcast) }
-        withContext(Dispatchers.IO) { WakeOnLan.send(mac, address, port, AndroidBinder(target.second)) }
+        val lan = services.network.lanTarget() ?: throw java.io.IOException("Connect to the same network as the computer first.")
+        val address = broadcast.trim().ifEmpty { Ip.format(lan.target.subnet.broadcast) }
+        withContext(Dispatchers.IO) { WakeOnLan.send(mac, address, port, lan.binder) }
         services.store.remember("wake", mac)
         sent = "Sent to $address. The computer may need a minute to start."
     }

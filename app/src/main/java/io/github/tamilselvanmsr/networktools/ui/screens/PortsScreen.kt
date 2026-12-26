@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.lan.DeviceService
 import io.github.tamilselvanmsr.networktools.core.net.DnsClient
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
@@ -38,7 +39,7 @@ import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.Protocol
 import io.github.tamilselvanmsr.networktools.core.scan.ScanSpeed
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
-import io.github.tamilselvanmsr.networktools.platform.AndroidBinder
+import io.github.tamilselvanmsr.networktools.core.scan.ServiceLinks
 import io.github.tamilselvanmsr.networktools.platform.AndroidLinkLayer
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
@@ -53,12 +54,14 @@ import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
+import io.github.tamilselvanmsr.networktools.ui.components.ServiceRow
 import io.github.tamilselvanmsr.networktools.ui.components.Tag
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.millisText
+import io.github.tamilselvanmsr.networktools.ui.components.rememberServiceOpener
 import io.github.tamilselvanmsr.networktools.ui.components.shareText
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import java.net.InetAddress
@@ -139,10 +142,10 @@ class PortsModel(application: Application) : ToolModel(application) {
                         finished.addAndGet(total / targets.size)
                         return@withPermit
                     }
-                    val local = lan?.takeIf { (target, _) -> Ip.fromInet(address)?.let { it in target.subnet } == true }
-                    val binder = if (local != null) AndroidBinder(local.second) else NetBinder.Default
+                    val local = lan?.takeIf { address.hostAddress.orEmpty() in it }
+                    val binder = local?.binder ?: NetBinder.Default
                     edit(name) { it.copy(address = address.hostAddress.orEmpty()) }
-                    if (!skipHostCheck && !answers(address, local?.second)) {
+                    if (!skipHostCheck && !answers(address, local?.network)) {
                         edit(name) { it.copy(note = "Did not answer, so it was skipped", done = true) }
                         finished.addAndGet(total / targets.size)
                         return@withPermit
@@ -232,6 +235,7 @@ fun PortsScreen(entry: Entry, onBack: () -> Unit, model: PortsModel = viewModel(
     Arrive(model, entry)
     KeepAwake(model.running)
     val idle = !model.running
+    val openService = rememberServiceOpener()
     ToolScreen(
         Tool.PORTS.title, onBack,
         actions = { if (model.hosts.isNotEmpty()) IconButton(onClick = { context.shareText("port scan", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the results") } },
@@ -272,7 +276,7 @@ fun PortsScreen(entry: Entry, onBack: () -> Unit, model: PortsModel = viewModel(
         for (host in shown) {
             item(key = "head-${host.target}") { HostHeader(host, model.seconds) }
             val results = host.open + host.results.filter { it.state == PortState.OPEN_OR_FILTERED }.take(40)
-            itemsIndexed(results, key = { _, result -> "${host.target}-${result.protocol}-${result.port}" }) { index, result -> ListRow(index == 0, index == results.lastIndex) { PortRow(result) } }
+            itemsIndexed(results, key = { _, result -> "${host.target}-${result.protocol}-${result.port}" }) { index, result -> ListRow(index == 0, index == results.lastIndex) { ServiceRow(host.address.ifEmpty { host.target }, result.toService(host.target), openService) } }
         }
     }
 }
@@ -290,34 +294,6 @@ private fun HostHeader(host: HostScan, seconds: Double?) {
     }
 }
 
-@Composable
-fun PortRow(result: PortResult) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.widthIn(min = 52.dp)) {
-            Text("${result.port}", style = AppTheme.mono.copy(fontWeight = FontWeight.SemiBold))
-            Text(result.protocol.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(result.serviceName.ifEmpty { "Unknown service" }, style = MaterialTheme.typography.titleSmall)
-                if (result.state == PortState.OPEN_OR_FILTERED) Tag("Open or filtered")
-                risk(result)?.let { Tag(it, Tone.WARNING) }
-            }
-            val service = result.service
-            for (line in listOfNotNull(service?.product, service?.detail, service?.tls?.let { "${it.protocol} · ${it.commonName}" }, service?.banner?.takeIf { service.product.isEmpty() && service.detail.isEmpty() }).filter { it.isNotBlank() }.distinct()) {
-                Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        result.rttMs?.let { Text(millisText(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    }
-}
-
-/** Services that send passwords in the clear or let anyone in. */
-private fun risk(result: PortResult): String? = when {
-    result.state != PortState.OPEN -> null
-    result.serviceName == "telnet" || result.serviceName == "ftp" -> "Not encrypted"
-    result.serviceName == "adb" && result.service?.detail?.startsWith("Open") == true -> "Open to anyone"
-    result.serviceName == "redis" && result.service?.detail == "No password set" -> "No password"
-    result.serviceName == "mqtt" && result.service?.detail?.startsWith("Accepts") == true -> "No password"
-    else -> null
-}
+private fun PortResult.toService(host: String): DeviceService = DeviceService(
+    port, protocol, serviceName, service?.detail.orEmpty(), service?.product.orEmpty(), ServiceLinks.of(host, port, serviceName, protocol, detected = service != null).takeIf { state == PortState.OPEN }, result = this,
+)

@@ -4,22 +4,19 @@ import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfClient
@@ -36,18 +33,23 @@ import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
 import io.github.tamilselvanmsr.networktools.ui.components.HostField
+import io.github.tamilselvanmsr.networktools.ui.components.Legend
 import io.github.tamilselvanmsr.networktools.ui.components.Line
 import io.github.tamilselvanmsr.networktools.ui.components.LineChart
+import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
+import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.StatRow
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.bitRate
 import io.github.tamilselvanmsr.networktools.ui.components.bitRateText
-import io.github.tamilselvanmsr.networktools.ui.components.bytesText
+import io.github.tamilselvanmsr.networktools.ui.components.byteRate
+import io.github.tamilselvanmsr.networktools.ui.components.byteRateText
 import io.github.tamilselvanmsr.networktools.ui.components.count
+import io.github.tamilselvanmsr.networktools.ui.components.megabytes
 import io.github.tamilselvanmsr.networktools.ui.components.millis
 import io.github.tamilselvanmsr.networktools.ui.components.percent
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
@@ -68,7 +70,7 @@ class IperfModel(application: Application) : ToolModel(application) {
     var status by mutableStateOf("")
         private set
     val recents: List<String> get() = services.store.recents("iperf")
-    val address: String get() = services.network.lanTarget()?.first?.selfIp ?: services.network.active().ipv4
+    val address: String get() = services.network.lanTarget()?.target?.selfIp ?: services.network.active().ipv4
 
     private fun portNumber(): Int = port.toIntOrNull()?.takeIf { it in 1024..65535 } ?: throw IllegalArgumentException("Enter a port between 1024 and 65535.")
 
@@ -127,15 +129,7 @@ fun IperfScreen(onBack: () -> Unit, model: IperfModel = viewModel()) {
                 }
                 Panel {
                     if (lines.isNotEmpty()) {
-                        Row(Modifier.padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            lines.forEach { line ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(width = 14.dp, height = 3.dp).background(line.color, RoundedCornerShape(2.dp)))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("${line.name} ${bitRateText(line.values.last() ?: 0.0)}", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-                        }
+                        Legend(lines.map { line -> "${line.name} ${bitRateText(line.values.last() ?: 0.0)} · ${byteRateText((line.values.last() ?: 0.0) / 8)}" to line.color }, Modifier.padding(bottom = 10.dp))
                         LineChart(lines, ::bitRateText, "Throughput during the test", pointLabel = { "%.1f s".format(intervals[it].second) })
                     }
                 }
@@ -144,6 +138,29 @@ fun IperfScreen(onBack: () -> Unit, model: IperfModel = viewModel()) {
         model.report?.let { report ->
             report.download?.let { item { SideResult("Received by this phone", it, report) } }
             report.upload?.let { item { SideResult("Sent by this phone", it, report) } }
+        }
+        if (intervals.isNotEmpty()) {
+            item { SectionTitle("Second by second", trailing = "Transfer and speed") }
+            itemsIndexed(intervals) { index, interval -> ListRow(index == 0, index == intervals.lastIndex) { IntervalRow(interval, intervals.getOrNull(index - 1)?.second ?: 0.0) } }
+        }
+    }
+}
+
+/** Like the lines iperf3 prints: how much went through in each interval, and how fast. */
+@Composable
+private fun IntervalRow(interval: IperfInterval, from: Double) {
+    val seconds = interval.second - from
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("%.0f–%.0f s".format(from, interval.second), Modifier.widthIn(min = 56.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            for ((label, bps) in listOf("Received" to interval.receivedBps, "Sent" to interval.sentBps)) if (bps > 0) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (interval.receivedBps > 0 && interval.sentBps > 0) Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${megabytes(bps / 8 * seconds)} MB", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+                    Text(bitRateText(bps), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+                }
+            }
+            if (interval.receivedBps <= 0 && interval.sentBps <= 0) Text("Nothing", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -154,7 +171,9 @@ private fun SideResult(title: String, side: IperfSide, report: IperfReport) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             val (number, unit) = bitRate(side.bitsPerSecond)
-            StatRow(Triple("Speed", number, unit), Triple("Data", bytesText(maxOf(side.bytesReceived, 0L)), ""), Triple("Time", "%.1f".format(side.seconds), "s"))
+            val (bytes, byteUnit) = byteRate(side.bitsPerSecond / 8)
+            StatRow(Triple("Speed", number, unit), Triple("Same in bytes", bytes, byteUnit))
+            StatRow(Triple("Transferred", megabytes((if (side.bytesReceived > 0) side.bytesReceived else side.bytesSent).toDouble()), "MB"), Triple("Time", "%.1f".format(side.seconds), "s"))
             if (report.udp) StatRow(Triple("Jitter", millis(side.jitterMs), "ms"), Triple("Lost", percent(side.lossPercent), ""), Triple("Packets", "${side.packets}", ""))
             Text("${report.peer} · ${if (report.udp) "UDP" else "TCP"} · ${count(report.streams, "stream")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
