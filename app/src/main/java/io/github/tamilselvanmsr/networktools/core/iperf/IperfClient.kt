@@ -162,7 +162,8 @@ class IperfClient(private val config: IperfConfig, private val binder: NetBinder
             // The server only speaks up during a test when something has gone wrong.
             if (control.getInputStream().available() > 0) break
             val now = System.nanoTime()
-            if (now - previous < 490_000_000) continue
+            // The last sample is whatever is left, so that the samples add up to the whole test.
+            if (now - previous < (if (now >= end) 100_000_000 else 490_000_000)) continue
             val sent = streams.filter { it.sending }.sumOf { it.bytes.get() }
             val received = streams.filter { !it.sending }.sumOf { it.bytes.get() }
             val elapsed = (now - previous) / 1e9

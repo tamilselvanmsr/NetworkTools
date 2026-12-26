@@ -3,8 +3,11 @@ package io.github.tamilselvanmsr.networktools
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfClient
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfConfig
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfDirection
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfInterval
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfReport
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfSecond
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfServer
+import io.github.tamilselvanmsr.networktools.core.iperf.perSecond
 import io.github.tamilselvanmsr.networktools.core.lan.LanScanner
 import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
 import io.github.tamilselvanmsr.networktools.core.lan.LinkLayer
@@ -20,6 +23,8 @@ import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import io.github.tamilselvanmsr.networktools.core.trace.ProbeReply
 import io.github.tamilselvanmsr.networktools.core.trace.TraceEngine
 import io.github.tamilselvanmsr.networktools.core.trace.Traceroute
+import io.github.tamilselvanmsr.networktools.ui.components.breakable
+import io.github.tamilselvanmsr.networktools.ui.components.withoutTrailingZeros
 import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -138,8 +143,10 @@ class EngineTest {
                 if (direction != IperfDirection.DOWNLOAD) assertTrue("$direction: ${report.upload}", report.upload!!.bytesReceived > 1_000_000)
                 if (direction != IperfDirection.UPLOAD) assertTrue("$direction: ${report.download}", report.download!!.bytesReceived > 1_000_000)
             }
-            val udp = IperfClient(IperfConfig("127.0.0.1", port, udp = true, direction = IperfDirection.UPLOAD, seconds = 1, bitsPerSecond = 8_000_000)).run()
-            assertEquals(8_000_000.0, udp.upload!!.bitsPerSecond, 1_500_000.0)
+            val samples = CopyOnWriteArrayList<IperfInterval>()
+            val udp = IperfClient(IperfConfig("127.0.0.1", port, udp = true, direction = IperfDirection.UPLOAD, seconds = 1, bitsPerSecond = 8_000_000)) { samples += it }.run()
+            assertEquals("the samples cover the whole test", udp.upload!!.bytesSent.toDouble(), samples.perSecond().sumOf { it.sentBytes }, 100_000.0)
+            assertEquals(8_000_000.0, udp.upload.bitsPerSecond, 1_500_000.0)
             assertEquals(0.0, udp.upload.lossPercent, 1.0)
         }
         assertEquals("$events", 4, reports.size)
@@ -148,6 +155,25 @@ class EngineTest {
     }
 
     /** A block set aside for documentation, so nothing real is scanned. */
+    @Test
+    fun iperfSamplesBecomeWholeSeconds() {
+        // Twice a second, a little late each time, the way they really arrive: 8 Mbps is 1 MB per second.
+        val samples = (1..7).map { IperfInterval(it * 0.503, 0.0, if (it <= 2) 8e6 else 16e6) }
+        val seconds = samples.perSecond()
+        assertEquals(listOf(1, 2, 3, 4), seconds.map { it.second })
+        assertEquals(8e6, seconds[0].receivedBps, 1.0)
+        assertEquals(1_006_000.0, seconds[0].receivedBytes, 1.0)
+        assertEquals("nothing is lost or counted twice", (2 * 8e6 + 5 * 16e6) / 8 * 0.503, seconds.sumOf { it.receivedBytes }, 1.0)
+        assertEquals("the last one is only half a second long", 16e6, seconds[3].receivedBps, 1.0)
+        assertEquals(emptyList<IperfSecond>(), emptyList<IperfInterval>().perSecond())
+    }
+
+    @Test
+    fun scalesAndAddressesReadWell() {
+        assertEquals(listOf("40 Mbps", "4 MB/s", "1.5 Mbps", "0 Mbps", "100 Mbps", "-50 dBm", "10.05"), listOf("40.0 Mbps", "4.00 MB/s", "1.50 Mbps", "0 Mbps", "100 Mbps", "-50 dBm", "10.05").map { it.withoutTrailingZeros() })
+        assertEquals("fe80:\u200B:\u200B1", "fe80::1".breakable())
+    }
+
     @Test
     fun scansOffTheCallersThread() = runBlocking {
         val caller = Thread.currentThread()

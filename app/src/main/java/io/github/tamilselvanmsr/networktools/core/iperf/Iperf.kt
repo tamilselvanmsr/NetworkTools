@@ -13,6 +13,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.LockSupport
 import kotlin.math.abs
+import kotlin.math.ceil
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -223,6 +224,28 @@ data class IperfConfig(
 )
 
 data class IperfInterval(val second: Double, val sentBps: Double, val receivedBps: Double)
+
+/** What went through between [second] − 1 and [second]. */
+data class IperfSecond(val second: Int, val length: Double, val sentBytes: Double, val receivedBytes: Double) {
+    val sentBps: Double get() = sentBytes * 8 / length
+    val receivedBps: Double get() = receivedBytes * 8 / length
+}
+
+/** Joins the samples, which come faster than that, into whole seconds like the lines iperf3 prints. */
+fun List<IperfInterval>.perSecond(): List<IperfSecond> {
+    val seconds = LinkedHashMap<Int, IperfSecond>()
+    var from = 0.0
+    for (sample in this) {
+        val length = sample.second - from
+        from = sample.second
+        if (length <= 0) continue
+        // Samples come a little late, so one taken at 3.02 s still belongs to the third second.
+        val second = maxOf(1, ceil(sample.second - 0.25).toInt())
+        val before = seconds[second] ?: IperfSecond(second, 0.0, 0.0, 0.0)
+        seconds[second] = IperfSecond(second, before.length + length, before.sentBytes + sample.sentBps / 8 * length, before.receivedBytes + sample.receivedBps / 8 * length)
+    }
+    return seconds.values.toList()
+}
 
 data class IperfSide(
     val bytesSent: Long,

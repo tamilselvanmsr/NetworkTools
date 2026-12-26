@@ -8,11 +8,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -25,7 +28,9 @@ import io.github.tamilselvanmsr.networktools.core.iperf.IperfDirection
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfInterval
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfReport
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfServer
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfSecond
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfSide
+import io.github.tamilselvanmsr.networktools.core.iperf.perSecond
 import io.github.tamilselvanmsr.networktools.core.net.TargetParser
 import io.github.tamilselvanmsr.networktools.core.runClosing
 import io.github.tamilselvanmsr.networktools.ui.KeepAwake
@@ -97,7 +102,15 @@ class IperfModel(application: Application) : ToolModel(application) {
 fun IperfScreen(onBack: () -> Unit, model: IperfModel = viewModel()) {
     KeepAwake(model.running)
     val idle = !model.running
-    ToolScreen(Tool.IPERF.title, onBack) {
+    val list = rememberLazyListState()
+    // The form fills most phones, so the results, or what went wrong, would appear unseen below it.
+    val stage = if (model.report != null) 2 else if (model.intervals.isNotEmpty() || model.error != null) 1 else 0
+    var followed by remember { mutableStateOf(stage) }
+    LaunchedEffect(stage) {
+        if (stage > followed) list.animateScrollToItem(1)
+        followed = stage
+    }
+    ToolScreen(Tool.IPERF.title, onBack, state = list) {
         item {
             Panel {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -141,26 +154,26 @@ fun IperfScreen(onBack: () -> Unit, model: IperfModel = viewModel()) {
         }
         if (intervals.isNotEmpty()) {
             item { SectionTitle("Second by second", trailing = "Transfer and speed") }
-            itemsIndexed(intervals) { index, interval -> ListRow(index == 0, index == intervals.lastIndex) { IntervalRow(interval, intervals.getOrNull(index - 1)?.second ?: 0.0) } }
+            val seconds = intervals.perSecond()
+            itemsIndexed(seconds) { index, second -> ListRow(index == 0, index == seconds.lastIndex) { SecondRow(second) } }
         }
     }
 }
 
-/** Like the lines iperf3 prints: how much went through in each interval, and how fast. */
+/** How much went through in one second, and how fast. */
 @Composable
-private fun IntervalRow(interval: IperfInterval, from: Double) {
-    val seconds = interval.second - from
+private fun SecondRow(second: IperfSecond) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("%.0f–%.0f s".format(from, interval.second), Modifier.widthIn(min = 56.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${second.second - 1}–${second.second} s", Modifier.widthIn(min = 56.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {
-            for ((label, bps) in listOf("Received" to interval.receivedBps, "Sent" to interval.sentBps)) if (bps > 0) {
+            for ((label, bytes, bps) in listOf(Triple("Received", second.receivedBytes, second.receivedBps), Triple("Sent", second.sentBytes, second.sentBps))) if (bytes > 0) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (interval.receivedBps > 0 && interval.sentBps > 0) Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${megabytes(bps / 8 * seconds)} MB", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+                    if (second.receivedBytes > 0 && second.sentBytes > 0) Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${megabytes(bytes)} MB", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
                     Text(bitRateText(bps), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
                 }
             }
-            if (interval.receivedBps <= 0 && interval.sentBps <= 0) Text("Nothing", style = MaterialTheme.typography.bodyMedium)
+            if (second.receivedBytes <= 0 && second.sentBytes <= 0) Text("Nothing", style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceService
@@ -130,7 +131,7 @@ fun AddressFact(label: String, address: String?, subnet: Subnet? = null) {
     if (address.isNullOrBlank()) return
     Fact(label, address, mono = true) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(address, style = AppTheme.mono)
+            Text(address.breakable(), style = AppTheme.mono, textAlign = TextAlign.End)
             ScopeTag(address, subnet = subnet)
         }
     }
@@ -154,7 +155,7 @@ fun rememberServiceOpener(): (ServiceLink) -> Unit {
         AlertDialog(
             onDismissRequest = { missing = null },
             title = { Text("No app can open this yet") },
-            text = { Text("This needs an app such as an ${link.appKind}. The address is ${link.uri}".replace(" an (?![AEFHILMNORSX])".toRegex(), " a ")) },
+            text = { Text("Nothing on this phone opens ${link.uri}\n\nThis kind of app does: ${link.appKind}.") },
             confirmButton = {
                 TextButton(onClick = {
                     missing = null
@@ -180,6 +181,7 @@ fun ServiceRow(host: String, service: DeviceService, onOpen: (ServiceLink) -> Un
     val context = LocalContext.current
     val link = service.link
     val action = link?.action ?: "Copy address"
+    val name = ServiceNames.of(service.name)
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = action) { if (link != null) onOpen(link) else context.copyText("Address", "$host:${service.port}") }.padding(horizontal = 16.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -190,14 +192,14 @@ fun ServiceRow(host: String, service: DeviceService, onOpen: (ServiceLink) -> Un
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                Text(ServiceNames.of(service.name), style = MaterialTheme.typography.titleSmall)
+                Text(name, style = MaterialTheme.typography.titleSmall)
                 if (service.remembered) Tag("From an earlier scan") else if (service.result == null) Tag("Announced")
                 if (service.result?.state == PortState.OPEN_OR_FILTERED) Tag("Open or filtered")
                 service.risk?.let { Tag(it, Tone.WARNING) }
             }
             val tls = service.result?.service?.tls
             val banner = service.result?.service?.banner?.takeIf { service.title.isEmpty() && service.software.isEmpty() }
-            for (line in listOfNotNull(service.title, service.software, tls?.let { "${it.protocol} · ${it.commonName}" }, banner).filter { it.isNotBlank() }.distinct()) {
+            for (line in listOfNotNull(service.title, service.software, tls?.let { "${it.protocol} · ${it.commonName}" }, banner).filter { it.isNotBlank() && !name.contains(it, ignoreCase = true) }.distinct()) {
                 Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (link != null) Text(link.action, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)

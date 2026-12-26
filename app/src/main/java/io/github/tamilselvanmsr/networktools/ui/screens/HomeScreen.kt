@@ -119,7 +119,7 @@ private fun OverviewPage(open: Open, overview: OverviewModel, lan: LanModel) {
                 if (subnet != null) {
                     val online = lan.online
                     val offline = lan.offline
-                    DashCard("Local network", "${online.size} online", if (offline.isEmpty()) "$subnet" else "${offline.size} offline · $subnet", Modifier.weight(1f), { open(Tool.LAN, "") }) {
+                    DashCard("Local network", if (online.isEmpty()) "Looking…" else "${online.size} online", if (offline.isEmpty() || online.isEmpty()) "$subnet" else "${offline.size} offline · $subnet", Modifier.weight(1f), { open(Tool.LAN, "") }) {
                         fun addresses(entries: List<LanEntry>) = entries.mapNotNull { Ip.parseV4(it.device.ip) }.toSet()
                         AddressGrid(subnet, addresses(online), addresses(offline), subnet.address)
                     }

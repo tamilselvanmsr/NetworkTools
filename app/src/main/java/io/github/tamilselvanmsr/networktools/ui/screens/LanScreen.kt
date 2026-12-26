@@ -160,7 +160,7 @@ class LanModel(application: Application) : ToolModel(application) {
     suspend fun watch() {
         var round = 0
         while (true) {
-            if (!running) runCatching { lookAround(everyone = round++ % 8 == 0) }.onFailure { if (it is CancellationException) throw it }
+            if (!running && fullScan == null) runCatching { lookAround(everyone = round++ % 8 == 0) }.onFailure { if (it is CancellationException) throw it }
             delay(if (round <= 1) 4_000 else 12_000)
         }
     }
@@ -191,7 +191,8 @@ class LanModel(application: Application) : ToolModel(application) {
             val self = if (device.isSelf && before == null) describeSelf(device, target) else device
             DeviceClassifier.classify(self.copy(mac = device.mac ?: mac, vendor = device.vendor ?: mac?.let(vendors::lookup), rttMs = answers[ip] ?: device.rttMs))
         }
-        if (!running) keep(seen, emptySet(), wholeNetwork = true)
+        // A scan that began in the meantime knows better.
+        if (!running && fullScan == null) keep(seen, emptySet(), wholeNetwork = true)
     }
 
     private suspend fun describeSelf(device: LanDevice, target: LanTarget): LanDevice = target.self.let {
@@ -282,7 +283,10 @@ class LanModel(application: Application) : ToolModel(application) {
                 var done = 0
                 PortScanner.tcp(address, (1..65535).toList().toIntArray(), connections = 400, timeoutMs = 1000, binder = lan.binder) { result ->
                     if (++done % 256 == 0) fullScan = ip to done / 65_535f
-                    if (result.state == PortState.OPEN) open += result
+                    if (result.state == PortState.OPEN) {
+                        open += result
+                        launch { showPort(result) }
+                    }
                 }
                 val before = live[ip]?.ports.orEmpty().associateBy { it.port }
                 val results = withContext(Dispatchers.IO) { open.map { result -> async { before[result.port]?.takeIf { it.service != null } ?: result.copy(service = ServiceDetector.detect(ip, result.port, 2000, lan.binder)) } }.awaitAll() }
@@ -291,6 +295,12 @@ class LanModel(application: Application) : ToolModel(application) {
                 fullScan = null
             }
         }
+    }
+
+    private fun showPort(result: PortResult) {
+        val device = live[result.host]?.takeIf { device -> device.ports.none { it.port == result.port } } ?: return
+        live = live + (result.host to device.copy(ports = (device.ports + result).sortedBy { it.port }))
+        show()
     }
 
     fun stopEveryPort() {
@@ -357,7 +367,7 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
     ) {
         item {
             Panel {
-                Toggle("Aggressive", "Checks up to 10,000 ports on every device and asks harder. Takes a minute or two", model.aggressive, enabled = !model.running, onChange = model::chooseAggressive)
+                Toggle("Aggressive", "Checks up to 10,000 ports on every device. Takes a few minutes", model.aggressive, enabled = !model.running, onChange = model::chooseAggressive)
                 RunButton(model.running, model.subnet?.let { "Scan $it" } ?: "Scan network", model::scan, model::stop, Modifier.padding(top = 8.dp))
                 val progress = model.progress
                 if (model.running && progress != null) {
@@ -416,8 +426,10 @@ private fun DeviceRow(entry: LanEntry, onClick: () -> Unit) {
             if (second != null) Text(second, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(device.ip, style = AppTheme.mono)
             if (device.mac != null) {
-                val maker = if (device.hasPrivateMac) "Private address" else device.vendor.orEmpty()
-                Text(listOf(device.mac, maker).filter { it.isNotEmpty() }.joinToString("  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val maker = if (device.hasPrivateMac) "Random address" else device.vendor.orEmpty()
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(device.mac, maker).filter { it.isNotEmpty() }.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
             }
             val tags = buildList {
                 if (device.isSelf) add("This phone" to Tone.INFO)
@@ -490,7 +502,7 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
                         OutlinedButton(onClick = { open(Tool.PORTS, device.ip) }, shape = MaterialTheme.shapes.medium) { Text("Port scanner") }
                     }
                 } else {
-                    Text("Checking all 65,535 ports", style = MaterialTheme.typography.bodyMedium)
+                    Text("Checking all 65,535 ports · ${(checking.second * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
                     LinearProgressIndicator(progress = { checking.second }, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp))
                     OutlinedButton(onClick = model::stopEveryPort, shape = MaterialTheme.shapes.medium) { Text("Stop") }
                 }
@@ -513,7 +525,7 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
                     if (overview.connection.isLocal) AddressFact("Public IPv4", overview.public?.ipv4)
                     device.ipv6.forEachIndexed { index, address -> AddressFact(if (index == 0) "IPv6" else "", address) }
                     Fact("MAC address", device.mac, mono = true)
-                    Fact("Subnet", subnet?.let { "$it, ${Ip.format(it.mask)}" }, mono = true)
+                    Fact("Subnet", subnet?.let { "$it\n${Ip.format(it.mask)}" }, mono = true)
                     Fact("DNS name", device.dnsName, mono = true)
                     Fact("Local name", device.mdnsName.takeIf { it.isNotEmpty() }?.let { "$it.local" }, mono = true)
                 }

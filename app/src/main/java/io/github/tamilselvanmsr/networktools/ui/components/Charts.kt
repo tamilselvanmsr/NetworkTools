@@ -119,7 +119,7 @@ fun LineChart(
         val minimum = floor(low / step) * step
         val maximum = maxOf(ceil(top / step) * step, minimum + step)
         val ticks = generateSequence(minimum) { it + step }.takeWhile { it <= maximum + step / 2 }.toList()
-        val labels = ticks.map { measurer.measure(format(it), style) }
+        val labels = ticks.map { measurer.measure(format(it).withoutTrailingZeros(), style) }
         val left = (labels.maxOfOrNull { it.size.width } ?: 0) + 8.dp.toPx()
         val textHeight = labels.firstOrNull()?.size?.height ?: 0
         val plotTop = textHeight / 2f + 2.dp.toPx()

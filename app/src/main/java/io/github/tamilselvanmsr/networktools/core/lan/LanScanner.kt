@@ -276,16 +276,16 @@ class LanScanner(
                     val servers = (listOfNotNull(target.gateway) + target.dnsServers.filter { Ip.parseV4(it) != null }).distinct().take(2)
                     servers.firstNotNullOfOrNull { DnsClient.reverse(it, address, 1200, binder) }?.let { name -> update(ip) { it.copy(dnsName = name) } }
                 })
+                add(launch(io) { Smb.probe(ip, timeoutMs = 1500, binder = binder)?.let { info -> update(ip, "SMB") { it.copy(smb = info) } } })
                 if (aggressive) {
                     add(launch(io) { Snmp.system(ip, binder = binder)?.let { info -> update(ip, "SNMP") { it.copy(snmp = info) } } })
-                    add(launch(io) { Smb.probe(ip, timeoutMs = 1500, binder = binder)?.let { info -> update(ip, "SMB") { it.copy(smb = info) } } })
                 }
             }
         }
 
     /**
      * Checks the most telling ports of every device. Aggressive scans go on to ports 1 to 10,000 and the well-known
-     * ones above, except where a firewall swallows every probe or the device is too small to take it.
+     * ones above, except on smart home devices, which are too small to take it.
      */
     private suspend fun probePorts(from: Float, to: Float) = coroutineScope {
         val hosts = devices.keys.filter { probed.add(it) }.mapNotNull { Ip.parseV4(it) }.map(Ip::toInet)
@@ -293,13 +293,13 @@ class LanScanner(
         val answers = ConcurrentHashMap<String, IntArray>()
         fun progress(stage: String, share: Float) = onProgress(LanProgress(stage, from + (to - from) * share.coerceIn(0f, 1f)))
 
-        suspend fun check(addresses: List<InetAddress>, ports: IntArray, retries: Int, stage: String, start: Float, end: Float) {
+        suspend fun check(addresses: List<InetAddress>, ports: IntArray, stage: String, start: Float, end: Float, retries: Int = 0, timeoutMs: Int = if (aggressive) 1200 else 700, givesUp: Boolean = true) {
             if (addresses.isEmpty() || ports.isEmpty()) return
             val total = addresses.size.toLong() * ports.size
             var finished = 0L
             PortScanner.multi(
-                addresses, ports, connections = if (aggressive) 400 else 256, timeoutMs = if (aggressive) 1200 else 700, retries = retries, binder = binder,
-                isDone = { address -> answers[address.hostAddress.orEmpty()]?.let { it[1] > 400 && it[1] > it[0] } == true },
+                addresses, ports, connections = if (aggressive) 400 else 256, timeoutMs = timeoutMs, retries = retries, binder = binder,
+                isDone = { address -> givesUp && answers[address.hostAddress.orEmpty()]?.let { it[1] > 400 && it[1] > it[0] } == true },
             ) { result ->
                 val tally = answers.getOrPut(result.host) { IntArray(2) }
                 tally[if (result.state == PortState.FILTERED) 1 else 0]++
@@ -308,14 +308,18 @@ class LanScanner(
             }
         }
 
-        check(hosts, PortCatalog.fingerprint, if (aggressive) 1 else 0, "Checking ports on ${count(hosts.size)}", 0f, if (aggressive) 0.15f else 0.5f)
+        check(hosts, PortCatalog.fingerprint, "Checking ports on ${count(hosts.size)}", 0f, if (aggressive) 0.15f else 0.5f, retries = if (aggressive) 1 else 0)
         if (aggressive) {
             val known = PortCatalog.fingerprint.toSet()
-            val (open, closed) = hosts.partition { host -> answers[host.hostAddress.orEmpty()]?.let { it[0] >= it[1] } == true && devices[host.hostAddress.orEmpty()]?.smart == null }
-            val reach = (120_000 / maxOf(1, open.size)).coerceIn(1024, 10_000)
-            val wide = ((1..reach).toSet() + PortCatalog.common.toSet() - known).sorted().toIntArray()
-            check(closed, PortCatalog.common.filterNot { it in known }.toIntArray(), 0, "Checking well-known ports", 0.15f, 0.25f)
-            check(open, wide, 0, "Checking ${"%,d".format(wide.size)} ports on ${count(open.size)}", 0.25f, 0.8f)
+            fun upTo(port: Int) = ((1..port).toSet() + PortCatalog.common.toSet() - known).sorted().toIntArray()
+            val (small, sturdy) = hosts.partition { devices[it.hostAddress.orEmpty()]?.smart != null }
+            val (frank, silent) = sturdy.partition { host -> answers[host.hostAddress.orEmpty()]?.let { it[0] >= it[1] } == true }
+            check(small, upTo(0), "Checking well-known ports", 0.15f, 0.2f)
+            val wide = upTo((120_000 / maxOf(1, frank.size)).coerceIn(1024, 10_000))
+            check(frank, wide, "Checking ${"%,d".format(wide.size)} ports on ${count(frank.size)}", 0.2f, 0.5f)
+            // A firewall that drops probes makes each port cost the whole timeout, so these share about a minute.
+            val hidden = upTo((50_000 / maxOf(1, silent.size)).coerceIn(256, 10_000))
+            check(silent, hidden, "Checking ${"%,d".format(hidden.size)} ports behind ${if (silent.size == 1) "a firewall" else "${silent.size} firewalls"}", 0.5f, 0.8f, timeoutMs = 500, givesUp = false)
         }
         detect(hosts.mapNotNull { devices[it.hostAddress.orEmpty()] }) { progress("Identifying services", (if (aggressive) 0.8f else 0.5f) + (if (aggressive) 0.2f else 0.5f) * it) }
         hosts.mapNotNull { devices[it.hostAddress.orEmpty()] }.map { device -> launch(io) { askInfoPage(device) } }.joinAll()

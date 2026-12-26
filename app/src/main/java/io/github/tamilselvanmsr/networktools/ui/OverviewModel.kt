@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import io.github.tamilselvanmsr.networktools.core.net.DnsClient
 import io.github.tamilselvanmsr.networktools.core.net.Ip
@@ -37,6 +38,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -65,7 +67,8 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
         private set
     var public by mutableStateOf<PublicAddress?>(null)
         private set
-    var looking by mutableStateOf(false)
+    /** Starts out true, because nothing has been looked for yet. */
+    var looking by mutableStateOf(true)
         private set
     var nat by mutableStateOf(NatKind.UNKNOWN)
         private set
@@ -94,6 +97,7 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
                 connection = now
                 val key = Triple(now.kind, now.ipv4, now.gateway)
                 if (key == examined && public != null) return@collectLatest
+                looking = now.kind != LinkKind.NONE
                 // Settings arrive one after another when a network comes up.
                 delay(300)
                 examine(now)
@@ -107,16 +111,12 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
                 while (true) {
                     val wait = checkedAt + CHECK_EVERY - SystemClock.elapsedRealtime()
                     if (checkedAt != 0L && wait > 0) delay(wait)
-                    if (connection.kind != LinkKind.NONE) checkServices()
+                    snapshotFlow { connection.kind }.first { it != LinkKind.NONE }
+                    checkServices()
                     checkedAt = SystemClock.elapsedRealtime()
                 }
             }
         }
-    }
-
-    fun refresh() {
-        examined = null
-        public = null
     }
 
     suspend fun examine(now: Connection = connection) = coroutineScope {

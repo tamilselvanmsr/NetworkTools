@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -62,12 +64,19 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
@@ -82,13 +91,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import kotlin.math.roundToInt
 
 private val itemGap = 12.dp
 
 /** The frame of every tool: a title bar with a way back, over one scrolling column. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: LazyListScope.() -> Unit) {
+fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -103,6 +113,7 @@ fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.
         Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
+                state = state,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                 verticalArrangement = Arrangement.spacedBy(itemGap),
                 content = content,
@@ -150,7 +161,7 @@ fun Fact(label: String, value: String?, mono: Boolean = false, content: (@Compos
         if (content != null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { content() }
         } else {
-            Text(value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+            Text(if (mono) value.breakable() else value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
         }
     }
 }
@@ -207,11 +218,19 @@ fun HostField(
 
 @Composable
 fun <T> Choices(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, title: String = "", label: (T) -> String) {
+    val scroll = rememberScrollState()
+    var chosen by remember { mutableStateOf(IntRange.EMPTY) }
+    // The current choice may lie beyond the edge.
+    LaunchedEffect(chosen, scroll.viewportSize) {
+        val shown = scroll.value..scroll.value + scroll.viewportSize
+        if (scroll.viewportSize > 0 && !chosen.isEmpty() && (chosen.first !in shown || chosen.last !in shown)) scroll.scrollTo((chosen.first + chosen.last - scroll.viewportSize) / 2)
+    }
     Column(modifier) {
         if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEach { option ->
-                FilterChip(selected = option == selected, onClick = { onSelect(option) }, enabled = enabled, label = { Text(label(option)) })
+                val spot = if (option == selected) Modifier.onPlaced { chip -> chip.positionInParent().x.roundToInt().let { chosen = it..it + chip.size.width } } else Modifier
+                FilterChip(selected = option == selected, onClick = { onSelect(option) }, modifier = spot, enabled = enabled, label = { Text(label(option)) })
             }
         }
     }
