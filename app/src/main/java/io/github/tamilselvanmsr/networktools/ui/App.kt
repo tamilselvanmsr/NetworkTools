@@ -1,0 +1,196 @@
+package io.github.tamilselvanmsr.networktools.ui
+
+import android.app.Application
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.NetworkPing
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
+import io.github.tamilselvanmsr.networktools.ui.components.friendly
+import io.github.tamilselvanmsr.networktools.ui.screens.CellScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.DeviceScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.DnsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.HomeScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.InfoScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.IperfScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.LanScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.PingScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.PortsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.SpeedScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.SubnetScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.TraceScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WakeScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WebScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WhoisScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WifiScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+
+enum class ToolGroup(val title: String) { DISCOVER("Discover"), MEASURE("Measure"), LOOK_UP("Look up") }
+
+@Suppress("DEPRECATION")
+enum class Tool(val title: String, val summary: String, val icon: ImageVector, val group: ToolGroup?) {
+    HOME("Network Tools", "", Icons.Rounded.Lan, null),
+    LAN("Local network", "Every device, by name and address", Icons.Rounded.Lan, ToolGroup.DISCOVER),
+    PORTS("Port scanner", "Open ports and what runs on them", Icons.Rounded.Radar, ToolGroup.DISCOVER),
+    WIFI("Wi-Fi scanner", "Access points, channels, security", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
+    CELLS("Cell towers", "Base stations, bands and signal", Icons.Rounded.CellTower, ToolGroup.DISCOVER),
+    PING("Ping", "Latency, jitter and loss", Icons.Rounded.NetworkPing, ToolGroup.MEASURE),
+    TRACE("Traceroute", "The path to a host, hop by hop", Icons.Rounded.Route, ToolGroup.MEASURE),
+    SPEED("Speed test", "Download, upload, latency", Icons.Rounded.Speed, ToolGroup.MEASURE),
+    IPERF("iPerf3", "Throughput between two devices", Icons.Rounded.SwapVert, ToolGroup.MEASURE),
+    INFO("Connection info", "Addresses, gateway, public IP", Icons.Rounded.Info, ToolGroup.LOOK_UP),
+    DNS("DNS lookup", "Records from any server", Icons.Rounded.Dns, ToolGroup.LOOK_UP),
+    WHOIS("Whois and IP", "Who owns a domain or address", Icons.Rounded.ManageSearch, ToolGroup.LOOK_UP),
+    WEB("Web inspector", "Headers, certificate, TLS", Icons.Rounded.TravelExplore, ToolGroup.LOOK_UP),
+    SUBNET("Subnet calculator", "Ranges, masks and splits", Icons.Rounded.Calculate, ToolGroup.LOOK_UP),
+    WAKE("Wake-on-LAN", "Switch on a sleeping computer", Icons.Rounded.PowerSettingsNew, ToolGroup.LOOK_UP),
+    DEVICE("Device", "", Icons.Rounded.Lan, null),
+}
+
+/** One visited page. The id tells a new visit with new input from coming back to an old one. */
+data class Entry(val id: Int, val tool: Tool, val argument: String)
+
+typealias Open = (tool: Tool, argument: String) -> Unit
+
+private val stackSaver = listSaver<List<Entry>, String>(
+    save = { stack -> stack.map { "${it.id}|${it.tool.name}|${it.argument}" } },
+    restore = { saved -> saved.map { text -> text.split('|', limit = 3).let { Entry(it[0].toInt(), Tool.valueOf(it[1]), it[2]) } } },
+)
+
+@Composable
+fun App() {
+    var stack by rememberSaveable(stateSaver = stackSaver) { mutableStateOf(listOf(Entry(0, Tool.HOME, ""))) }
+    val open: Open = { tool, argument -> stack = stack + Entry(stack.maxOf { it.id } + 1, tool, argument) }
+    val back = { if (stack.size > 1) stack = stack.dropLast(1) }
+    BackHandler(enabled = stack.size > 1, onBack = back)
+    val holder = rememberSaveableStateHolder()
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        AnimatedContent(
+            targetState = stack.last(),
+            contentKey = { it.id },
+            transitionSpec = {
+                val forward = targetState.id > initialState.id
+                (fadeIn() + slideInHorizontally { if (forward) it / 10 else -it / 10 }) togetherWith (fadeOut() + slideOutHorizontally { if (forward) -it / 10 else it / 10 })
+            },
+            label = "page",
+        ) { entry ->
+            holder.SaveableStateProvider(entry.id) {
+                when (entry.tool) {
+                    Tool.HOME -> HomeScreen(open)
+                    Tool.LAN -> LanScreen(back, open)
+                    Tool.DEVICE -> DeviceScreen(entry.argument, back, open)
+                    Tool.PORTS -> PortsScreen(entry, back)
+                    Tool.WIFI -> WifiScreen(back)
+                    Tool.CELLS -> CellScreen(back)
+                    Tool.PING -> PingScreen(entry, back)
+                    Tool.TRACE -> TraceScreen(entry, back, open)
+                    Tool.SPEED -> SpeedScreen(back)
+                    Tool.IPERF -> IperfScreen(back)
+                    Tool.INFO -> InfoScreen(back, open)
+                    Tool.DNS -> DnsScreen(entry, back)
+                    Tool.WHOIS -> WhoisScreen(entry, back)
+                    Tool.WEB -> WebScreen(entry, back)
+                    Tool.SUBNET -> SubnetScreen(back)
+                    Tool.WAKE -> WakeScreen(entry, back)
+                }
+            }
+        }
+    }
+}
+
+/** Runs one job at a time and outlives the page, so a scan carries on while other tools are open. */
+abstract class ToolModel(application: Application) : AndroidViewModel(application) {
+    protected val services = (application as NetworkToolsApp).services
+
+    var running by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        protected set
+
+    private var job: Job? = null
+    private var lastEntry = -1
+
+    fun arrive(entry: Entry) {
+        if (entry.id == lastEntry) return
+        lastEntry = entry.id
+        if (entry.argument.isNotEmpty()) accept(entry.argument)
+    }
+
+    protected open fun accept(argument: String) = Unit
+
+    protected fun begin(block: suspend CoroutineScope.() -> Unit) {
+        job?.cancel()
+        error = null
+        running = true
+        job = viewModelScope.launch {
+            val current = coroutineContext.job
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.friendly()
+            } finally {
+                if (job === current || job == null) running = false
+            }
+        }
+    }
+
+    fun stop() {
+        job?.cancel()
+        running = false
+    }
+}
+
+@Composable
+fun Arrive(model: ToolModel, entry: Entry) = LaunchedEffect(entry.id) { model.arrive(entry) }
+
+/** Long scans would otherwise be cut short when the screen turns off. */
+@Composable
+fun KeepAwake(active: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(active) {
+        view.keepScreenOn = active
+        onDispose { view.keepScreenOn = false }
+    }
+}

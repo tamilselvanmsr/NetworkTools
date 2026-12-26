@@ -1,0 +1,114 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v5.5.0
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: gradle
+
+      - name: Accept Android SDK licenses
+        run: yes | $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+      - name: Install Android SDK packages
+        run: $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0"
+
+      # "full" is the build to install; "play" is the one a store would accept (see app/build.gradle.kts).
+      - name: Build with Gradle
+        run: ./gradlew assembleFullRelease assemblePlayRelease --no-configuration-cache
+
+      - name: Name the APKs
+        run: |
+          mkdir apk
+          mv app/build/outputs/apk/full/release/app-full-release.apk apk/NetworkTools.apk
+          mv app/build/outputs/apk/play/release/app-play-release.apk apk/NetworkTools-play.apk
+
+      # Uploaded before the tests run, so a failing test never holds back an APK.
+      - name: Upload APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: NetworkTools
+          path: apk/NetworkTools.apk
+          if-no-files-found: error
+
+      - name: Upload the store APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: NetworkTools-play
+          path: apk/NetworkTools-play.apk
+          if-no-files-found: error
+
+      # A failure marks this step, and the next one reports it, but the workflow still passes.
+      - name: Run unit tests
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./gradlew testFullDebugUnitTest --no-configuration-cache 2>&1 | tee unit-tests.log
+
+      - name: Report unit test results
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          results = glob.glob('app/build/test-results/testFullDebugUnitTest/*.xml')
+          total = failed = skipped = 0
+          for path in results:
+              for case in ET.parse(path).getroot().iter('testcase'):
+                  total += 1
+                  skipped += case.find('skipped') is not None
+                  problems = case.findall('failure') + case.findall('error')
+                  if problems:
+                      failed += 1
+                      message = ' '.join((problems[0].get('message') or problems[0].text or '').split())[:400]
+                      print(f"::error title=Unit test failed::{case.get('classname')} > {case.get('name')}: {message}")
+          if not results and os.path.exists('unit-tests.log'):
+              for line in open('unit-tests.log', encoding='utf-8', errors='replace'):
+                  if line.startswith('e: '):
+                      print('::error title=Unit test compile error::' + line[3:].strip()[:400])
+          print(f"::notice title=Unit tests::{total - skipped} run, {failed} failed, {skipped} skipped (they need the internet)")
+          PY
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: unit-test-results
+          path: app/build/reports/tests/testFullDebugUnitTest/
+
+  # A pushed tag also publishes the APK as a GitHub release, described by the tagged commit's message.
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download APK
+        uses: actions/download-artifact@v7
+        with:
+          name: NetworkTools
+          path: apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git log -1 --format=%b | sed '/^Co-Authored-By:/Id' > notes.md
+          gh release create "$GITHUB_REF_NAME" apk/NetworkTools.apk --verify-tag --latest --title "$(git log -1 --format=%s)" --notes-file notes.md

@@ -1,0 +1,377 @@
+package io.github.tamilselvanmsr.networktools.ui.components
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Error
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+
+private val itemGap = 12.dp
+
+/** The frame of every tool: a title bar with a way back, over one scrolling column. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, content: LazyListScope.() -> Unit) {
+    Scaffold(
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") } },
+                actions = actions,
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
+            )
+        },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+                verticalArrangement = Arrangement.spacedBy(itemGap),
+                content = content,
+            )
+        }
+    }
+}
+
+@Composable
+fun Panel(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(padding), content = content)
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: String = "") {
+    Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (trailing.isNotEmpty()) Text(trailing, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+fun Context.copyText(label: String, value: String) {
+    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, value))
+    Toast.makeText(this, "$label copied", Toast.LENGTH_SHORT).show()
+}
+
+fun Context.shareText(subject: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text)
+    startActivity(Intent.createChooser(intent, "Share $subject"))
+}
+
+/** One fact. Press and hold copies it. Draws nothing when there is no value, so callers can list everything. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Fact(label: String, value: String?, mono: Boolean = false) {
+    if (value.isNullOrBlank()) return
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).combinedClickable(onClickLabel = null, onLongClickLabel = "Copy $label", onLongClick = { context.copyText(label, value) }, onClick = {}).padding(vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(label, Modifier.widthIn(min = 96.dp, max = 132.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+    }
+}
+
+@Composable
+fun FactPanel(title: String, vararg facts: Triple<String, String?, Boolean>) {
+    if (facts.all { it.second.isNullOrBlank() }) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(title)
+        Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { facts.forEach { Fact(it.first, it.second, it.third) } }
+    }
+}
+
+fun fact(label: String, value: String?, mono: Boolean = false) = Triple(label, value, mono)
+
+@Composable
+fun HostField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    recents: List<String> = emptyList(),
+    keyboard: KeyboardType = KeyboardType.Uri,
+    singleLine: Boolean = true,
+    onGo: (() -> Unit)? = null,
+) {
+    val focus = LocalFocusManager.current
+    Column(modifier) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            label = { Text(label) },
+            enabled = enabled,
+            singleLine = singleLine,
+            textStyle = AppTheme.mono.merge(MaterialTheme.typography.bodyLarge.copy(fontFamily = AppTheme.mono.fontFamily)),
+            trailingIcon = if (value.isNotEmpty() && enabled) ({ IconButton(onClick = { onChange("") }) { Icon(Icons.Rounded.Close, contentDescription = "Clear", Modifier.size(18.dp)) } }) else null,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = keyboard, imeAction = if (onGo != null) ImeAction.Go else ImeAction.Done),
+            keyboardActions = KeyboardActions(onGo = {
+                focus.clearFocus()
+                onGo?.invoke()
+            }),
+            shape = MaterialTheme.shapes.medium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val others = recents.filter { it != value }
+        if (others.isNotEmpty() && enabled) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                others.take(6).forEach { recent -> AssistChip(onClick = { onChange(recent) }, label = { Text(recent.take(32), style = MaterialTheme.typography.bodySmall) }) }
+            }
+        }
+    }
+}
+
+@Composable
+fun <T> Choices(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, title: String = "", label: (T) -> String) {
+    Column(modifier) {
+        if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { option ->
+                FilterChip(selected = option == selected, onClick = { onSelect(option) }, enabled = enabled, label = { Text(label(option)) })
+            }
+        }
+    }
+}
+
+@Composable
+fun Toggle(title: String, summary: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
+    }
+}
+
+@Composable
+fun RunButton(running: Boolean, start: String, onStart: () -> Unit, onStop: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val focus = LocalFocusManager.current
+    Button(
+        onClick = {
+            focus.clearFocus()
+            if (running) onStop() else onStart()
+        },
+        enabled = running || enabled,
+        modifier = modifier.fillMaxWidth().height(50.dp),
+        shape = MaterialTheme.shapes.medium,
+        colors = if (running) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest, contentColor = MaterialTheme.colorScheme.onSurface) else ButtonDefaults.buttonColors(),
+    ) {
+        Icon(if (running) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = null, Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(if (running) "Stop" else start)
+    }
+}
+
+@Composable
+fun Stat(label: String, value: String, modifier: Modifier = Modifier, unit: String = "", style: TextStyle = MaterialTheme.typography.headlineSmall) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Row {
+            Text(value, Modifier.alignByBaseline(), style = style, maxLines = 1)
+            if (unit.isNotEmpty()) Text(" $unit", Modifier.alignByBaseline(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+fun StatRow(vararg stats: Triple<String, String, String>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        stats.forEach { Stat(it.first, it.second, Modifier.weight(1f), it.third, MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum")) }
+    }
+}
+
+enum class Tone { NEUTRAL, INFO, GOOD, WARNING, CRITICAL }
+
+@Composable
+fun Tone.color(): Color = when (this) {
+    Tone.NEUTRAL -> AppTheme.signals.muted
+    Tone.INFO -> AppTheme.signals.series1
+    Tone.GOOD -> AppTheme.signals.good
+    Tone.WARNING -> AppTheme.signals.warning
+    Tone.CRITICAL -> AppTheme.signals.critical
+}
+
+/** A small label with a coloured dot. The words carry the meaning; the colour only helps to find it. */
+@Composable
+fun Tag(text: String, tone: Tone = Tone.NEUTRAL, modifier: Modifier = Modifier) {
+    Row(modifier.clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (tone != Tone.NEUTRAL) {
+            Box(Modifier.size(7.dp).background(tone.color(), CircleShape))
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+@Composable
+fun Notice(text: String, tone: Tone = Tone.INFO, modifier: Modifier = Modifier, action: String = "", onAction: () -> Unit = {}) {
+    val icon = when (tone) {
+        Tone.GOOD -> Icons.Rounded.CheckCircle
+        Tone.WARNING -> Icons.Rounded.Warning
+        Tone.CRITICAL -> Icons.Rounded.Error
+        else -> Icons.Rounded.Info
+    }
+    Panel(modifier) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, contentDescription = null, tint = tone.color(), modifier = Modifier.size(20.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text, style = MaterialTheme.typography.bodyMedium)
+                if (action.isNotEmpty()) Button(onClick = onAction, shape = MaterialTheme.shapes.medium) { Text(action) }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(icon: ImageVector, title: String, text: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(40.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, active: Boolean = false) {
+    Box(
+        modifier.size(40.dp).background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** Four bars, like the status bar's. [level] is 0 to 4. */
+@Composable
+fun SignalBars(level: Int, description: String, modifier: Modifier = Modifier) {
+    val on = if (level <= 1) AppTheme.signals.critical else if (level == 2) AppTheme.signals.warning else AppTheme.signals.good
+    val off = MaterialTheme.colorScheme.outlineVariant
+    Row(modifier.semantics { contentDescription = description }, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
+        for (bar in 1..4) Box(Modifier.width(4.dp).height((4 + bar * 3).dp).background(if (bar <= level) on else off, RoundedCornerShape(1.5.dp)))
+    }
+}
+
+fun wifiLevel(rssi: Int): Int = when {
+    rssi >= -55 -> 4
+    rssi >= -67 -> 3
+    rssi >= -77 -> 2
+    rssi >= -88 -> 1
+    else -> 0
+}
+
+/** Share of a whole as a slim bar. */
+@Composable
+fun Meter(fraction: Float, color: Color, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.18f))) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
+@Composable
+fun Hairline() = HorizontalDivider(thickness = 1.dp, color = AppTheme.signals.hairline)
+
+/** A row reports itself shorter by the gap that [ToolScreen] adds below it, so the next row touches it. */
+private fun Modifier.joinedToNext() = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height - itemGap.roundToPx()) { placeable.place(0, 0) }
+}
+
+/** Rows of a list, joined into one panel, so long lists stay lazy. Only for direct items of a [ToolScreen]. */
+@Composable
+fun ListRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val radius = 16.dp
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(topStart = if (first) radius else 0.dp, topEnd = if (first) radius else 0.dp, bottomStart = if (last) radius else 0.dp, bottomEnd = if (last) radius else 0.dp),
+        modifier = (if (last) modifier else modifier.joinedToNext()).fillMaxWidth().heightIn(min = 44.dp),
+    ) {
+        Column {
+            content()
+            if (!last) Box(Modifier.padding(start = 16.dp)) { Hairline() }
+        }
+    }
+}

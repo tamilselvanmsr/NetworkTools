@@ -1,0 +1,138 @@
+package io.github.tamilselvanmsr.networktools
+
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfClient
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfConfig
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfDirection
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfReport
+import io.github.tamilselvanmsr.networktools.core.iperf.IperfServer
+import io.github.tamilselvanmsr.networktools.core.scan.PortResult
+import io.github.tamilselvanmsr.networktools.core.scan.PortScanner
+import io.github.tamilselvanmsr.networktools.core.scan.PortState
+import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
+import io.github.tamilselvanmsr.networktools.core.trace.ProbeReply
+import io.github.tamilselvanmsr.networktools.core.trace.TraceEngine
+import io.github.tamilselvanmsr.networktools.core.trace.Traceroute
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Runs the engines against real sockets on this machine. */
+class EngineTest {
+    private val loopback = InetAddress.getByName("127.0.0.1")
+
+    private fun serving(greeting: String, answer: String = "", block: (Int) -> Unit) = ServerSocket(0, 50, loopback).use { server ->
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        socket.use {
+                            if (greeting.isNotEmpty()) it.getOutputStream().write(greeting.toByteArray())
+                            val request = ByteArray(2048)
+                            if (it.getInputStream().read(request) > 0 && answer.isNotEmpty()) it.getOutputStream().write(answer.toByteArray())
+                        }
+                    }
+                }
+            }
+        }
+        block(server.localPort)
+    }
+
+    @Test
+    fun findsOpenTcpPorts() = serving("SSH-2.0-OpenSSH_9.6p1 Ubuntu-3\r\n") { port ->
+        val results = ConcurrentLinkedQueue<PortResult>()
+        val closed = ServerSocket(0, 1, loopback).use { it.localPort }
+        runBlocking { PortScanner.tcp(loopback, intArrayOf(port, closed), 16, 3000) { results += it } }
+        assertEquals(PortState.OPEN, results.single { it.port == port }.state)
+        assertEquals(PortState.CLOSED, results.single { it.port == closed }.state)
+        val service = ServiceDetector.detect("127.0.0.1", port)!!
+        assertEquals("ssh", service.name)
+        assertEquals("OpenSSH 9.6p1", service.product)
+        assertEquals("Ubuntu-3", service.detail)
+    }
+
+    @Test
+    fun reportsEveryPortExactlyOnce() {
+        val results = ConcurrentLinkedQueue<PortResult>()
+        val ports = (40_000..40_399).toList().toIntArray()
+        runBlocking { PortScanner.tcp(loopback, ports, 128, 250, retries = 1) { results += it } }
+        assertEquals(ports.toList(), results.map { it.port }.sorted())
+    }
+
+    @Test
+    fun recognisesWebServers() = serving("", "HTTP/1.1 200 OK\r\nServer: lighttpd/1.4\r\nContent-Length: 30\r\n\r\n<html><title>Camera</title></h") { port ->
+        val service = ServiceDetector.detect("127.0.0.1", port)!!
+        assertEquals("http", service.name)
+        assertEquals("lighttpd 1.4", service.product)
+        assertEquals("Camera", service.detail)
+    }
+
+    @Test
+    fun findsOpenUdpPorts() = DatagramSocket(0, loopback).use { server ->
+        thread(isDaemon = true) {
+            runCatching {
+                val packet = DatagramPacket(ByteArray(512), 512)
+                while (true) {
+                    server.receive(packet)
+                    server.send(DatagramPacket(byteArrayOf(1, 2, 3), 3, packet.socketAddress))
+                }
+            }
+        }
+        val results = ConcurrentLinkedQueue<PortResult>()
+        runBlocking { PortScanner.udp(loopback, intArrayOf(server.localPort), 4, 1500) { results += it } }
+        assertEquals(PortState.OPEN, results.single().state)
+    }
+
+    @Test
+    fun tracesRoutes() {
+        // Three routers, the second of which never answers, then the destination.
+        val engine = object : TraceEngine {
+            override val exactTiming = true
+            override suspend fun probe(target: InetAddress, ttl: Int, timeoutMs: Int) = when (ttl) {
+                1 -> ProbeReply("10.0.0.1", 1.0, false)
+                2 -> ProbeReply(null, null, false)
+                3 -> ProbeReply("10.0.2.1", 9.0, false)
+                else -> ProbeReply("127.0.0.1", 12.0, true)
+            }
+        }
+        val trace = Traceroute(loopback, engine, maxHops = 30, timeoutMs = 100)
+        runBlocking { repeat(3) { trace.round {} } }
+        assertTrue(trace.reached)
+        assertEquals(listOf(1, 2, 3, 4), trace.route.map { it.ttl })
+        assertEquals(100.0, trace.route[1].lossPercent, 0.0)
+        assertEquals(3, trace.route[3].sent)
+        assertEquals(12.0, trace.route[3].average!!, 0.0)
+    }
+
+    private fun freePort() = ServerSocket(0).use { it.localPort }
+
+    @Test
+    fun iperfClientAndServerAgree() {
+        val port = freePort()
+        val reports = CopyOnWriteArrayList<IperfReport>()
+        val server = IperfServer(port, onReport = { reports += it })
+        thread(isDaemon = true) { server.run() }
+        Thread.sleep(300)
+        server.use {
+            for (direction in IperfDirection.entries) {
+                val report = IperfClient(IperfConfig("127.0.0.1", port, direction = direction, streams = 2, seconds = 1)).run()
+                if (direction != IperfDirection.DOWNLOAD) assertTrue("$direction: ${report.upload}", report.upload!!.bytesReceived > 1_000_000)
+                if (direction != IperfDirection.UPLOAD) assertTrue("$direction: ${report.download}", report.download!!.bytesReceived > 1_000_000)
+            }
+            val udp = IperfClient(IperfConfig("127.0.0.1", port, udp = true, direction = IperfDirection.UPLOAD, seconds = 1, bitsPerSecond = 8_000_000)).run()
+            assertEquals(8_000_000.0, udp.upload!!.bitsPerSecond, 1_500_000.0)
+            assertEquals(0.0, udp.upload.lossPercent, 1.0)
+        }
+        assertEquals(4, reports.size)
+        assertNotNull(reports[1].upload)
+    }
+}
