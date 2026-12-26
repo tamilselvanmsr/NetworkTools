@@ -32,6 +32,33 @@ data class Signals(
     val hairline: Color,
 )
 
+/**
+ * A quiet background with writing of the same hue, for labels that stand for a kind of thing. The writing has a contrast of at
+ * least 6.5 to 1 against its background in both themes, and the words always say what the colour does.
+ */
+enum class Tint(private val light: Pair<Long, Long>, private val dark: Pair<Long, Long>) {
+    BLUE(0xFFE2EEFF to 0xFF024E9A, 0xFF173254 to 0xFFB8D7FE),
+    GREEN(0xFFD6F7DC to 0xFF016129, 0xFF113B1D to 0xFFA4E7B2),
+    VIOLET(0xFFF0E9FF to 0xFF5D3890, 0xFF372850 to 0xFFDBCAFE),
+    ORANGE(0xFFFEE8D8 to 0xFF783F02, 0xFF4B2705 to 0xFFFFC79E),
+    PINK(0xFFFFE4F2 to 0xFF812661, 0xFF4A213A to 0xFFFEBEE1),
+    TEAL(0xFFC7F8F7 to 0xFF055C5C, 0xFF033A3A to 0xFF7DE9E8),
+    RED(0xFFFEE7E4 to 0xFF8D2425, 0xFF4F211F to 0xFFFEC4BE),
+    OLIVE(0xFFF1EFC9 to 0xFF575203, 0xFF373301 to 0xFFDED88A),
+    INDIGO(0xFFE7ECFF to 0xFF3C449B, 0xFF282E55 to 0xFFC8D2FE),
+    LIME(0xFFE3F4D0 to 0xFF3E5A01, 0xFF27380C to 0xFFC1E19A),
+    YELLOW(0xFFFCEBC7 to 0xFF664B00, 0xFF402E01 to 0xFFF3D086),
+    SLATE(0xFFE7EEF5 to 0xFF48515B, 0xFF2C3239 to 0xFFCBD6E1),
+    ;
+
+    val background: Color
+        @Composable get() = Color(if (LocalDark.current) dark.first else light.first)
+    val content: Color
+        @Composable get() = Color(if (LocalDark.current) dark.second else light.second)
+}
+
+private val LocalDark = staticCompositionLocalOf { false }
+
 private val lightSignals = Signals(
     series1 = Color(0xFF257DE0), series2 = Color(0xFFF47230), series3 = Color(0xFF00B894), muted = Color(0xFFA9B2BD),
     good = Color(0xFF0AAC23), warning = Color(0xFFFBB315), serious = Color(0xFFF18A59), critical = Color(0xFFDC3C3D), hairline = Color(0xFFDDE2E9),
@@ -90,7 +117,7 @@ object AppTheme {
 
 @Composable
 fun NetworkToolsTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalSignals provides if (dark) darkSignals else lightSignals) {
+    CompositionLocalProvider(LocalSignals provides if (dark) darkSignals else lightSignals, LocalDark provides dark) {
         MaterialTheme(
             colorScheme = if (dark) darkColors else lightColors,
             typography = typography,

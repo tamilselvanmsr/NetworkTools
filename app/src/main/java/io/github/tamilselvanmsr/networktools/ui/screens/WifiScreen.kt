@@ -30,7 +30,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,7 +102,9 @@ fun WifiScreen(onBack: () -> Unit, model: WifiModel = viewModel()) {
         },
     )
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(permissions.granted, model.aggressive) {
+    // Counting up starts the scan over.
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(permissions.granted, model.aggressive, round) {
         if (permissions.granted) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.source.scan(model.aggressive).collect { model.snapshot = it } }
     }
     var view by rememberSaveable { mutableStateOf(WifiView.NETWORKS) }
@@ -109,7 +113,7 @@ fun WifiScreen(onBack: () -> Unit, model: WifiModel = viewModel()) {
     val snapshot = model.snapshot
     val networks = snapshot?.networks.orEmpty()
     ToolScreen(
-        Tool.WIFI.title, onBack,
+        Tool.WIFI.title, onBack, onRefresh = if (permissions.granted) ({ round++ }) else null,
         actions = { if (networks.isNotEmpty()) IconButton(onClick = { context.shareText("Wi-Fi networks", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the list") } },
     ) {
         if (!permissions.granted) {

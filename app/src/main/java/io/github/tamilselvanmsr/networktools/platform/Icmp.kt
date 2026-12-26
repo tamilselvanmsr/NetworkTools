@@ -52,6 +52,25 @@ private fun waitFor(fd: FileDescriptor, timeoutMs: Int): Int {
     return if (Os.poll(arrayOf(poll), timeoutMs) > 0) poll.revents.toInt() else 0
 }
 
+/** Sends one ping with somebody else's contents and returns those of the answer. Null if none arrives in time. */
+fun echo(target: InetAddress, sequence: Int, payload: ByteArray, timeoutMs: Int): ByteArray? = runCatching {
+    val ipv6 = target is Inet6Address
+    Os.socket(if (ipv6) OsConstants.AF_INET6 else OsConstants.AF_INET, OsConstants.SOCK_DGRAM, if (ipv6) OsConstants.IPPROTO_ICMPV6 else OsConstants.IPPROTO_ICMP).useFd { fd ->
+        val request = echoRequest(sequence, ipv6).copyOf(8) + payload
+        Os.sendto(fd, request, 0, request.size, 0, target, 0)
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        val answer = ByteArray(payload.size + 512)
+        while (true) {
+            val left = ((deadline - System.nanoTime()) / 1_000_000).toInt()
+            if (left <= 0 || waitFor(fd, left) and OsConstants.POLLIN == 0) return null
+            val size = Os.recvfrom(fd, answer, 0, answer.size, 0, null)
+            if (size >= 8 && answer[0].toInt() and 0xFF == (if (ipv6) 129 else 0)) return answer.copyOfRange(8, size)
+        }
+        @Suppress("UNREACHABLE_CODE")
+        null
+    }
+}.getOrNull()
+
 /** Pings through an unprivileged ICMP socket, and reads MAC addresses straight from the kernel. */
 class AndroidLinkLayer(private val network: Network?, private val interfaceName: String = "") : LinkLayer {
     override suspend fun sweep(addresses: List<Int>, timeoutMs: Int, onReply: (address: Int, rttMs: Double, ttl: Int?) -> Unit) {
@@ -149,7 +168,7 @@ private fun echoRequest(sequence: Int, ipv6: Boolean): ByteArray = ByteArray(40)
 
 /**
  * The kernel's list of link-layer neighbours (ARP, and its IPv6 counterpart). Android hides the usual files, and hides this too from apps
- * that target API 32 or later; that is why the "full" build targets 31.
+ * that target API 32 or later, which is one reason for the older target of the "full" build.
  */
 object NeighbourTable {
     fun read(): List<Neighbour> = runCatching { netlink() }.onFailure { Log.w("NetworkTools", "The kernel's neighbour table is out of reach", it) }.getOrNull()?.takeIf { it.isNotEmpty() }

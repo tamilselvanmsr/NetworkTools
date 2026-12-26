@@ -1,7 +1,7 @@
 # NetworkTools
 
 An Android app for looking at networks: what is on your Wi-Fi, which ports are open, how fast and how stable the
-connection is, and which cell towers the phone can hear. No ads, no accounts, no tracking.
+connection is, which cell towers the phone can hear, and which app talks to whom. No ads, no accounts, no tracking.
 
 Needs Android 8.0 or later.
 
@@ -9,13 +9,13 @@ Needs Android 8.0 or later.
 
 The first page shows how this phone reaches the internet: the phone, the router, the provider's routers and the public
 address, each with its delay and whether the address is private, CGNAT or public. Below it are the state of seven big
-web services, the Wi-Fi signal, the traffic and the devices on your network.
+web services, the Wi-Fi signal, the traffic and the devices on your network. Tap the traffic to see it app by app.
 
 ## Tools
 
 | | |
 |---|---|
-| **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, and who is online. Tap a service to open it in the right app. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
+| **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it in the right app. Pick the interface to scan, or type in another network. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
 | **Port scanner** | TCP and UDP, for a name, an address, a range (`192.168.1.1-50`) or a block (`192.168.1.0/24`). Identifies services by their banner, web title, certificate and version. |
 | **Wi-Fi scanner** | Access points with channel, width, Wi-Fi generation, security, WPS, maker and signal history, a channel graph, and the quietest channels. |
 | **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, frequency, signal, and distance where the modem reports it. Can place them on a map. |
@@ -23,7 +23,11 @@ web services, the Wi-Fi signal, the traffic and the devices on your network.
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
 | **iPerf3** | Client and server. TCP and UDP, up to 16 streams, both directions. Results in Mbps, MB/s and MB. |
-| **Connection info** | Addresses, gateway, DNS, link speed, public IP and provider. Tap a tag such as *CGNAT* to read what its range is for. |
+| **Connection info** | Every connection with its interface, and which one is active. Addresses, gateway, DNS, link speed, public IP and provider. Tap a tag such as *CGNAT* to read what its range is for. |
+| **Packet capture** | Which app contacts which host, on which port, and how much it sends. Every packet with its layers and bytes. Saves PCAP or PCAPNG files, which can be opened in the app again, shared, or read in Wireshark. |
+| **App data usage** | Download and upload of every app today, in 7 or in 30 days, on Wi-Fi or mobile data. |
+| **Firewall** | Keeps apps offline on Wi-Fi or mobile data, and blocks hosts, addresses and ports. *Has to be unlocked.* |
+| **Malware detection** | Warns when an app contacts a host known for malware, phishing or crime, and blocks it. *Has to be unlocked.* |
 | **More** | DNS lookup (also over HTTPS), Whois, web and TLS inspector, subnet calculator, Wake-on-LAN. |
 
 ### How devices are recognised
@@ -45,6 +49,36 @@ The app remembers the devices of each network on the phone, so it can say when e
 
 Scan only networks and devices that you own or have permission to test.
 
+### How the traffic tools work
+
+Packet capture, firewall and malware detection need no root. They use Android's VPN interface, which hands them the packets
+of all apps. There is no VPN server: everything goes straight to where the app wanted it to go.
+
+- Android runs only one VPN at a time, so these tools do not work together with another VPN app.
+- What apps encrypt stays encrypted. The names of hosts come from DNS and from the first bytes of a connection.
+- With *Private DNS* set to a provider, all lookups are encrypted. Hosts are then recognised only when a connection names
+  them, which most web connections do. The setting *Automatic* leaves no such gap.
+- TCP, UDP and pings get through. Android gives an app without root no way to pass on other protocols.
+- Captures show the packets between the apps and Network Tools. On the wire, their sizes and acknowledgments differ.
+- The firewall and the malware detection start again with the phone. To cover the first moments as well, choose Network Tools
+  as *Always-on VPN* in Android's settings.
+
+### Unlocking
+
+Firewall, malware detection and PCAPNG files are paid features. Outside Google Play, a token unlocks them. It is made for one
+phone and checked without a server:
+
+1. The user opens **Unlock** and sends you the installation code shown there.
+2. You make the token: `java tools/UnlockToken.java issue ABCD-EFGH-JKLM-NPQR`
+3. The user enters the token.
+
+Only the holder of the private key can make tokens. If you publish your own version of the app, make a key pair of your own
+once with `java tools/UnlockToken.java new-key`. The private key is stored in `.network-tools` in your home folder. Never
+commit it, and keep a copy: with a new key, all earlier tokens stop working.
+
+An installation code survives a reinstallation, but not a factory reset or a different signing key. Purchases through
+Google Play are not set up yet, so these features stay locked in the store build.
+
 ## Which APK to install
 
 Every push builds two APKs. Open the run under **Actions** and download one from *Artifacts*.
@@ -54,9 +88,11 @@ Every push builds two APKs. Open the run under **Actions** and download one from
 | For | Installing yourself | Publishing in a store |
 | Target | Android 12 (API 31) | Android 16 (API 36) |
 | MAC addresses of other devices | Yes | Only from devices that announce their own |
+| Apps known by name | All | Those with an icon |
+| Paid features | With a token | Not yet |
 
 Android hides MAC addresses from apps that target newer versions, and Google Play accepts only apps that do. That is
-the only reason for two builds. Play Protect may warn that the first one was made for an older version of Android.
+the main reason for two builds. Play Protect may warn that the first one was made for an older version of Android.
 
 Both are signed with the key in this repository, which is public, so anyone can sign with it. Before you publish the
 app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY_ALIAS` and `KEY_PASSWORD` when building.
@@ -67,6 +103,11 @@ app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY
 |---|---|
 | Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools and *Connection info* (for the name of your Wi-Fi) ask for it. |
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
+| VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
+| Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |
+| Notifications | Optional. Shows that one of the traffic tools is running, and warns of harmful hosts. |
+| List of apps | Not asked for. Names and icons for the traffic tools. |
+| Start with the phone | Not asked for. Brings the firewall and the malware detection back. |
 
 ## What leaves the phone
 
@@ -83,6 +124,10 @@ for your public address and measure the delay to the internet while they are ope
 | Team Cymru, through your DNS server | Network owners in traceroute |
 | Whois servers | Whois |
 | BeaconDB | Locating cell towers, after you press the button |
+| GitLab, Spamhaus, GitHub | Lists of harmful hosts, once a day while the malware detection is on |
+
+Captured packets, and the hosts that your apps contact, stay on the phone. The lists of harmful hosts are downloaded as a
+whole and compared there. A capture leaves the app only when you share or save it.
 
 ## Limits
 
@@ -91,6 +136,9 @@ for your public address and measure the delay to the internet while they are ope
 - Phones report only the towers their modem shares. Many list the current one and few details about its neighbours.
 - A 5G cell ID does not say how it is divided. The app assumes a 24-bit gNodeB number, the most common choice.
 - Phones and laptops often use a random MAC address, which names no maker.
+- Since version 11, Android tells no app the phone's own MAC address. You can copy it from the Wi-Fi settings once per
+  network, and the app remembers it.
+- The malware detection finds apps by the hosts they contact. It does not examine the apps themselves.
 
 ## Building
 
@@ -107,3 +155,10 @@ unit tests. `platform` holds what needs Android, and `ui` the screens. `tools/bu
 address makers from the IEEE, and `tools/build_models.py` the list of model names from Google Play.
 
 A pushed tag also publishes the APK as a GitHub release.
+
+## Lists of harmful hosts
+
+- [URLhaus](https://urlhaus.abuse.ch/) by abuse.ch, and a phishing list from OpenPhish, PhishTank and IPThreat, both
+  prepared by [malware-filter](https://gitlab.com/malware-filter)
+- [DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) by The Spamhaus Project
+- [Threat Intelligence Feeds](https://github.com/hagezi/dns-blocklists) by HaGeZi

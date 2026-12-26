@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,44 +76,58 @@ import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
 import io.github.tamilselvanmsr.networktools.platform.Lan
+import io.github.tamilselvanmsr.networktools.platform.LanOption
 import io.github.tamilselvanmsr.networktools.ui.KeepAwake
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.OverviewModel
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
+import io.github.tamilselvanmsr.networktools.ui.components.AddOwnMac
 import io.github.tamilselvanmsr.networktools.ui.components.AddressFact
+import io.github.tamilselvanmsr.networktools.ui.components.AddressText
+import io.github.tamilselvanmsr.networktools.ui.components.DelayLabel
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
 import io.github.tamilselvanmsr.networktools.ui.components.Fact
 import io.github.tamilselvanmsr.networktools.ui.components.FactPanel
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
+import io.github.tamilselvanmsr.networktools.ui.components.LARGEST_NETWORK
+import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
+import io.github.tamilselvanmsr.networktools.ui.components.MacFact
+import io.github.tamilselvanmsr.networktools.ui.components.MacText
+import io.github.tamilselvanmsr.networktools.ui.components.NetworkPicker
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
+import io.github.tamilselvanmsr.networktools.ui.components.OwnMacFact
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PathView
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
+import io.github.tamilselvanmsr.networktools.ui.components.Section
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
+import io.github.tamilselvanmsr.networktools.ui.components.ServiceLabels
 import io.github.tamilselvanmsr.networktools.ui.components.ServiceRow
-import io.github.tamilselvanmsr.networktools.ui.components.Tag
+import io.github.tamilselvanmsr.networktools.ui.components.SubnetFact
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
+import io.github.tamilselvanmsr.networktools.ui.components.addressStyle
 import io.github.tamilselvanmsr.networktools.ui.components.ago
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.dateTime
 import io.github.tamilselvanmsr.networktools.ui.components.fact
-import io.github.tamilselvanmsr.networktools.ui.components.millisText
 import io.github.tamilselvanmsr.networktools.ui.components.rememberServiceOpener
 import io.github.tamilselvanmsr.networktools.ui.components.shareText
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** One line of the device list: somebody who is here, or somebody who was. */
 data class LanEntry(val device: LanDevice, val firstSeen: Long, val lastSeen: Long, val online: Boolean, val isNew: Boolean) {
@@ -134,10 +147,22 @@ class LanModel(application: Application) : ToolModel(application) {
         private set
     var narrowed by mutableStateOf(false)
         private set
+    /** The networks to choose from. */
+    var options by mutableStateOf<List<LanOption>>(emptyList())
+        private set
+    /** Null means whichever network the phone is on. */
+    private var choice by mutableStateOf<String?>(null)
+    val chosen: LanOption? get() = options.firstOrNull { it.id == choice } ?: options.firstOrNull { !it.isCustom }
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+    private var lookAtEveryone = true
     /** The address of the device whose every port is being checked, and how far that has got. */
     var fullScan by mutableStateOf<Pair<String, Float>?>(null)
         private set
     private var fullScanJob: Job? = null
+
+    /** The interface on which this phone's own MAC address has to be typed in. Empty if Android tells it, or if there is none. */
+    var macWanted by mutableStateOf("")
+        private set
 
     val online: List<LanEntry> get() = entries.filter { it.online }
     val offline: List<LanEntry> get() = entries.filterNot { it.online }
@@ -160,13 +185,55 @@ class LanModel(application: Application) : ToolModel(application) {
     suspend fun watch() {
         var round = 0
         while (true) {
-            if (!running && fullScan == null) runCatching { lookAround(everyone = round++ % 8 == 0) }.onFailure { if (it is CancellationException) throw it }
-            delay(if (round <= 1) 4_000 else 12_000)
+            options = withContext(Dispatchers.IO) { services.network.lanOptions() }
+            if (!running && fullScan == null) {
+                val everyone = lookAtEveryone || round % 8 == 0
+                lookAtEveryone = false
+                runCatching { lookAround(everyone) }.onFailure { if (it is CancellationException) throw it }
+                round++
+            }
+            withTimeoutOrNull(if (round <= 1) 4_000 else 12_000) { nudge.receive() }
         }
     }
 
+    /** Greets every address again now instead of at the next round. */
+    fun lookAgain() {
+        lookAtEveryone = true
+        nudge.trySend(Unit)
+    }
+
+    fun choose(option: LanOption) {
+        if (option.id == chosen?.id) return
+        stop()
+        stopEveryPort()
+        choice = option.id
+        subnet = option.subnet
+        place = ""
+        entries = emptyList()
+        progress = null
+        finished = false
+        narrowed = false
+        lookAgain()
+    }
+
+    fun addNetwork(network: Subnet, name: String) {
+        services.store.setNetworks(services.store.networks().filterNot { it.first == network } + (network to name))
+        options = services.network.lanOptions()
+        options.firstOrNull { it.isCustom && it.subnet == network }?.let(::choose)
+    }
+
+    fun removeNetwork(option: LanOption) {
+        services.store.setNetworks(services.store.networks().filterNot { it.first == option.subnet })
+        services.store.forget(placeOf(option.subnet))
+        val wasChosen = option.id == chosen?.id
+        options = options - option
+        if (wasChosen) options.firstOrNull { !it.isCustom }?.let(::choose) ?: run { choice = null }
+    }
+
+    private fun placeOf(network: Subnet) = "added $network"
+
     private suspend fun lookAround(everyone: Boolean) = withContext(Dispatchers.IO) {
-        val lan = services.network.lanTarget()
+        val lan = services.network.lanTarget(choice)
         if (lan == null) {
             withContext(Dispatchers.Main) {
                 subnet = null
@@ -185,7 +252,7 @@ class LanModel(application: Application) : ToolModel(application) {
         lan.link.sweep(addresses, 900) { address, rtt, _ -> answers[Ip.format(address)] = rtt }
         val neighbours = lan.link.neighbours().filter { it.confirmed && it.ip in lan }.associateBy { it.ip }
         val seen = (answers.keys + neighbours.keys + target.selfIp).filter { it in lan }.map { ip ->
-            val mac = neighbours[ip]?.mac?.let(Mac::normalize)
+            val mac = (neighbours[ip]?.mac ?: target.self.mac?.takeIf { ip == target.selfIp })?.let(Mac::normalize)
             val before = live[ip]?.takeIf { mac == null || it.mac == null || it.mac == mac }
             val device = before ?: LanDevice(ip, mac, mac?.let(vendors::lookup), isGateway = ip == target.gateway, isSelf = ip == target.selfIp, remembered = book.find(ip, mac)?.details)
             val self = if (device.isSelf && before == null) describeSelf(device, target) else device
@@ -203,10 +270,11 @@ class LanModel(application: Application) : ToolModel(application) {
     private suspend fun settle(lan: Lan) {
         val target = lan.target
         val gatewayMac = target.gateway?.let { gateway -> lan.link.neighbours().firstOrNull { it.ip == gateway }?.mac }
-        val here = gatewayMac ?: "${target.subnet}@${target.gateway.orEmpty()}"
+        val here = if (lan.isCustom) placeOf(target.subnet) else gatewayMac ?: "${target.subnet}@${target.gateway.orEmpty()}"
         val opened = if (here == place) null else services.store.book(here)
         withContext(Dispatchers.Main) {
             subnet = target.subnet
+            macWanted = if (services.network.hidesMac && lan.network != null) lan.interfaceName else ""
             if (opened == null) return@withContext
             place = here
             book = opened
@@ -241,8 +309,8 @@ class LanModel(application: Application) : ToolModel(application) {
     }
 
     fun scan() = begin {
-        val lan = withContext(Dispatchers.IO) { services.network.lanTarget() } ?: throw java.io.IOException("Connect to Wi-Fi or Ethernet, or turn on your hotspot, then scan again.")
-        val limited = lan.target.copy(subnet = lan.target.subnet.limitedTo(4096))
+        val lan = withContext(Dispatchers.IO) { services.network.lanTarget(choice) } ?: throw java.io.IOException("Connect to Wi-Fi or Ethernet, or turn on your hotspot, then scan again.")
+        val limited = lan.target.copy(subnet = lan.target.subnet.limitedTo(LARGEST_NETWORK))
         narrowed = limited.subnet.prefix != lan.target.subnet.prefix
         finished = false
         progress = null
@@ -277,7 +345,7 @@ class LanModel(application: Application) : ToolModel(application) {
         fullScan = ip to 0f
         fullScanJob = viewModelScope.launch {
             try {
-                val lan = withContext(Dispatchers.IO) { services.network.lanTarget() } ?: return@launch
+                val lan = withContext(Dispatchers.IO) { services.network.lanTarget(choice) } ?: return@launch
                 val address = Ip.parseV4(ip)?.let(Ip::toInet) ?: return@launch
                 val open = java.util.concurrent.CopyOnWriteArrayList<PortResult>()
                 var done = 0
@@ -305,6 +373,20 @@ class LanModel(application: Application) : ToolModel(application) {
 
     fun stopEveryPort() {
         fullScanJob?.cancel()
+    }
+
+    /** Android keeps this phone's own MAC address to itself, but somebody has looked it up. */
+    fun setOwnMac(mac: String) {
+        val own = entries.firstOrNull { it.device.isSelf }?.device ?: return
+        viewModelScope.launch {
+            val vendor = withContext(Dispatchers.IO) {
+                services.network.rememberMac(macWanted, mac)
+                services.vendors().lookup(mac)
+            }
+            // An address typed in earlier must not stay behind as a device of its own.
+            book = DeviceBook(book.devices.map { if (it.ip == own.ip && it.mac == own.mac) it.copy(mac = null, vendor = null) else it })
+            keep(listOf(own.copy(mac = mac, vendor = vendor)), emptySet(), wholeNetwork = false)
+        }
     }
 
     /** Takes a device off the list. It comes back as new if it shows up again. */
@@ -364,11 +446,13 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
     ToolScreen(
         Tool.LAN.title, onBack,
         actions = { if (model.entries.isNotEmpty()) IconButton(onClick = { context.shareText("device list", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the list") } },
+        onRefresh = { if (!model.running) model.scan() },
     ) {
         item {
             Panel {
+                NetworkPicker(model.options, model.chosen, model::choose, model::addNetwork, model::removeNetwork, enabled = !model.running)
                 Toggle("Aggressive", "Checks up to 10,000 ports on every device. Takes a few minutes", model.aggressive, enabled = !model.running, onChange = model::chooseAggressive)
-                RunButton(model.running, model.subnet?.let { "Scan $it" } ?: "Scan network", model::scan, model::stop, Modifier.padding(top = 8.dp))
+                RunButton(model.running, "Scan network", model::scan, model::stop, Modifier.padding(top = 6.dp))
                 val progress = model.progress
                 if (model.running && progress != null) {
                     LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 14.dp))
@@ -380,8 +464,10 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
         if (model.narrowed) item { Notice("This network is very large, so only the 4,096 addresses around this phone are scanned.") }
         val online = model.online
         val offline = model.offline
-        if (model.finished && online.size == 1) item { Notice("Only this phone was found. Guest networks and some access points keep devices from seeing each other.") }
-        if (model.finished && online.size > 2 && online.count { it.device.mac == null && !it.device.isSelf } > online.size / 2) {
+        val onMac = model::setOwnMac.takeIf { model.macWanted.isNotEmpty() }
+        if (model.finished && online.isEmpty()) item { Notice("Nobody answered on ${model.subnet}. Check that this phone has a way there, through its router or a VPN.", Tone.WARNING) }
+        if (model.finished && online.size == 1 && online.first().device.isSelf) item { Notice("Only this phone was found. Guest networks and some access points keep devices from seeing each other.") }
+        if (model.finished && model.chosen?.isCustom != true && online.size > 2 && online.count { it.device.mac == null && !it.device.isSelf } > online.size / 2) {
             item { Notice("Android is hiding most hardware addresses from this build. The \"full\" build of the app can read them.") }
         }
         if (model.entries.isEmpty()) {
@@ -390,10 +476,10 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
         }
         val fresh = online.count { it.isNew }
         item(key = "online") { SectionTitle("${online.size} online", trailing = if (fresh == 0) "" else "$fresh new since last time") }
-        itemsIndexed(online, key = { _, entry -> entry.key }) { index, entry -> ListRow(index == 0, index == online.lastIndex) { DeviceRow(entry) { open(Tool.DEVICE, entry.device.ip) } } }
+        itemsIndexed(online, key = { _, entry -> entry.key }) { index, entry -> ListRow(index == 0, index == online.lastIndex) { DeviceRow(entry, model.subnet, onMac) { open(Tool.DEVICE, entry.device.ip) } } }
         if (offline.isNotEmpty()) {
             item(key = "offline") { SectionTitle("${offline.size} offline", trailing = "Seen here before") }
-            itemsIndexed(offline, key = { _, entry -> entry.key }) { index, entry -> ListRow(index == 0, index == offline.lastIndex) { DeviceRow(entry) { open(Tool.DEVICE, entry.device.ip) } } }
+            itemsIndexed(offline, key = { _, entry -> entry.key }) { index, entry -> ListRow(index == 0, index == offline.lastIndex) { DeviceRow(entry, model.subnet, onMac) { open(Tool.DEVICE, entry.device.ip) } } }
         }
     }
 }
@@ -415,34 +501,32 @@ private fun DeviceIcon(device: LanDevice, online: Boolean, size: Dp = 40.dp) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceRow(entry: LanEntry, onClick: () -> Unit) {
+private fun DeviceRow(entry: LanEntry, subnet: Subnet?, /** Null where nobody has to type in the MAC address. */ onMac: ((String) -> Unit)?, onClick: () -> Unit) {
     val device = entry.device
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         DeviceIcon(device, entry.online)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(device.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(device.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                when {
+                    !entry.online -> Text(ago(entry.lastSeen), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    device.isSelf -> Label("This phone", Tint.BLUE)
+                    device.rttMs != null -> DelayLabel(device.rttMs)
+                    else -> Label("Online", Tint.SLATE)
+                }
+            }
             // The name it announces itself under, when the title is what it is sold as.
             val second = listOf(device.aliases.firstOrNull().orEmpty(), device.model.takeUnless { device.name.contains(it) || it.contains(device.name) }.orEmpty()).firstOrNull { it.isNotEmpty() }
             if (second != null) Text(second, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(device.ip, style = AppTheme.mono)
-            if (device.mac != null) {
-                val maker = if (device.hasPrivateMac) "Random address" else device.vendor.orEmpty()
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(device.mac, maker).filter { it.isNotEmpty() }.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                AddressText(device.ip, subnet = subnet)
+                if (device.isGateway) Label("Gateway", Tint.BLUE)
+                if (entry.isNew) Label("New", Tint.ORANGE)
+                if (device.smart?.state?.isNotEmpty() == true) Label(device.smart.state.substringBefore(','), Tint.SLATE)
             }
-            val tags = buildList {
-                if (device.isSelf) add("This phone" to Tone.INFO)
-                if (device.isGateway) add("Gateway" to Tone.INFO)
-                if (entry.isNew) add("New" to Tone.WARNING)
-                if (device.smart?.state?.isNotEmpty() == true) add(device.smart.state.substringBefore(',') to Tone.NEUTRAL)
-                val services = device.offers.size
-                if (services > 0) add(count(services, "service") to Tone.NEUTRAL)
-            }
-            if (tags.isNotEmpty()) FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { tags.forEach { Tag(it.first, it.second) } }
+            if (device.mac != null) MacText(device.mac, device.vendor.orEmpty(), device.hasPrivateMac) else if (device.isSelf && onMac != null) AddOwnMac(onMac, Modifier.padding(top = 2.dp))
+            ServiceLabels(device.offers, Modifier.padding(top = 5.dp))
         }
-        val state = if (!entry.online) ago(entry.lastSeen) else if (device.isSelf) "" else device.rttMs?.let { millisText(it) } ?: "Online"
-        Text(state, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -452,14 +536,16 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
     val entry = model.find(ip)
     val openService = rememberServiceOpener()
     if (entry == null) {
-        ToolScreen(ip, onBack) { item { EmptyState(Icons.Rounded.DeviceUnknown, "No details for $ip", "Scan the network again to find it.") } }
+        ToolScreen(ip, onBack, onRefresh = model::lookAgain) { item { EmptyState(Icons.Rounded.DeviceUnknown, "No details for $ip", "Scan the network again to find it.") } }
         return
     }
     val device = entry.device
     val offers = device.offers
     val checking = model.fullScan?.takeIf { it.first == ip }
     KeepAwake(checking != null)
-    ToolScreen(device.name, onBack) {
+    // A device on another network leaves through a connection that this phone knows nothing about.
+    val isHere = overview.connection.isLocal && Ip.parseV4(device.ip)?.let { address -> overview.connection.subnet?.contains(address) } == true
+    ToolScreen(device.name, onBack, onRefresh = model::lookAgain) {
         item {
             Panel {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -467,8 +553,11 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(device.name, style = MaterialTheme.typography.titleLarge)
                         device.aliases.take(3).forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                        val state = if (entry.online) "Online" + device.rttMs?.takeIf { !device.isSelf }?.let { ", answers in ${millisText(it)}" }.orEmpty() else "Offline, last seen ${ago(entry.lastSeen)}"
-                        Text("${device.kind.label} · $state", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${device.kind.label} · ${if (entry.online) "Online" else "Offline, last seen ${ago(entry.lastSeen)}"}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                            AddressText(device.ip, subnet = model.subnet, style = addressStyle)
+                            if (entry.online && !device.isSelf) DelayLabel(device.rttMs)
+                        }
                     }
                 }
                 val web = offers.mapNotNull { it.link }.firstOrNull { it.uri.startsWith("http") }
@@ -484,7 +573,7 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
                 }
             }
         }
-        if (overview.connection.isLocal) item {
+        if (isHere) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle("Way to the internet")
                 val path = internetPath(overview, model.entries.firstOrNull { it.device.isGateway }, open, entry)
@@ -519,17 +608,16 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
         item {
             val subnet = model.subnet
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("Addresses")
-                Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                Section("Addresses") {
                     AddressFact("IPv4", device.ip, subnet)
-                    if (overview.connection.isLocal) AddressFact("Public IPv4", overview.public?.ipv4)
+                    if (device.isSelf) OwnMacFact(device.mac, model.macWanted.isNotEmpty(), model::setOwnMac) else MacFact(device.mac, device.vendor.orEmpty(), device.hasPrivateMac)
+                    if (isHere) AddressFact("Public IPv4", overview.public?.ipv4)
                     device.ipv6.forEachIndexed { index, address -> AddressFact(if (index == 0) "IPv6" else "", address) }
-                    Fact("MAC address", device.mac, mono = true)
-                    Fact("Subnet", subnet?.let { "$it\n${Ip.format(it.mask)}" }, mono = true)
+                    SubnetFact(subnet)
                     Fact("DNS name", device.dnsName, mono = true)
                     Fact("Local name", device.mdnsName.takeIf { it.isNotEmpty() }?.let { "$it.local" }, mono = true)
                 }
-                if (overview.connection.isLocal && overview.public != null) Text("${overview.nat.label}: ${overview.nat.summary}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (isHere && overview.public != null) Text("${overview.nat.label}: ${overview.nat.summary}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item {

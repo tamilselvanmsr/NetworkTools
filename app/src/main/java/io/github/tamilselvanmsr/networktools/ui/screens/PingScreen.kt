@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.NetworkPing
+import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.TargetParser
 import io.github.tamilselvanmsr.networktools.core.ping.PingReply
 import io.github.tamilselvanmsr.networktools.core.ping.PingStats
@@ -35,6 +38,7 @@ import io.github.tamilselvanmsr.networktools.ui.KeepAwake
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
+import io.github.tamilselvanmsr.networktools.ui.components.DelayLabel
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
 import io.github.tamilselvanmsr.networktools.ui.components.HostField
 import io.github.tamilselvanmsr.networktools.ui.components.Line
@@ -43,11 +47,14 @@ import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
+import io.github.tamilselvanmsr.networktools.ui.components.ScopeTag
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.StatRow
 import io.github.tamilselvanmsr.networktools.ui.components.Tag
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
+import io.github.tamilselvanmsr.networktools.ui.components.addressStyle
+import io.github.tamilselvanmsr.networktools.ui.components.breakable
 import io.github.tamilselvanmsr.networktools.ui.components.millis
 import io.github.tamilselvanmsr.networktools.ui.components.millisText
 import io.github.tamilselvanmsr.networktools.ui.components.percent
@@ -126,7 +133,11 @@ fun PingScreen(entry: Entry, onBack: () -> Unit, model: PingModel = viewModel())
                 val stats = PingStats.of(replies)
                 Panel {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text(model.address, style = AppTheme.mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.SettingsEthernet, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            Text(model.address.breakable(), Modifier.weight(1f, fill = false), style = addressStyle)
+                            ScopeTag(model.address)
+                        }
                         StatRow(Triple("Average", if (stats.received > 0) millis(stats.avg) else "–", "ms"), Triple("Jitter", if (stats.received > 1) millis(stats.jitter) else "–", "ms"), Triple("Loss", percent(stats.lossPercent), ""))
                         val window = replies.takeLast(120)
                         LineChart(
@@ -158,6 +169,7 @@ fun PingScreen(entry: Entry, onBack: () -> Unit, model: PingModel = viewModel())
         }
         if (replies.isNotEmpty()) {
             val recent = replies.asReversed().take(200)
+            val local = !Ip.isPublic(model.address)
             item { SectionTitle("Replies", trailing = "${replies.count { it.received }} of ${replies.size}") }
             itemsIndexed(recent, key = { index, reply -> "${reply.sequence}-${recent.size - index}" }) { index, reply ->
                 ListRow(index == 0, index == recent.lastIndex) {
@@ -166,7 +178,7 @@ fun PingScreen(entry: Entry, onBack: () -> Unit, model: PingModel = viewModel())
                         Text(reply.from.ifEmpty { "–" }, Modifier.weight(1f), style = AppTheme.mono, maxLines = 1)
                         if (reply.received) {
                             reply.ttl?.let { Text("TTL $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            Text(millisText(reply.rttMs), style = MaterialTheme.typography.titleSmall)
+                            DelayLabel(reply.rttMs, far = !local)
                         } else {
                             Tag(reply.problem.ifEmpty { "Timed out" }, Tone.CRITICAL)
                         }

@@ -67,6 +67,7 @@ object AddressRanges {
     val v6: List<AddressRange> = listOf(
         AddressRange("fe80::/10", AddressScope.LINK_LOCAL, "Every device's own address on its local network", "RFC 4291"),
         AddressRange("fc00::/7", AddressScope.UNIQUE_LOCAL, "Private networks. In practice they start with fd", "RFC 4193"),
+        AddressRange("fec0::/10", AddressScope.UNIQUE_LOCAL, "Site-local addresses, the former kind of private network", "RFC 3879"),
         AddressRange("2001:db8::/32", AddressScope.DOCUMENTATION, "Examples in manuals", "RFC 3849"),
         AddressRange("2000::/3", AddressScope.PUBLIC, "Global addresses, the public internet of IPv6", "RFC 4291"),
         AddressRange("::1/128", AddressScope.LOOPBACK, "The device itself", "RFC 4291"),

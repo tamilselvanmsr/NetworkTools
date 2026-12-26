@@ -31,9 +31,12 @@ data class DnsRecord(
     val typeName: String get() = DnsType.nameOf(type)
 }
 
+data class DnsQuestion(val name: String, val type: Int)
+
 data class DnsMessage(
     val id: Int,
     val flags: Int,
+    val questions: List<DnsQuestion>,
     val answers: List<DnsRecord>,
     val authority: List<DnsRecord>,
     val additional: List<DnsRecord>,
@@ -107,19 +110,31 @@ object DnsCodec {
         val id = reader.u16()
         val flags = reader.u16()
         val counts = IntArray(4) { reader.u16() }
-        repeat(counts[0]) {
-            reader.name()
-            reader.skip(4)
-        }
+        val questions = List(counts[0]) { DnsQuestion(reader.name(), reader.u16()).also { reader.skip(2) } }
         val sections = List(3) { mutableListOf<DnsRecord>() }
         for (section in 0..2) {
             repeat(counts[section + 1]) { reader.record()?.let { sections[section] += it } }
         }
-        return DnsMessage(id, flags, sections[0], sections[1], sections[2])
+        return DnsMessage(id, flags, questions, sections[0], sections[1], sections[2])
+    }
+
+    /** Where the questions of a message end and the answers begin. */
+    fun endOfQuestions(bytes: ByteArray): Int {
+        val reader = Reader(bytes, bytes.size)
+        reader.skip(4)
+        val questions = reader.u16()
+        reader.skip(6)
+        repeat(questions) {
+            reader.name()
+            reader.skip(4)
+        }
+        require(reader.position <= bytes.size) { "Truncated DNS message" }
+        return reader.position
     }
 
     private class Reader(private val bytes: ByteArray, private val length: Int) {
-        private var position = 0
+        var position = 0
+            private set
 
         fun u8(): Int {
             if (position >= length) throw IllegalArgumentException("Truncated DNS message")

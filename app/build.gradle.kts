@@ -14,8 +14,8 @@ android {
     defaultConfig {
         applicationId = "io.github.tamilselvanmsr.networktools"
         minSdk = 26
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     // Android only lets an app read the kernel's neighbour table (which holds the MAC address of

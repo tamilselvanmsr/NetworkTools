@@ -1,14 +1,17 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
 import android.app.Application
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Share
@@ -20,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -41,6 +46,7 @@ import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
+import io.github.tamilselvanmsr.networktools.ui.components.DelayLabel
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
 import io.github.tamilselvanmsr.networktools.ui.components.HostField
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
@@ -184,13 +190,13 @@ fun TraceScreen(entry: Entry, onBack: () -> Unit, open: Open, model: TraceModel 
 @Composable
 private fun HopRow(hop: Hop, scale: Double, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(enabled = hop.address != null, onClickLabel = "Look up this address", onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("${hop.ttl}", Modifier.width(24.dp), style = AppTheme.mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(Modifier.size(24.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) { Text("${hop.ttl}", style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(hop.address ?: "No reply", Modifier.weight(1f), style = AppTheme.mono, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (hop.address == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(hop.address ?: "No reply", Modifier.weight(1f), style = AppTheme.mono.copy(fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (hop.address == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                 hop.address?.let { address ->
                     ScopeTag(address)
-                    Text(millisText(hop.average), style = MaterialTheme.typography.titleSmall)
+                    DelayLabel(hop.average, far = Ip.isPublic(address))
                 }
             }
             if (hop.name.isNotEmpty()) Text(hop.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

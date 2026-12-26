@@ -38,7 +38,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -61,6 +63,9 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
     private val services = (application as NetworkToolsApp).services
     val monitor get() = services.network
 
+    /** Everything this phone is connected to, the active connection first. */
+    var connections by mutableStateOf<List<Connection>>(emptyList())
+        private set
     var connection by mutableStateOf(Connection())
         private set
     var phoneModel by mutableStateOf(Build.MODEL)
@@ -93,14 +98,16 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
     suspend fun watch(dashboard: Boolean): Unit = coroutineScope {
         launch { services.models().lookup(Build.MODEL)?.let { phoneModel = it.name } }
         launch {
-            monitor.changes().collectLatest { now ->
-                connection = now
-                val key = Triple(now.kind, now.ipv4, now.gateway)
+            monitor.changes().map { all ->
+                connections = all
+                connection = all.firstOrNull { it.isActive } ?: Connection()
+                Triple(connection.kind, connection.ipv4, connection.gateway)
+            }.distinctUntilChanged().collectLatest { key ->
                 if (key == examined && public != null) return@collectLatest
-                looking = now.kind != LinkKind.NONE
+                looking = key.first != LinkKind.NONE
                 // Settings arrive one after another when a network comes up.
                 delay(300)
-                examine(now)
+                examine()
                 examined = key
             }
         }

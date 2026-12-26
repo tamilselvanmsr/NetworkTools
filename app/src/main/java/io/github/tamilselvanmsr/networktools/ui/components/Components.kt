@@ -11,19 +11,22 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +67,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +88,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -92,13 +98,37 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private val itemGap = 12.dp
+
+/**
+ * Lets people pull a page down to load it again.
+ *
+ * @param busy keeps the spinner turning. Leave it off for long work that shows its progress elsewhere.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Refreshable(onRefresh: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false, content: @Composable BoxScope.() -> Unit) {
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(pulled, busy) {
+        if (!pulled) return@LaunchedEffect
+        delay(700)
+        if (!busy) pulled = false
+    }
+    PullToRefreshBox(pulled, {
+        pulled = true
+        onRefresh()
+    }, modifier, contentAlignment = Alignment.TopCenter, content = content)
+}
 
 /** The frame of every tool: a title bar with a way back, over one scrolling column. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, state: LazyListState = rememberLazyListState(), content: LazyListScope.() -> Unit) {
+fun ToolScreen(
+    title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, state: LazyListState = rememberLazyListState(), onRefresh: (() -> Unit)? = null, refreshing: Boolean = false,
+    footer: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit,
+) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -108,9 +138,11 @@ fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
+        bottomBar = footer,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
+        val frame = Modifier.fillMaxSize().padding(padding).imePadding()
+        val list: @Composable BoxScope.() -> Unit = {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
                 state = state,
@@ -119,6 +151,7 @@ fun ToolScreen(title: String, onBack: () -> Unit, actions: @Composable RowScope.
                 content = content,
             )
         }
+        if (onRefresh != null) Refreshable(onRefresh, frame, refreshing, list) else Box(frame, contentAlignment = Alignment.TopCenter, content = list)
     }
 }
 
@@ -147,31 +180,54 @@ fun Context.shareText(subject: String, text: String) {
     startActivity(Intent.createChooser(intent, "Share $subject"))
 }
 
-/** One fact. Press and hold copies it. Draws nothing when there is no value, so callers can list everything. */
+/** The picture of a fact. Facts without one keep the space, so that a panel's labels line up. */
+@Composable
+fun FactIcon(label: String) {
+    val icon = factIcon(label)
+    Box(Modifier.size(20.dp)) { if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize()) }
+}
+
+/** Press and hold copies [value]. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Fact(label: String, value: String?, mono: Boolean = false, content: (@Composable () -> Unit)? = null) {
-    if (value.isNullOrBlank()) return
+fun Modifier.copies(label: String, value: String): Modifier {
     val context = LocalContext.current
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).combinedClickable(onClickLabel = null, onLongClickLabel = "Copy $label", onLongClick = { context.copyText(label, value) }, onClick = {}).padding(vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(label, Modifier.widthIn(min = 96.dp, max = 132.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    return fillMaxWidth().clip(RoundedCornerShape(6.dp)).combinedClickable(onClickLabel = null, onLongClickLabel = "Copy $label", onLongClick = { context.copyText(label.ifEmpty { "Value" }, value) }, onClick = {})
+}
+
+/**
+ * One fact. Press and hold copies it. Draws nothing when there is no value, so callers can list everything.
+ *
+ * @param pictured whether the panel's facts have icons
+ */
+@Composable
+fun Fact(label: String, value: String?, mono: Boolean = false, pictured: Boolean = true, content: (@Composable () -> Unit)? = null) {
+    if (value.isNullOrBlank()) return
+    Row(Modifier.copies(label, value).padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (pictured) FactIcon(label)
+        Text(label, Modifier.widthIn(min = 84.dp, max = 124.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (content != null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { content() }
         } else {
-            Text(if (mono) value.breakable() else value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End)
+            Text(if (mono) value.breakable() else value, Modifier.weight(1f), style = if (mono) AppTheme.mono else MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium), textAlign = TextAlign.End)
         }
     }
 }
 
+/** A titled panel with a list of facts in it. */
 @Composable
 fun FactPanel(title: String, vararg facts: Triple<String, String?, Boolean>) {
-    if (facts.all { it.second.isNullOrBlank() }) return
+    val known = facts.filter { !it.second.isNullOrBlank() }
+    if (known.isEmpty()) return
+    val pictured = known.any { factIcon(it.first) != null }
+    Section(title) { known.forEach { Fact(it.first, it.second, it.third, pictured) } }
+}
+
+@Composable
+fun Section(title: String, trailing: String = "", content: @Composable ColumnScope.() -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SectionTitle(title)
-        Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { facts.forEach { Fact(it.first, it.second, it.third) } }
+        SectionTitle(title, trailing = trailing)
+        Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), content = content)
     }
 }
 
@@ -231,6 +287,27 @@ fun <T> Choices(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: 
             options.forEach { option ->
                 val spot = if (option == selected) Modifier.onPlaced { chip -> chip.positionInParent().x.roundToInt().let { chosen = it..it + chip.size.width } } else Modifier
                 FilterChip(selected = option == selected, onClick = { onSelect(option) }, modifier = spot, enabled = enabled, label = { Text(label(option)) })
+            }
+        }
+    }
+}
+
+/** Lets a row go beyond the edge of the screen. */
+@Composable
+fun Modifier.scrollsSideways(): Modifier = horizontalScroll(rememberScrollState())
+
+/** The parts of a page, of which one is shown at a time. */
+@Composable
+fun <T> Segments(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, label: (T) -> String) {
+    BoxWithConstraints(modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        val width = maxWidth
+        Row(Modifier.scrollsSideways().widthIn(min = width).padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            options.forEach { option ->
+                val active = option == selected
+                Box(
+                    Modifier.clip(MaterialTheme.shapes.small).background(if (active) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent).selectable(active, role = Role.Tab) { onSelect(option) }.padding(horizontal = 13.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(label(option), style = MaterialTheme.typography.labelLarge, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
             }
         }
     }
@@ -384,18 +461,22 @@ private fun Modifier.joinedToNext() = layout { measurable, constraints ->
     layout(placeable.width, placeable.height - itemGap.roundToPx()) { placeable.place(0, 0) }
 }
 
-/** Rows of a list, joined into one panel, so long lists stay lazy. Only for direct items of a [ToolScreen]. */
+/**
+ * Rows of a list, joined into one panel, so long lists stay lazy. Only for direct items of a [ToolScreen].
+ *
+ * @param isDense leaves out the lines between the rows and the room for a finger
+ */
 @Composable
-fun ListRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+fun ListRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, isDense: Boolean = false, content: @Composable () -> Unit) {
     val radius = 16.dp
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = RoundedCornerShape(topStart = if (first) radius else 0.dp, topEnd = if (first) radius else 0.dp, bottomStart = if (last) radius else 0.dp, bottomEnd = if (last) radius else 0.dp),
-        modifier = (if (last) modifier else modifier.joinedToNext()).fillMaxWidth().heightIn(min = 44.dp),
+        modifier = (if (last) modifier else modifier.joinedToNext()).fillMaxWidth().heightIn(min = if (isDense) 0.dp else 44.dp),
     ) {
         Column {
             content()
-            if (!last) Box(Modifier.padding(start = 16.dp)) { Hairline() }
+            if (!last && !isDense) Box(Modifier.padding(start = 16.dp)) { Hairline() }
         }
     }
 }

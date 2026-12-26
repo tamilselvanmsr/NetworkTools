@@ -1,6 +1,9 @@
 package io.github.tamilselvanmsr.networktools.ui.components
 
 import java.text.DateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Date
 import java.util.Locale
 
@@ -20,6 +23,12 @@ fun String.withoutTrailingZeros(): String = replace(Regex("""(\.\d*?)0+(?!\d)"""
 
 /** Lets a long address wrap between its groups instead of in the middle of one. */
 fun String.breakable(): String = replace(Regex("[:.]"), "$0\u200B")
+
+/** "2:07" or "1:02:07". */
+fun stopwatch(millis: Long): String = (millis / 1000).let { seconds -> (if (seconds >= 3600) "${seconds / 3600}:%02d".format(seconds / 60 % 60) else "${seconds / 60}") + ":%02d".format(seconds % 60) }
+
+/** Keeps a number and its unit on one line. */
+fun String.unbroken(): String = replace(' ', '\u00A0')
 
 fun bytesText(bytes: Long): String = when {
     bytes >= 1_000_000_000 -> String.format(Locale.US, "%.2f GB", bytes / 1e9)
@@ -63,6 +72,25 @@ fun percent(value: Double): String = String.format(Locale.US, if (value == 0.0 |
 fun metersText(meters: Double): String = if (meters >= 1000) String.format(Locale.US, "%.1f km", meters / 1000) else String.format(Locale.US, if (meters < 10) "%.1f m" else "%.0f m", meters)
 
 fun dateTime(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(time))
+
+private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
+private val exactClockFormat = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+
+/** The time of day. [exact] adds the milliseconds. */
+fun clock(time: Long, exact: Boolean = false): String = (if (exact) exactClockFormat else clockFormat).format(Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()))
+
+/** How long something took: "40 ms", "2.5 s", "2 min 5 s", "3 h 12 min". */
+fun duration(millis: Long): String {
+    val seconds = millis / 1000
+    return when {
+        millis < 1000 -> "$millis ms"
+        millis < 10_000 -> String.format(Locale.US, "%.1f s", millis / 1000.0)
+        seconds < 60 -> "$seconds s"
+        seconds < 3600 -> "${seconds / 60} min ${seconds % 60} s"
+        seconds < 48 * 3600 -> "${seconds / 3600} h ${seconds / 60 % 60} min"
+        else -> "${seconds / 86400} days ${seconds / 3600 % 24} h"
+    }
+}
 
 fun date(time: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(time))
 

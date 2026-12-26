@@ -54,7 +54,7 @@ interface LinkLayer {
 }
 
 /** What the phone knows about itself without asking anybody. */
-data class SelfInfo(val name: String = "", val maker: String = "", val modelCode: String = "", val os: String = "", val ipv6: List<String> = emptyList())
+data class SelfInfo(val name: String = "", val maker: String = "", val modelCode: String = "", val os: String = "", val ipv6: List<String> = emptyList(), /** What other devices on this network see it as. */ val mac: String? = null)
 
 data class LanTarget(
     val subnet: Subnet,
@@ -116,7 +116,7 @@ class LanScanner(
     }
 
     private fun setMac(ip: String, mac: String?) {
-        val clean = mac?.let { Mac.normalize(it) }?.takeIf(Mac::isUsable) ?: return
+        val clean = mac?.let { Mac.normalize(it) }?.takeIf { Mac.isUsable(it) && Ip.parseV4(ip)?.let { value -> value in target.subnet } == true } ?: return
         update(ip) { it.copy(mac = clean) }
     }
 
@@ -145,6 +145,7 @@ class LanScanner(
         val hosts = target.subnet.hosts().toList()
         val self = target.self
         update(target.selfIp, "This device") { it.copy(apiName = self.name, apiMaker = self.maker, apiModel = self.modelCode, apiOs = self.os, product = models.lookup(self.modelCode), ipv6 = self.ipv6) }
+        setMac(target.selfIp, self.mac)
         onProgress(LanProgress("Looking for devices", 0.02f))
 
         val listening = if (aggressive) 9000L else 6000L

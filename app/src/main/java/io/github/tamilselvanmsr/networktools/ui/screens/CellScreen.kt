@@ -23,7 +23,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,13 +136,15 @@ fun CellScreen(onBack: () -> Unit, model: CellModel = viewModel()) {
     val context = LocalContext.current
     val permissions = rememberPermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_PHONE_STATE))
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(permissions.granted, model.aggressive) {
+    // Counting up starts over.
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(permissions.granted, model.aggressive, round) {
         if (permissions.granted) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.source.watch(model.aggressive).collect(model::update) }
     }
     val snapshot = model.snapshot
     val towers = snapshot?.towers.orEmpty()
     ToolScreen(
-        Tool.CELLS.title, onBack,
+        Tool.CELLS.title, onBack, onRefresh = if (permissions.granted) ({ round++ }) else null,
         actions = { if (towers.isNotEmpty()) IconButton(onClick = { context.shareText("cell towers", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the towers") } },
     ) {
         if (!permissions.granted) {

@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -36,9 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceService
 import io.github.tamilselvanmsr.networktools.core.net.AddressRange
@@ -50,20 +48,23 @@ import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceLink
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.math.BigInteger
 
-fun AddressScope.tone(): Tone = when (this) {
-    AddressScope.PUBLIC -> Tone.INFO
-    AddressScope.CGNAT -> Tone.WARNING
-    else -> Tone.NEUTRAL
-}
+val AddressScope.tint: Tint
+    get() = when (this) {
+        AddressScope.PUBLIC -> Tint.BLUE
+        AddressScope.CGNAT -> Tint.YELLOW
+        AddressScope.PRIVATE, AddressScope.UNIQUE_LOCAL -> Tint.GREEN
+        else -> Tint.SLATE
+    }
 
 /** Says whether an address is private, CGNAT, public or something else. Tap it to read what that means. */
 @Composable
 fun ScopeTag(address: String, modifier: Modifier = Modifier, subnet: Subnet? = null) {
     val scope = remember(address) { AddressRanges.scopeOf(address) } ?: return
     var open by remember { mutableStateOf(false) }
-    Tag(scope.label, scope.tone(), modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "What does ${scope.label} mean?") { open = true })
+    Label(scope.label, scope.tint, modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "What does ${scope.label} mean?") { open = true })
     if (open) ScopeSheet(address, scope, subnet) { open = false }
 }
 
@@ -115,7 +116,7 @@ fun RangeRow(range: AddressRange, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(range.block, Modifier.weight(1f), style = AppTheme.mono)
-            Tag(range.scope.label, range.scope.tone())
+            Label(range.scope.label, range.scope.tint)
         }
         Text(range.use, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -124,16 +125,49 @@ fun RangeRow(range: AddressRange, modifier: Modifier = Modifier) {
 /** "65,536 addresses", or a power of two once there are more than anyone can picture. */
 fun addressCount(size: BigInteger): String = if (size == BigInteger.ONE) "1 address" else if (size.bitLength() <= 40) "%,d addresses".format(size) else "2^${size.bitLength() - 1} addresses"
 
-/** An address with its scope beside it. Press and hold copies it, as with every [Fact]. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The face of an address that a page is about, a little larger than in running text. */
+val addressStyle: TextStyle
+    @Composable get() = AppTheme.mono.copy(fontSize = 16.sp, lineHeight = 22.sp)
+
+/** The face of a MAC address. It is longer than an IPv4 address and leaves room for the maker behind it. */
+val macStyle: TextStyle
+    @Composable get() = AppTheme.mono.copy(fontSize = 14.sp, lineHeight = 20.sp)
+
+/** A fact that is worth a line of its own, with something about it at the right or something small [beside] its name. Press and hold copies it. */
+@Composable
+fun WideFact(label: String, value: String, modifier: Modifier = Modifier, beside: @Composable () -> Unit = {}, trailing: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
+    Row(modifier.copies(label, value).padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        FactIcon(label)
+        Column(Modifier.weight(1f)) {
+            if (label.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                beside()
+            }
+            content()
+        }
+        trailing()
+    }
+}
+
+/** An address with its scope beside it. */
 @Composable
 fun AddressFact(label: String, address: String?, subnet: Subnet? = null) {
     if (address.isNullOrBlank()) return
-    Fact(label, address, mono = true) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-            Text(address.breakable(), style = AppTheme.mono, textAlign = TextAlign.End)
-            ScopeTag(address, subnet = subnet)
-        }
+    WideFact(label, address, trailing = { ScopeTag(address, subnet = subnet) }) { AddressText(address, subnet = subnet, style = addressStyle) }
+}
+
+@Composable
+fun MacFact(mac: String?, owner: String, random: Boolean, label: String = "MAC address") {
+    if (mac != null) WideFact(label, mac) { MacText(mac, owner, random, style = macStyle) }
+}
+
+/** A network block with how many devices fit in and the mask that some settings pages ask for. */
+@Composable
+fun SubnetFact(subnet: Subnet?) {
+    if (subnet == null) return
+    WideFact("Subnet", "$subnet", trailing = { Label(count(subnet.hostCount.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), "address", "addresses"), Tint.SLATE) }) {
+        AddressText("$subnet", subnet = subnet, style = addressStyle)
+        Text("Mask ${Ip.format(subnet.mask)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -186,10 +220,7 @@ fun ServiceRow(host: String, service: DeviceService, onOpen: (ServiceLink) -> Un
         Modifier.fillMaxWidth().clickable(onClickLabel = action) { if (link != null) onOpen(link) else context.copyText("Address", "$host:${service.port}") }.padding(horizontal = 16.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.widthIn(min = 52.dp)) {
-            Text("${service.port}", style = AppTheme.mono.copy(fontWeight = FontWeight.SemiBold))
-            Text(service.protocol.name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        PortBadge(service.port, service.protocol.name, service.name)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = MaterialTheme.typography.titleSmall)

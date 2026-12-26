@@ -14,14 +14,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.TravelExplore
@@ -46,19 +51,27 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
+import io.github.tamilselvanmsr.networktools.ui.screens.CaptureScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CellScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.ConnectionScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.DeviceScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.DnsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.FirewallScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.InfoScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.IperfScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.LanModel
 import io.github.tamilselvanmsr.networktools.ui.screens.LanScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.MalwareScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.PacketScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PingScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PortsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SpeedScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.StoredScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SubnetScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.TraceScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.UnlockScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.UsageScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WakeScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WebScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WhoisScreen
@@ -69,7 +82,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-enum class ToolGroup(val title: String) { DISCOVER("Discover"), MEASURE("Measure"), LOOK_UP("Look up") }
+enum class ToolGroup(val title: String) { DISCOVER("Discover"), PROTECT("Watch and protect"), MEASURE("Measure"), LOOK_UP("Look up") }
 
 @Suppress("DEPRECATION")
 enum class Tool(val title: String, val summary: String, val icon: ImageVector, val group: ToolGroup?) {
@@ -78,6 +91,10 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     PORTS("Port scanner", "Open ports and what runs on them", Icons.Rounded.Radar, ToolGroup.DISCOVER),
     WIFI("Wi-Fi scanner", "Access points, channels, security", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
     CELLS("Cell towers", "Base stations, bands and signal", Icons.Rounded.CellTower, ToolGroup.DISCOVER),
+    CAPTURE("Packet capture", "Every connection and packet of your apps", Icons.Rounded.Sensors, ToolGroup.PROTECT),
+    USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
+    FIREWALL("Firewall", "Keep apps, hosts and ports offline", Icons.Rounded.Shield, ToolGroup.PROTECT),
+    MALWARE("Malware detection", "Warns of harmful hosts and blocks them", Icons.Rounded.GppMaybe, ToolGroup.PROTECT),
     PING("Ping", "Latency, jitter and loss", Icons.Rounded.NetworkPing, ToolGroup.MEASURE),
     TRACE("Traceroute", "The path to a host, hop by hop", Icons.Rounded.Route, ToolGroup.MEASURE),
     SPEED("Speed test", "Download, upload, latency", Icons.Rounded.Speed, ToolGroup.MEASURE),
@@ -89,6 +106,10 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     SUBNET("Subnet calculator", "Ranges, masks and splits", Icons.Rounded.Calculate, ToolGroup.LOOK_UP),
     WAKE("Wake-on-LAN", "Switch on a sleeping computer", Icons.Rounded.PowerSettingsNew, ToolGroup.LOOK_UP),
     DEVICE("Device", "", Icons.Rounded.Lan, null),
+    CONNECTION("Connection", "", Icons.Rounded.Sensors, null),
+    PACKET("Packet", "", Icons.Rounded.Sensors, null),
+    STORED("Stored capture", "", Icons.Rounded.Sensors, null),
+    UNLOCK("Unlock", "", Icons.Rounded.Key, null),
 }
 
 /** One visited page. The id tells a new visit with new input from coming back to an old one. */
@@ -101,12 +122,18 @@ private val stackSaver = listSaver<List<Entry>, String>(
     restore = { saved -> saved.map { text -> text.split('|', limit = 3).let { Entry(it[0].toInt(), Tool.valueOf(it[1]), it[2]) } } },
 )
 
+/** @param asked the name of a page that a notification leads to, until [onShown] */
 @Composable
-fun App() {
+fun App(asked: String? = null, onShown: () -> Unit = {}) {
     var stack by rememberSaveable(stateSaver = stackSaver) { mutableStateOf(listOf(Entry(0, Tool.HOME, ""))) }
     val open: Open = { tool, argument -> stack = stack + Entry(stack.maxOf { it.id } + 1, tool, argument) }
     val back = { if (stack.size > 1) stack = stack.dropLast(1) }
     BackHandler(enabled = stack.size > 1, onBack = back)
+    LaunchedEffect(asked) {
+        val page = Tool.entries.firstOrNull { it.name == asked } ?: return@LaunchedEffect
+        if (stack.last().tool != page) open(page, "")
+        onShown()
+    }
     val holder = rememberSaveableStateHolder()
     val overview: OverviewModel = viewModel()
     val lan: LanModel = viewModel()
@@ -139,6 +166,14 @@ fun App() {
                     Tool.PORTS -> PortsScreen(entry, back)
                     Tool.WIFI -> WifiScreen(back)
                     Tool.CELLS -> CellScreen(back)
+                    Tool.CAPTURE -> CaptureScreen(back, open)
+                    Tool.CONNECTION -> ConnectionScreen(entry.argument, back, open)
+                    Tool.PACKET -> PacketScreen(entry.argument, back, open)
+                    Tool.STORED -> StoredScreen(entry.argument, back, open)
+                    Tool.USAGE -> UsageScreen(back)
+                    Tool.FIREWALL -> FirewallScreen(back, open)
+                    Tool.MALWARE -> MalwareScreen(back, open)
+                    Tool.UNLOCK -> UnlockScreen(back)
                     Tool.PING -> PingScreen(entry, back)
                     Tool.TRACE -> TraceScreen(entry, back, open)
                     Tool.SPEED -> SpeedScreen(back)

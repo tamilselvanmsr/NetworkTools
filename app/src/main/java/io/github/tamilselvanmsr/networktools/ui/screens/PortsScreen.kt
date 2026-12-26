@@ -3,10 +3,10 @@ package io.github.tamilselvanmsr.networktools.ui.screens
 import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Radar
@@ -23,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -53,14 +52,13 @@ import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
+import io.github.tamilselvanmsr.networktools.ui.components.ScopeTag
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.ServiceRow
-import io.github.tamilselvanmsr.networktools.ui.components.Tag
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.count
-import io.github.tamilselvanmsr.networktools.ui.components.millisText
 import io.github.tamilselvanmsr.networktools.ui.components.rememberServiceOpener
 import io.github.tamilselvanmsr.networktools.ui.components.shareText
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
@@ -283,12 +281,16 @@ fun PortsScreen(entry: Entry, onBack: () -> Unit, model: PortsModel = viewModel(
 
 private fun speedText(speed: ScanSpeed): String = "Speed: ${speed.connections} at a time, ${speed.timeoutMs / 1000.0} s wait" + if (speed.retries > 0) ", ${count(speed.retries, "retry", "retries")}" else ""
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HostHeader(host: HostScan, seconds: Double?) {
     Column(Modifier.padding(start = 4.dp, top = 8.dp)) {
         Text(host.target, style = MaterialTheme.typography.titleMedium)
-        val address = listOf(host.address.takeIf { it != host.target }.orEmpty(), host.name).filter { it.isNotEmpty() }.joinToString("  ")
-        if (address.isNotEmpty()) Text(address, style = AppTheme.mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            if (host.address.isNotEmpty() && host.address != host.target) Text(host.address, style = AppTheme.mono)
+            ScopeTag(host.address)
+            if (host.name.isNotEmpty()) Text(host.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         val summary = host.note.ifEmpty { listOf("${host.open.size} open", "${host.closed} closed", "${host.silent} no reply").joinToString("  ·  ") + (seconds?.let { "  ·  %.1f s".format(it) } ?: "") }
         Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

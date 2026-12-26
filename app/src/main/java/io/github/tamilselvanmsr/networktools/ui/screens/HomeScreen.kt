@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,6 +68,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Line
 import io.github.tamilselvanmsr.networktools.ui.components.LineChart
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PathView
+import io.github.tamilselvanmsr.networktools.ui.components.Refreshable
 import io.github.tamilselvanmsr.networktools.ui.components.Sparkline
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.byteRateText
@@ -73,6 +76,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.color
 import io.github.tamilselvanmsr.networktools.ui.components.millisText
 import io.github.tamilselvanmsr.networktools.ui.signalPercent
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import kotlinx.coroutines.launch
 
 private enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), TOOLS("Tools", Icons.Rounded.Apps) }
 
@@ -100,9 +104,19 @@ fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel) {
 
 @Composable
 private fun OverviewPage(open: Open, overview: OverviewModel, lan: LanModel) {
+    val scope = rememberCoroutineScope()
+    Refreshable({
+        lan.lookAgain()
+        scope.launch { overview.examine() }
+        scope.launch { overview.checkServices() }
+    }, Modifier.fillMaxSize(), overview.looking) { OverviewList(open, overview, lan) }
+}
+
+@Composable
+private fun OverviewList(open: Open, overview: OverviewModel, lan: LanModel) {
     LazyColumn(Modifier.fillMaxSize().widthIn(max = 640.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            val path = internetPath(overview, lan.entries.firstOrNull { it.device.isGateway }, open)
+            val path = internetPath(overview, lan.entries.firstOrNull { it.device.isGateway || it.device.ip == overview.connection.gateway }, open)
             Panel { PathView(path.nodes, path.links) }
         }
         if (overview.connection.kind != LinkKind.NONE) item { ServicesPanel(overview.health) }
@@ -126,7 +140,7 @@ private fun OverviewPage(open: Open, overview: OverviewModel, lan: LanModel) {
                 }
             }
         }
-        if (overview.connection.kind != LinkKind.NONE) item { TrafficPanel(overview) }
+        if (overview.connection.kind != LinkKind.NONE) item { TrafficPanel(overview) { open(Tool.USAGE, "") } }
     }
 }
 
@@ -194,13 +208,17 @@ private fun ServicesPanel(health: Map<WebService, ServiceHealth>) {
 }
 
 @Composable
-private fun TrafficPanel(overview: OverviewModel) {
+private fun TrafficPanel(overview: OverviewModel, onClick: () -> Unit) {
     val samples = overview.traffic
     // A full minute from the start: the empty part fills up from the right.
     val empty = List(OverviewModel.SAMPLES - samples.size) { null }
     val last = samples.lastOrNull()
-    Panel {
-        Text("Traffic of this phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Panel(Modifier.clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Show the traffic of every app", onClick = onClick)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Traffic of this phone", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("By app", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
         Legend(
             listOf("Download ${byteRateText(last?.received ?: 0.0)}" to AppTheme.signals.series1, "Upload ${byteRateText(last?.sent ?: 0.0)}" to AppTheme.signals.series2), Modifier.padding(top = 6.dp, bottom = 10.dp),
         )

@@ -9,19 +9,25 @@ import io.github.tamilselvanmsr.networktools.BuildConfig
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
 import io.github.tamilselvanmsr.networktools.core.lan.ModelDatabase
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
+import io.github.tamilselvanmsr.networktools.core.net.Subnet
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 
 /** Everything the screens share. Created once with the process. */
 class Services(private val context: Context) {
-    val network = NetworkMonitor(context)
+    val store = Store(context)
+    val apps = Apps(context)
+    val usage = UsageSource(context, apps)
+    val unlocker = Unlocker(context, store)
+    val captures = Captures(context)
+    val network = NetworkMonitor(context, store)
     val cells = CellSource(context)
     val wifi = WifiSource(context, ::vendors)
-    val store = Store(context)
+    val guard = Guard(context, store, unlocker, ThreatLists(context, store))
 
     private val lock = Mutex()
     private var database: OuiDatabase? = null
@@ -67,6 +73,19 @@ class Store(context: Context) {
     fun flag(name: String, default: Boolean): Boolean = preferences.getBoolean("flag.$name", default)
 
     fun setFlag(name: String, value: Boolean) = preferences.edit { putBoolean("flag.$name", value) }
+
+    fun text(name: String, default: String = ""): String = preferences.getString("text.$name", null) ?: default
+
+    fun setText(name: String, value: String) = preferences.edit { putString("text.$name", value) }
+
+    fun lines(name: String): List<String> = text("lines.$name").split('\n').filter { it.isNotBlank() }
+
+    fun setLines(name: String, lines: List<String>) = setText("lines.$name", lines.joinToString("\n"))
+
+    /** Networks to scan that somebody has typed in, with the names they gave them. */
+    fun networks(): List<Pair<Subnet, String>> = lines("networks").mapNotNull { line -> Subnet.parse(line.substringBefore(' '))?.let { it to line.substringAfter(' ', "") } }
+
+    fun setNetworks(networks: List<Pair<Subnet, String>>) = setLines("networks", networks.map { (subnet, name) -> "$subnet ${name.replace('\n', ' ')}".trim() })
 
     /** The devices seen on a network, so that newcomers stand out and absent ones stay listed. */
     fun book(place: String): DeviceBook = preferences.getString("book.$place", null)?.let(DeviceBook::parse) ?: DeviceBook()

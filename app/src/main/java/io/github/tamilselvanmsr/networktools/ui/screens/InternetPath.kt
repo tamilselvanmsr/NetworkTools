@@ -22,12 +22,11 @@ import io.github.tamilselvanmsr.networktools.ui.components.count
 
 class InternetPath(val nodes: List<PathNode>, val links: List<PathLink>)
 
-private fun Pulse.toLink(detail: String = ""): PathLink = PathLink(rttMs, if (isDown) PathLink.State.DOWN else if (rttMs == null) PathLink.State.WAITING else PathLink.State.UP, detail, beat)
+private fun Pulse.toLink(detail: String = "", far: Boolean = false): PathLink = PathLink(rttMs, if (isDown) PathLink.State.DOWN else if (rttMs == null) PathLink.State.WAITING else PathLink.State.UP, detail, beat, far)
 
 val NatKind.isShared: Boolean get() = this == NatKind.CGNAT || this == NatKind.MOBILE || this == NatKind.DOUBLE
 
 /** Whether local devices leave through the same connection as this phone does. */
-val Connection.isLocal: Boolean get() = kind == LinkKind.WIFI || kind == LinkKind.ETHERNET
 
 /**
  * From this phone, or from [device] on the same network, to the public internet.
@@ -80,7 +79,7 @@ fun internetPath(overview: OverviewModel, router: LanEntry?, open: Open, device:
             if (connection.kind == LinkKind.MOBILE) Icons.Rounded.CellTower else Icons.Rounded.Hub, if (connection.kind == LinkKind.MOBILE) "Mobile network" else "Provider's network", first.address,
             if (hops.size == 1) "1 router" else "${count(hops.size, "router")} on the way. Tap to list them", hidden = hops,
         )
-        links += PathLink(first.rttMs, if (first.rttMs == null) PathLink.State.WAITING else PathLink.State.UP)
+        links += PathLink(first.rttMs, if (first.rttMs == null) PathLink.State.WAITING else PathLink.State.UP, far = true)
     }
 
     val public = overview.public
@@ -95,6 +94,6 @@ fun internetPath(overview: OverviewModel, router: LanEntry?, open: Open, device:
         tags = if (overview.nat.isShared) listOf(overview.nat.label to Tone.WARNING) else emptyList(),
         onClick = public?.any?.takeIf { it.isNotEmpty() }?.let { address -> { open(Tool.WHOIS, address) } }, actionLabel = "Who owns this address",
     )
-    links += overview.internet.toLink()
+    links += overview.internet.toLink(far = true)
     return InternetPath(nodes, links)
 }

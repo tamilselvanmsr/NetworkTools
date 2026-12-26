@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 
 /** A stop on the way to the internet. */
 class PathNode(
@@ -60,7 +61,7 @@ class PathNode(
 data class PathHop(val address: String, val rttMs: Double?, val name: String = "")
 
 /** The connection between two stops. [beat] changes with every measurement and sends a pulse down the line. */
-class PathLink(val rttMs: Double?, val state: State, val detail: String = "", val beat: Int = 0) {
+class PathLink(val rttMs: Double?, val state: State, val detail: String = "", val beat: Int = 0, /** Whether it leads out of the local network, where answers take longer. */ val far: Boolean = false) {
     enum class State { UP, DOWN, WAITING }
 }
 
@@ -96,7 +97,7 @@ private fun NodeRow(node: PathNode) {
                 if (node.address.isNotEmpty() || node.tags.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                         if (node.address.isNotEmpty()) {
-                            Text(node.address, style = AppTheme.mono, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            AddressText(node.address, subnet = node.subnet, maxLines = 1)
                             ScopeTag(node.address, subnet = node.subnet)
                         }
                         node.tags.forEach { Tag(it.first, it.second) }
@@ -123,7 +124,7 @@ private fun HopLine(hop: PathHop) {
             if (hop.name.isNotEmpty()) Text(hop.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         ScopeTag(hop.address)
-        Text(millisText(hop.rttMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DelayLabel(hop.rttMs, far = true)
     }
 }
 
@@ -151,12 +152,11 @@ private fun LinkRow(link: PathLink) {
             if (pulse.value < 1f) drawCircle(up, 4.5.dp.toPx(), Offset(center.x, start.y + (end.y - start.y) * pulse.value))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val text = when (link.state) {
-                PathLink.State.UP -> millisText(link.rttMs)
-                PathLink.State.DOWN -> "No reply"
-                PathLink.State.WAITING -> ""
+            when (link.state) {
+                PathLink.State.UP -> DelayLabel(link.rttMs, far = link.far)
+                PathLink.State.DOWN -> Label("No reply", Tint.RED)
+                PathLink.State.WAITING -> Unit
             }
-            if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"))
             if (link.detail.isNotEmpty()) Text(link.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
