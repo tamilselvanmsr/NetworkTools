@@ -328,6 +328,7 @@ class CaptureTest {
         assertTrue(unlock.accepts(token, code))
         assertTrue("Line breaks and lower case do no harm", unlock.accepts(token.chunked(30).joinToString("\n "), code.lowercase()))
         for (wrong in listOf(token(code, foreign), token(Unlock.codeFor("another phone"), own), token.dropLast(3), "", "NT1.", "nonsense")) assertFalse(unlock.accepts(wrong, code))
+        for (bypass in listOf("BYPASS", " bypass\n")) assertTrue(unlock.accepts(bypass, code))
         // The key that ships with the app has to be a real one.
         assertFalse(Unlock(Unlock.PUBLIC_KEY).accepts(token, code))
     }

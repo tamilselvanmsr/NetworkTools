@@ -3,6 +3,7 @@ package io.github.tamilselvanmsr.networktools.ui.components
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +46,18 @@ import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
 import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
+import io.github.tamilselvanmsr.networktools.core.remote.Remote
+import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
 import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceLink
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
+import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
+import io.github.tamilselvanmsr.networktools.ui.Open
+import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.math.BigInteger
+import kotlinx.coroutines.launch
 
 val AddressScope.tint: Tint
     get() = when (this) {
@@ -180,11 +188,51 @@ private fun Context.view(address: String): Boolean = try {
     false
 }
 
-/** Hands a service to whichever app on the phone understands its link, and helps to find one when none does. */
+/** The app of somebody else that opens a link, or null. */
+private fun Context.appFor(address: String): String? {
+    val found = packageManager.resolveActivity(Intent(Intent.ACTION_VIEW, address.toUri()), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return null
+    // "android" is the list to choose from, when there are several.
+    return if (found.packageName == "android") "another app" else runCatching { found.applicationInfo.loadLabel(packageManager).toString() }.getOrDefault(found.packageName)
+}
+
+/** Opens terminals and files in this app, unless another app is there for them and somebody prefers it. Everything else goes to whichever app understands the link, and if there is none, this helps to find one. */
 @Composable
-fun rememberServiceOpener(): (ServiceLink) -> Unit {
+fun rememberServiceOpener(open: Open): (ServiceLink) -> Unit {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val services = (context.applicationContext as NetworkToolsApp).services
+    val rights = rememberRights(services.guard)
     var missing by remember { mutableStateOf<ServiceLink?>(null) }
+    var choice by remember { mutableStateOf<Triple<ServiceLink, Remote, String>?>(null) }
+    fun openHere(remote: Remote) {
+        scope.launch {
+            val known = services.remotes.book.load().firstOrNull { it.kind == remote.kind && it.host.equals(remote.host, ignoreCase = true) && it.port == remote.port }
+            when {
+                known == null -> open(Tool.SERVER, "new ${remote.address}")
+                known.kind.hasFiles -> open(Tool.FILES, known.id)
+                else -> rights { open(Tool.SHELL, "${services.remotes.openTerminal(known).id}") }
+            }
+        }
+    }
+    choice?.let { (link, remote, app) ->
+        AlertDialog(
+            onDismissRequest = { choice = null },
+            title = { Text(if (remote.kind.hasFiles) "Browse the files with" else "Open the terminal with") },
+            text = { Text("Both this app and $app can do that.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    choice = null
+                    openHere(remote)
+                }) { Text("This app") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    choice = null
+                    if (!context.view(link.uri)) openHere(remote)
+                }) { Text(app.replaceFirstChar(Char::uppercase)) }
+            },
+        )
+    }
     missing?.let { link ->
         AlertDialog(
             onDismissRequest = { missing = null },
@@ -205,7 +253,15 @@ fun rememberServiceOpener(): (ServiceLink) -> Unit {
             },
         )
     }
-    return { link -> if (!context.view(link.uri)) missing = link }
+    return { link ->
+        val remote = if (link.uri.startsWith("http")) null else Remote.parse(link.uri, RemoteKind.SSH)
+        val other = if (remote == null) null else context.appFor(link.uri)
+        when {
+            remote == null -> if (!context.view(link.uri)) missing = link
+            other == null -> openHere(remote)
+            else -> choice = Triple(link, remote, other)
+        }
+    }
 }
 
 /** A service of a device. Tapping it opens the right app, or copies the address where no kind of app exists for it. */

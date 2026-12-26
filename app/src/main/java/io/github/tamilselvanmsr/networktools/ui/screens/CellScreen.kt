@@ -5,21 +5,26 @@ import android.app.Application
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CellTower
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,16 +36,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.cell.CellRole
+import io.github.tamilselvanmsr.networktools.core.cell.FactGroup
 import io.github.tamilselvanmsr.networktools.core.cell.Radio
 import io.github.tamilselvanmsr.networktools.core.cell.Tower
+import io.github.tamilselvanmsr.networktools.core.cell.TowerFacts
 import io.github.tamilselvanmsr.networktools.core.cell.TowerLocation
 import io.github.tamilselvanmsr.networktools.core.cell.TowerLocator
 import io.github.tamilselvanmsr.networktools.platform.CellSnapshot
 import io.github.tamilselvanmsr.networktools.platform.SimStatus
+import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
@@ -50,6 +60,8 @@ import io.github.tamilselvanmsr.networktools.ui.components.LineChart
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.PermissionState
+import io.github.tamilselvanmsr.networktools.ui.components.Section
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.StatRow
@@ -57,6 +69,9 @@ import io.github.tamilselvanmsr.networktools.ui.components.Tag
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
+import io.github.tamilselvanmsr.networktools.ui.components.bytesText
+import io.github.tamilselvanmsr.networktools.ui.components.clock
+import io.github.tamilselvanmsr.networktools.ui.components.copyText
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.metersText
 import io.github.tamilselvanmsr.networktools.ui.components.rememberPermissions
@@ -65,6 +80,9 @@ import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** The phone moved from one cell to another. */
+data class CellChange(val time: Long, val sim: Int, val from: String, val to: String)
 
 class CellModel(application: Application) : ToolModel(application) {
     var snapshot by mutableStateOf<CellSnapshot?>(null)
@@ -75,6 +93,12 @@ class CellModel(application: Application) : ToolModel(application) {
         private set
     var place by mutableStateOf<TowerLocation?>(null)
         private set
+    /** The latest first. */
+    var changes by mutableStateOf<List<CellChange>>(emptyList())
+        private set
+    /** Packets per second over mobile data, received and sent. */
+    var rates by mutableStateOf<List<Pair<Double, Double>>>(emptyList())
+        private set
     val source get() = services.cells
 
     fun chooseAggressive(value: Boolean) {
@@ -83,7 +107,20 @@ class CellModel(application: Application) : ToolModel(application) {
     }
 
     fun update(next: CellSnapshot) {
-        if (snapshot?.towers?.filter { it.serving }?.map { it.key } != next.towers.filter { it.serving }.map { it.key }) place = null
+        val old = snapshot
+        if (old?.towers?.filter { it.serving }?.map { it.key } != next.towers.filter { it.serving }.map { it.key }) place = null
+        for (sim in next.sims.map { it.slot }) {
+            val from = old?.main(sim)
+            val to = next.main(sim)
+            if (old != null && from?.key != to?.key) changes = (listOf(CellChange(System.currentTimeMillis(), sim, from?.let(TowerFacts::brief) ?: "No cell", to?.let(TowerFacts::brief) ?: "No cell")) + changes).take(100)
+        }
+        val before = old?.count
+        val now = next.count
+        if (before != null && now != null && now.at > before.at) {
+            val seconds = (now.at - before.at) / 1000.0
+            // The counters start over when the modem restarts.
+            rates = (rates + ((now.receivedPackets - before.receivedPackets).coerceAtLeast(0) / seconds to (now.sentPackets - before.sentPackets).coerceAtLeast(0) / seconds)).takeLast(90)
+        }
         snapshot = next
         history = next.sims.associate { sim ->
             val signal = next.towers.firstOrNull { it.serving && it.sim == sim.slot && it.dbm != null }?.dbm?.toDouble()
@@ -96,28 +133,33 @@ class CellModel(application: Application) : ToolModel(application) {
         place = withContext(Dispatchers.IO) { TowerLocator.locate(towers) }
     }
 
-    fun report(): String = snapshot?.towers.orEmpty().joinToString("\n\n") { tower ->
-        buildString {
-            appendLine("${if (tower.serving) "Serving" else "Neighbour"} ${tower.radio.label} ${tower.operator}".trim())
-            facts(tower).forEach { (label, value) -> if (!value.isNullOrBlank()) appendLine("  $label: $value") }
-            append("  Signal: ${tower.dbm ?: "?"} dBm")
-        }
+    private fun CellSnapshot.main(sim: Int): Tower? = towers.filter { it.sim == sim && it.serving }.let { all -> all.firstOrNull { it.role == CellRole.PRIMARY } ?: all.firstOrNull() }
+
+    fun report(): String {
+        val snapshot = snapshot ?: return ""
+        val sims = snapshot.sims.map { sim -> text("SIM ${sim.slot}: ${sim.network.ifEmpty { sim.carrier }} ${sim.technology}".trim(), sim.details) }
+        return (sims + snapshot.towers.map(::report)).joinToString("\n\n")
     }
+
+    fun report(tower: Tower): String = text("${if (tower.serving) "In use" else "In range"}: ${TowerFacts.brief(tower)}", TowerFacts.of(tower))
+
+    private fun text(title: String, groups: List<FactGroup>): String = (listOf(title) + groups.flatMap { group -> listOf("  ${group.title}") + group.facts.map { (label, value) -> "    $label: ${value.replace("\n", ", ")}" } }).joinToString("\n")
 }
+
+private val Tower.address: String get() = "$sim|$key"
 
 private fun facts(tower: Tower): List<Pair<String, String?>> = listOf(
     "Network code" to listOf(tower.mcc, tower.mnc).filter { it.isNotEmpty() }.joinToString("-"),
-    tower.nodeName to tower.nodeId?.toString(),
-    "Sector" to tower.sector?.toString(),
-    "Cell ID" to tower.cellId?.toString(),
+    (if (tower.radio == Radio.NR) "5G cell ID" else "Cell ID") to tower.cellId?.toString(),
+    tower.nodeName to tower.nodeId?.let { "$it" + (tower.sector?.let { sector -> ", sector $sector" }.orEmpty()) },
     (if (tower.radio == Radio.LTE || tower.radio == Radio.NR) "Tracking area" else "Location area") to tower.areaCode?.toString(),
     (when (tower.radio) {
         Radio.LTE, Radio.NR -> "Physical cell ID"
         Radio.GSM -> "BSIC"
         else -> "Scrambling code"
     }) to tower.physicalId?.toString(),
-    "Band" to tower.bandName,
-    "Frequency" to tower.frequencyMhz?.let { String.format(Locale.US, "%.1f MHz down", it) },
+    "Band" to listOfNotNull(tower.bandName.ifEmpty { null }, tower.band?.name?.takeIf { it != tower.bandName }, tower.band?.duplex?.name).joinToString("  ·  "),
+    "Frequency" to tower.frequencyMhz?.let { down -> String.format(Locale.US, "%.1f MHz", down) + (tower.uplinkMhz?.takeIf { it != down }?.let { String.format(Locale.US, " down, %.1f MHz up", it) }.orEmpty()) },
     "Channel number" to tower.arfcn?.toString(),
     "Bandwidth" to tower.bandwidthKhz?.let { "${it / 1000.0} MHz" },
     "Distance to mast" to tower.distanceMeters?.let { if (it == 0) "Under 80 m" else "About ${metersText(it.toDouble())}" },
@@ -131,9 +173,9 @@ private fun level(tower: Tower): Int = when (tower.signalLabel) {
     else -> 0
 }
 
+/** Keeps the readings coming while a page that shows them is open. Returns what is allowed, and a way to start over. */
 @Composable
-fun CellScreen(onBack: () -> Unit, model: CellModel = viewModel()) {
-    val context = LocalContext.current
+private fun watchCells(model: CellModel): Pair<PermissionState, () -> Unit> {
     val permissions = rememberPermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.READ_PHONE_STATE))
     val owner = LocalLifecycleOwner.current
     // Counting up starts over.
@@ -141,10 +183,17 @@ fun CellScreen(onBack: () -> Unit, model: CellModel = viewModel()) {
     LaunchedEffect(permissions.granted, model.aggressive, round) {
         if (permissions.granted) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.source.watch(model.aggressive).collect(model::update) }
     }
+    return permissions to { round++ }
+}
+
+@Composable
+fun CellScreen(onBack: () -> Unit, open: Open, model: CellModel = viewModel()) {
+    val context = LocalContext.current
+    val (permissions, restart) = watchCells(model)
     val snapshot = model.snapshot
     val towers = snapshot?.towers.orEmpty()
     ToolScreen(
-        Tool.CELLS.title, onBack, onRefresh = if (permissions.granted) ({ round++ }) else null,
+        Tool.CELLS.title, onBack, onRefresh = if (permissions.granted) restart else null,
         actions = { if (towers.isNotEmpty()) IconButton(onClick = { context.shareText("cell towers", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the towers") } },
     ) {
         if (!permissions.granted) {
@@ -165,14 +214,14 @@ fun CellScreen(onBack: () -> Unit, model: CellModel = viewModel()) {
             return@ToolScreen
         }
         item { Panel { Toggle("Aggressive", "Reads the modem every two seconds and keeps neighbours that come and go", model.aggressive, onChange = model::chooseAggressive) } }
-        for (sim in snapshot.sims) item { SimPanel(sim, model.history[sim.slot].orEmpty(), snapshot.sims.size > 1) }
+        for (sim in snapshot.sims) item(key = "sim-${sim.slot}") { SimPanel(sim, model.history[sim.slot].orEmpty(), snapshot.sims.size > 1) { open(Tool.SIM, "${sim.slot}") } }
         if (towers.isEmpty()) {
             item { Notice("The modem reports no cells. Check that location is on and airplane mode is off.", Tone.WARNING, action = "Location settings") { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } }
             return@ToolScreen
         }
         val serving = towers.filter { it.serving }
         item { SectionTitle(if (serving.size > 1) "Towers you are using" else "Tower you are using") }
-        for (tower in serving) item(key = "serving-${tower.sim}-${tower.key}") { ServingPanel(tower) }
+        for (tower in serving) item(key = "serving-${tower.sim}-${tower.key}") { ServingPanel(tower) { open(Tool.TOWER, tower.address) } }
         item {
             Panel {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -192,12 +241,103 @@ fun CellScreen(onBack: () -> Unit, model: CellModel = viewModel()) {
         val others = towers.filter { !it.serving }
         item { SectionTitle("Others in range", trailing = count(others.size, "cell")) }
         if (others.isEmpty()) item { Notice("The modem is not reporting any neighbouring cells right now. Many phones only list them while the signal is changing.") }
-        itemsIndexed(others, key = { _, tower -> "other-${tower.sim}-${tower.key}" }) { index, tower -> ListRow(index == 0, index == others.lastIndex) { NeighbourRow(tower) } }
+        itemsIndexed(others, key = { _, tower -> "other-${tower.sim}-${tower.key}" }) { index, tower -> ListRow(index == 0, index == others.lastIndex) { NeighbourRow(tower) { open(Tool.TOWER, tower.address) } } }
+        val changes = model.changes
+        if (changes.isNotEmpty()) item { SectionTitle("Changes of cell", trailing = count(changes.size, "change")) }
+        itemsIndexed(changes) { index, change -> ListRow(index == 0, index == changes.lastIndex) { ChangeRow(change, snapshot.sims.size > 1) } }
     }
 }
 
 @Composable
-private fun SimPanel(sim: SimStatus, history: List<Double?>, several: Boolean) {
+private fun ChangeRow(change: CellChange, several: Boolean) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(change.to, style = MaterialTheme.typography.titleSmall)
+        Text("${clock(change.time)}${if (several) "  ·  SIM ${change.sim}" else ""}  ·  before: ${change.from}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun GroupPanel(group: FactGroup) = Section(group.title) { group.facts.forEach { (label, value) -> Fact(label, value, mono = value.first().isDigit(), pictured = false) } }
+
+/** The reading in Android's own words, for those who know what to look for. */
+@Composable
+private fun RawPanel(title: String, text: String) {
+    val context = LocalContext.current
+    Section(title) {
+        Text(text, Modifier.padding(vertical = 6.dp), style = AppTheme.mono.copy(fontSize = 12.sp, lineHeight = 17.sp))
+        TextButton(onClick = { context.copyText(title, text) }) { Text("Copy") }
+    }
+}
+
+private const val NO_SIGNALLING = "The messages that the phone and the tower exchange to set up calls and data stay inside the modem. Android hands them to no app; reading them takes a rooted phone or a computer with diagnostic access."
+
+/** Everything about one cell. */
+@Composable
+fun TowerScreen(address: String, onBack: () -> Unit, model: CellModel = viewModel()) {
+    val context = LocalContext.current
+    watchCells(model)
+    val live = model.snapshot?.towers?.firstOrNull { it.address == address }
+    var known by remember { mutableStateOf(live) }
+    var readings by remember { mutableStateOf<List<Double?>>(emptyList()) }
+    LaunchedEffect(model.snapshot) {
+        if (live != null) known = live
+        readings = (readings + live?.dbm?.toDouble()).takeLast(90)
+    }
+    val tower = live ?: known
+    ToolScreen(
+        tower?.let { "${it.radio.generation} cell ${it.bandName}".trim() } ?: "Cell", onBack,
+        actions = { if (tower != null) IconButton(onClick = { context.shareText("cell", model.report(tower)) }) { Icon(Icons.Rounded.Share, contentDescription = "Share this cell") } },
+    ) {
+        if (tower == null) {
+            item { EmptyState(Icons.Rounded.CellTower, "Out of range", "The modem no longer reports this cell.") }
+            return@ToolScreen
+        }
+        item {
+            Panel {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TowerHead(tower)
+                    if (live == null) Tag("Out of range now, last reading shown", Tone.WARNING)
+                    if (readings.count { it != null } > 1) LineChart(listOf(Line("Signal", readings, AppTheme.signals.series1)), { "%.0f".format(it) }, "Signal strength in dBm over the last ${readings.size} readings", height = 110.dp, fromZero = false, missing = "No signal", pointLabel = { "dBm" })
+                }
+            }
+        }
+        if (tower.cellId == null) item { Notice("Towers only give their full identity to phones that use them. For the others, the modem hears the physical cell ID, the channel and the signal.") }
+        items(TowerFacts.of(tower)) { GroupPanel(it) }
+        if (tower.raw.isNotEmpty()) item { RawPanel("Everything the modem says", tower.raw) }
+        item { Notice(NO_SIGNALLING) }
+    }
+}
+
+/** Everything about the connection of one SIM. */
+@Composable
+fun SimScreen(slot: Int, onBack: () -> Unit, open: Open, model: CellModel = viewModel()) {
+    watchCells(model)
+    val sim = model.snapshot?.sims?.firstOrNull { it.slot == slot }
+    ToolScreen(sim?.let { it.network.ifEmpty { it.carrier } }?.ifEmpty { null } ?: "SIM $slot", onBack) {
+        if (sim == null) {
+            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            return@ToolScreen
+        }
+        model.snapshot?.count?.let { count ->
+            item {
+                Section("Packets over mobile data") {
+                    val rates = model.rates
+                    Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatRow(Triple("Received", "%.0f".format(rates.lastOrNull()?.first ?: 0.0), "packets/s"), Triple("Sent", "%.0f".format(rates.lastOrNull()?.second ?: 0.0), "packets/s"))
+                        if (rates.size > 1) LineChart(listOf(Line("Received", rates.map { it.first }, AppTheme.signals.series1), Line("Sent", rates.map { it.second }, AppTheme.signals.series2)), { "%.0f".format(it) }, "Packets per second over the last ${rates.size} readings", height = 110.dp, atLeast = 10.0)
+                        Text("Since the phone was started: ${"%,d".format(count.receivedPackets)} packets with ${bytesText(count.receivedBytes)} received, ${"%,d".format(count.sentPackets)} with ${bytesText(count.sentBytes)} sent, over all SIMs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        items(sim.details) { GroupPanel(it) }
+        items(sim.raw) { (title, text) -> RawPanel(title, text) }
+        item { Notice("$NO_SIGNALLING What your apps send and receive over mobile data can be read, packet by packet.", action = "Capture packets") { open(Tool.CAPTURE, "") } }
+    }
+}
+
+@Composable
+private fun SimPanel(sim: SimStatus, history: List<Double?>, several: Boolean, onOpen: () -> Unit) {
     Panel {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -211,29 +351,40 @@ private fun SimPanel(sim: SimStatus, history: List<Double?>, several: Boolean) {
                 LineChart(listOf(Line("Signal", history, AppTheme.signals.series1)), { "%.0f".format(it) }, "Signal strength in dBm over the last ${history.size} readings", height = 110.dp, fromZero = false, missing = "No signal", pointLabel = { "dBm" })
             }
             if (sim.bandwidths.size > 1) Fact("Combined carriers", sim.bandwidths.joinToString(" + ") { "${it / 1000}" } + " MHz")
+            if (sim.details.isNotEmpty()) MoreButton("Connection, SIM and packets", onOpen)
         }
     }
 }
 
 @Composable
-private fun ServingPanel(tower: Tower) {
+private fun MoreButton(text: String, onClick: () -> Unit) = FilledTonalButton(onClick = onClick, Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) { Text(text) }
+
+@Composable
+private fun TowerHead(tower: Tower) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SignalBars(level(tower), "Signal ${tower.signalLabel}")
+        Text("${tower.radio.generation} ${tower.radio.label}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        if (tower.role == CellRole.SECONDARY) Tag("Additional", Tone.INFO)
+        Text("${tower.dbm ?: "–"} dBm", style = MaterialTheme.typography.titleMedium)
+    }
+    val quality = listOfNotNull(tower.rsrp?.let { Triple("RSRP", "$it", "dBm") }, tower.rsrq?.let { Triple("RSRQ", "$it", "dB") }, tower.sinr?.let { Triple("SINR", "$it", "dB") })
+    if (quality.isNotEmpty()) StatRow(*quality.toTypedArray())
+}
+
+@Composable
+private fun ServingPanel(tower: Tower, onOpen: () -> Unit) {
     Panel {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SignalBars(level(tower), "Signal ${tower.signalLabel}")
-                Text("${tower.radio.generation} ${tower.radio.label}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                Text("${tower.dbm ?: "–"} dBm", style = MaterialTheme.typography.titleMedium)
-            }
-            val quality = listOfNotNull(tower.rsrp?.let { Triple("RSRP", "$it", "dBm") }, tower.rsrq?.let { Triple("RSRQ", "$it", "dB") }, tower.sinr?.let { Triple("SINR", "$it", "dB") })
-            if (quality.isNotEmpty()) StatRow(*quality.toTypedArray())
+            TowerHead(tower)
             Column { facts(tower).forEach { (label, value) -> Fact(label, value, mono = value?.firstOrNull()?.isDigit() == true) } }
+            MoreButton("All details", onOpen)
         }
     }
 }
 
 @Composable
-private fun NeighbourRow(tower: Tower) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun NeighbourRow(tower: Tower, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         SignalBars(level(tower), "Signal ${tower.signalLabel}")
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(listOf(tower.radio.label, tower.bandName, tower.operator).filter { it.isNotEmpty() }.joinToString("  "), style = MaterialTheme.typography.titleSmall)
@@ -241,5 +392,6 @@ private fun NeighbourRow(tower: Tower) {
             Text(identity.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text("${tower.dbm ?: "–"}", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
     }
 }

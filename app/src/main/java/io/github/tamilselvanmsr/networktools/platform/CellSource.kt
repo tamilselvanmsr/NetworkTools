@@ -4,7 +4,12 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.TrafficStats
 import android.os.Build
+import android.telephony.AccessNetworkConstants
+import android.telephony.BarringInfo
 import android.telephony.CellIdentityLte
 import android.telephony.CellIdentityNr
 import android.telephony.CellInfo
@@ -15,15 +20,21 @@ import android.telephony.CellInfoNr
 import android.telephony.CellInfoTdscdma
 import android.telephony.CellInfoWcdma
 import android.telephony.CellSignalStrengthNr
+import android.telephony.ClosedSubscriberGroupInfo
+import android.telephony.NetworkRegistrationInfo
+import android.telephony.ServiceState
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import io.github.tamilselvanmsr.networktools.core.cell.CellRole
+import io.github.tamilselvanmsr.networktools.core.cell.FactGroup
 import io.github.tamilselvanmsr.networktools.core.cell.MobileCountries
 import io.github.tamilselvanmsr.networktools.core.cell.Radio
 import io.github.tamilselvanmsr.networktools.core.cell.Tower
+import io.github.tamilselvanmsr.networktools.core.cell.TowerFacts
 import kotlin.coroutines.resume
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -45,12 +56,20 @@ data class SimStatus(
     val simOperator: String,
     /** Bandwidth of every carrier in use, in kHz. More than one means carrier aggregation. */
     val bandwidths: List<Int>,
+    /** Everything else that Android tells about the connection of this SIM. */
+    val details: List<FactGroup> = emptyList(),
+    /** The same in Android's own words, by what it describes. */
+    val raw: List<Pair<String, String>> = emptyList(),
 )
 
-data class CellSnapshot(val sims: List<SimStatus>, val towers: List<Tower>, val hasTelephony: Boolean = true)
+/** What has gone over mobile data since the phone was started. */
+data class MobileCount(val receivedPackets: Long, val sentPackets: Long, val receivedBytes: Long, val sentBytes: Long, val at: Long)
+
+data class CellSnapshot(val sims: List<SimStatus>, val towers: List<Tower>, val hasTelephony: Boolean = true, val count: MobileCount? = null)
 
 class CellSource(private val context: Context) {
     private val telephony = context.getSystemService(TelephonyManager::class.java)
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val subscriptions = context.getSystemService(SubscriptionManager::class.java)
 
     private fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -64,10 +83,15 @@ class CellSource(private val context: Context) {
             return@callbackFlow
         }
         val managers = managers()
-        val overrides = HashMap<Int, Int>()
+        val overrides = java.util.concurrent.ConcurrentHashMap<Int, Int>()
+        val barring = java.util.concurrent.ConcurrentHashMap<Int, BarringInfo>()
         val callbacks = if (Build.VERSION.SDK_INT >= 31 && granted(Manifest.permission.READ_PHONE_STATE)) {
             managers.map { (slot, manager) ->
                 val callback = DisplayListener { overrides[slot] = it }
+                runCatching { manager.registerTelephonyCallback(context.mainExecutor, callback) }
+                manager to callback
+            } + managers.map { (slot, manager) ->
+                val callback = BarringListener { barring[slot] = it }
                 runCatching { manager.registerTelephonyCallback(context.mainExecutor, callback) }
                 manager to callback
             }
@@ -78,7 +102,7 @@ class CellSource(private val context: Context) {
             val remembered = LinkedHashMap<String, Pair<Tower, Long>>()
             while (true) {
                 val now = System.currentTimeMillis()
-                val sims = managers.map { (slot, manager) -> status(slot, manager, overrides[slot]) }
+                val sims = managers.map { (slot, manager) -> status(slot, manager, overrides[slot], barring[slot].takeIf { Build.VERSION.SDK_INT >= 31 }) }
                 for ((slot, manager) in managers) {
                     remembered.replaceAll { _, value -> value.copy(first = value.first.copy(serving = value.first.serving && value.first.sim != slot)) }
                     for (info in cells(manager)) convert(info, slot)?.let { remembered[it.key] = it to now }
@@ -86,7 +110,7 @@ class CellSource(private val context: Context) {
                 // Neighbours come and go between readings, so keep them on screen for a while.
                 remembered.values.removeAll { now - it.second > if (aggressive) 60_000 else 15_000 }
                 val towers = remembered.values.map { (tower, at) -> tower.copy(ageMs = now - at) }
-                trySend(CellSnapshot(sims, towers.sortedWith(compareByDescending<Tower> { it.serving }.thenByDescending { it.cellId != null }.thenByDescending { it.dbm ?: -999 })))
+                trySend(CellSnapshot(sims, towers.sortedWith(compareByDescending<Tower> { it.serving }.thenByDescending { it.cellId != null }.thenByDescending { it.dbm ?: -999 }), count = count()))
                 delay(if (aggressive) 2_000 else 6_000)
             }
         }
@@ -98,6 +122,17 @@ class CellSource(private val context: Context) {
     @RequiresApi(31)
     private class DisplayListener(private val onOverride: (Int) -> Unit) : TelephonyCallback(), TelephonyCallback.DisplayInfoListener {
         override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) = onOverride(telephonyDisplayInfo.overrideNetworkType)
+    }
+
+    /** Tells which services a cell keeps phones from, as it may do when it is overloaded or broken. */
+    @RequiresApi(31)
+    private class BarringListener(private val onInfo: (BarringInfo) -> Unit) : TelephonyCallback(), TelephonyCallback.BarringInfoListener {
+        override fun onBarringInfoChanged(barringInfo: BarringInfo) = onInfo(barringInfo)
+    }
+
+    private fun count(): MobileCount? {
+        val received = TrafficStats.getMobileRxPackets()
+        return if (received < 0) null else MobileCount(received, TrafficStats.getMobileTxPackets(), TrafficStats.getMobileRxBytes(), TrafficStats.getMobileTxBytes(), System.currentTimeMillis())
     }
 
     @SuppressLint("MissingPermission")
@@ -129,14 +164,126 @@ class CellSource(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun status(slot: Int, manager: TelephonyManager, override: Int?): SimStatus {
+    private fun status(slot: Int, manager: TelephonyManager, override: Int?, barring: BarringInfo?): SimStatus {
         val code = manager.networkOperator.orEmpty()
         val type = if (granted(Manifest.permission.READ_PHONE_STATE)) runCatching { manager.dataNetworkType }.getOrDefault(0) else 0
         val bandwidths = if (Build.VERSION.SDK_INT >= 28) runCatching { manager.serviceState?.cellBandwidths?.toList() }.getOrNull().orEmpty() else emptyList()
         return SimStatus(
             slot, manager.simOperatorName.orEmpty(), manager.networkOperatorName.orEmpty(), code, MobileCountries.nameOf(code.take(3)), technology(type, override), manager.isNetworkRoaming,
-            manager.simOperator.orEmpty(), bandwidths.filter { it in 1..<Int.MAX_VALUE },
+            manager.simOperator.orEmpty(), bandwidths.filter { it in 1..<Int.MAX_VALUE }, details(manager, override, barring), raw(manager, barring),
         )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun raw(manager: TelephonyManager, barring: BarringInfo?): List<Pair<String, String>> = listOfNotNull(
+        runCatching { manager.serviceState }.getOrNull()?.let { "Service state" to "$it" },
+        if (Build.VERSION.SDK_INT >= 28) manager.signalStrength?.let { "Signal strength" to "$it" } else null,
+        barring?.let { "Access restrictions" to "$it" },
+    )
+
+    @SuppressLint("MissingPermission", "HardwareIds")
+    private fun details(manager: TelephonyManager, override: Int?, barring: BarringInfo?): List<FactGroup> {
+        fun <T> ask(what: () -> T?): T? = runCatching(what).getOrNull()
+        fun yes(value: Boolean?) = value?.let { if (it) "Yes" else "No" }
+        fun group(title: String, vararg facts: Pair<String, String?>) = FactGroup(title, facts.mapNotNull { (label, value) -> value?.takeIf { it.isNotBlank() }?.let { label to it } })
+        val state = ask { manager.serviceState }
+        val service = group(
+            "Service",
+            "State" to when (state?.state) {
+                ServiceState.STATE_IN_SERVICE -> "In service"
+                ServiceState.STATE_OUT_OF_SERVICE -> "No service"
+                ServiceState.STATE_EMERGENCY_ONLY -> "Emergency calls only"
+                ServiceState.STATE_POWER_OFF -> "Radio switched off"
+                else -> null
+            },
+            "Data over" to ask { technology(manager.dataNetworkType, null) }, "Shown in the status bar as" to override?.let { technology(0, it) }, "Calls over" to ask { technology(manager.voiceNetworkType, null) },
+            "Network chosen" to state?.let { if (it.isManualSelection) "By hand" else "Automatically" }, "Roaming" to yes(ask { manager.isNetworkRoaming }),
+            "Duplex" to if (Build.VERSION.SDK_INT < 28) null else when (state?.duplexMode) {
+                ServiceState.DUPLEX_MODE_FDD -> "FDD"
+                ServiceState.DUPLEX_MODE_TDD -> "TDD"
+                else -> null
+            },
+            "Channel number" to if (Build.VERSION.SDK_INT >= 28) state?.channelNumber?.takeIf { it > 0 }?.toString() else null,
+            "Carriers in use" to if (Build.VERSION.SDK_INT >= 28) state?.cellBandwidths?.filter { it in 1..<Int.MAX_VALUE }?.takeIf { it.isNotEmpty() }?.let { all -> all.joinToString(" + ") { "${it / 1000.0}" } + " MHz" } else null,
+        ).let { group -> group.copy(facts = group.facts + state?.let { TowerFacts.hidden("$it") }.orEmpty()) }
+        val registrations = if (Build.VERSION.SDK_INT >= 30) state?.networkRegistrationInfoList.orEmpty().map { info ->
+            val domain = when (info.domain) {
+                NetworkRegistrationInfo.DOMAIN_CS -> "Calls"
+                NetworkRegistrationInfo.DOMAIN_PS -> "Data"
+                else -> "Calls and data"
+            }
+            val over = if (info.transportType == AccessNetworkConstants.TRANSPORT_TYPE_WLAN) "Wi-Fi" else "mobile network"
+            val services = info.availableServices.mapNotNull {
+                when (it) {
+                    NetworkRegistrationInfo.SERVICE_TYPE_VOICE -> "calls"
+                    NetworkRegistrationInfo.SERVICE_TYPE_DATA -> "data"
+                    NetworkRegistrationInfo.SERVICE_TYPE_SMS -> "SMS"
+                    NetworkRegistrationInfo.SERVICE_TYPE_VIDEO -> "video calls"
+                    NetworkRegistrationInfo.SERVICE_TYPE_EMERGENCY -> "emergency calls"
+                    else -> null
+                }
+            }
+            val registered = if (Build.VERSION.SDK_INT >= 34) info.isNetworkRegistered else @Suppress("DEPRECATION") info.isRegistered
+            "$domain over $over" to listOf(if (registered) "Registered" else "Not registered", technology(info.accessNetworkTechnology, null), info.registeredPlmn.orEmpty(), services.joinToString()).filter { it.isNotEmpty() }.joinToString(" · ")
+        } else emptyList()
+        val data = group(
+            "Mobile data",
+            "Switched on" to yes(ask { manager.isDataEnabled }),
+            "Connection" to when (ask { manager.dataState }) {
+                TelephonyManager.DATA_CONNECTED -> "Connected"
+                TelephonyManager.DATA_CONNECTING -> "Connecting"
+                TelephonyManager.DATA_SUSPENDED -> "Paused, for instance by a call"
+                TelephonyManager.DATA_DISCONNECTED -> "Not connected"
+                else -> null
+            },
+            "Radio" to when (ask { manager.dataActivity }) {
+                TelephonyManager.DATA_ACTIVITY_IN -> "Receiving"
+                TelephonyManager.DATA_ACTIVITY_OUT -> "Sending"
+                TelephonyManager.DATA_ACTIVITY_INOUT -> "Receiving and sending"
+                TelephonyManager.DATA_ACTIVITY_DORMANT -> "Asleep to save power"
+                TelephonyManager.DATA_ACTIVITY_NONE -> "Idle"
+                else -> null
+            },
+            "Data while roaming" to yes(if (Build.VERSION.SDK_INT >= 29) ask { manager.isDataRoamingEnabled } else null),
+            "Calls and data at once" to yes(ask { manager.isConcurrentVoiceAndDataSupported }),
+        ).let { it.copy(facts = it.facts + link()) }
+        val sim = group(
+            "SIM",
+            "Provider" to manager.simOperatorName, "Provider code" to manager.simOperator?.let { if (it.length > 3) "${it.take(3)}-${it.drop(3)}" else it }, "Country" to manager.simCountryIso?.uppercase(),
+            "Carrier" to if (Build.VERSION.SDK_INT >= 28) manager.simCarrierIdName?.toString() else null, "Carrier number" to if (Build.VERSION.SDK_INT >= 28) manager.simCarrierId.takeIf { it > 0 }?.toString() else null,
+            "SIMs at the same time" to if (Build.VERSION.SDK_INT >= 30) "${manager.activeModemCount} of ${manager.supportedModemCount}" else null,
+        )
+        val access = if (Build.VERSION.SDK_INT < 31 || barring == null) null else FactGroup(
+            "Access to this cell",
+            listOf(
+                "Data" to BarringInfo.BARRING_SERVICE_TYPE_PS_SERVICE, "Calls" to BarringInfo.BARRING_SERVICE_TYPE_MMTEL_VOICE, "Video calls" to BarringInfo.BARRING_SERVICE_TYPE_MMTEL_VIDEO, "SMS" to BarringInfo.BARRING_SERVICE_TYPE_SMS,
+                "Phone's own requests" to BarringInfo.BARRING_SERVICE_TYPE_MO_DATA, "Emergency calls" to BarringInfo.BARRING_SERVICE_TYPE_EMERGENCY,
+            ).mapNotNull { (label, type) ->
+                val item = barring.getBarringServiceInfo(type)
+                when (item.barringType) {
+                    BarringInfo.BarringServiceInfo.BARRING_TYPE_NONE -> label to "Open"
+                    BarringInfo.BarringServiceInfo.BARRING_TYPE_CONDITIONAL -> label to "Limited: ${item.conditionalBarringFactor}% for ${item.conditionalBarringTimeSeconds} s"
+                    BarringInfo.BarringServiceInfo.BARRING_TYPE_UNCONDITIONAL -> label to "Closed"
+                    else -> null
+                }
+            },
+        )
+        return listOfNotNull(service, FactGroup("Registered for", registrations), data, sim, access).filter { it.facts.isNotEmpty() }
+    }
+
+    /** The connection that mobile data runs over, also while Wi-Fi is in use. */
+    private fun link(): List<Pair<String, String>> {
+        @Suppress("DEPRECATION")
+        val network = connectivity?.allNetworks?.firstOrNull { network ->
+            connectivity.getNetworkCapabilities(network)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } == true
+        } ?: return emptyList()
+        val properties = connectivity.getLinkProperties(network) ?: return emptyList()
+        val able = connectivity.getNetworkCapabilities(network)
+        return listOfNotNull(
+            properties.interfaceName?.let { "Interface" to it }, "Addresses" to properties.linkAddresses.joinToString("\n"), "DNS servers" to properties.dnsServers.joinToString("\n") { it.hostAddress.orEmpty() },
+            if (Build.VERSION.SDK_INT >= 29 && properties.mtu > 0) "Largest packet (MTU)" to "${properties.mtu} bytes" else null,
+            able?.linkDownstreamBandwidthKbps?.takeIf { it > 0 }?.let { "Estimated download" to "${it / 1000} Mbps" }, able?.linkUpstreamBandwidthKbps?.takeIf { it > 0 }?.let { "Estimated upload" to "${it / 1000} Mbps" },
+        ).filter { it.second.isNotBlank() }
     }
 
     private fun technology(type: Int, override: Int?): String {
@@ -163,6 +310,9 @@ class CellSource(private val context: Context) {
 
     private fun Int.known(): Int? = takeUnless { it == Int.MAX_VALUE || it == -1 }
 
+    /** For values where -1 means something. */
+    private fun Int.any(): Int? = takeUnless { it == Int.MAX_VALUE }
+
     private fun convert(info: CellInfo, slot: Int): Tower? {
         if (Build.VERSION.SDK_INT >= 29 && info is CellInfoNr) {
             val identity = info.cellIdentity as CellIdentityNr
@@ -171,15 +321,17 @@ class CellSource(private val context: Context) {
                 Radio.NR, info.isRegistered, slot, identity.mccString.orEmpty(), identity.mncString.orEmpty(), identity.operatorAlphaLong?.toString().orEmpty(), identity.tac.known(),
                 identity.nci.takeUnless { it == Long.MAX_VALUE || it <= 0 }, identity.pci.known(), identity.nrarfcn.known(),
                 bands = if (Build.VERSION.SDK_INT >= 30) identity.bands.toList() else emptyList(),
-                dbm = signal.dbm.known(), rsrp = signal.ssRsrp.known(), rsrq = signal.ssRsrq.known(), sinr = signal.ssSinr.known(),
-            )
+                dbm = signal.dbm.known(), rsrp = signal.ssRsrp.known(), rsrq = signal.ssRsrq.known(), sinr = signal.ssSinr.any(),
+                cqi = if (Build.VERSION.SDK_INT >= 31) signal.csiCqiReport.firstOrNull()?.known() else null, csiRsrp = signal.csiRsrp.known(), csiRsrq = signal.csiRsrq.known(), csiSinr = signal.csiSinr.any(),
+                delayMicros = if (Build.VERSION.SDK_INT >= 34) signal.timingAdvanceMicros.known() else null, sharedWith = if (Build.VERSION.SDK_INT >= 30) others(identity.additionalPlmns) else emptyList(),
+            ).with(info)
         }
         if (Build.VERSION.SDK_INT >= 29 && info is CellInfoTdscdma) {
             val identity = info.cellIdentity
             return Tower(
                 Radio.TDSCDMA, info.isRegistered, slot, identity.mccString.orEmpty(), identity.mncString.orEmpty(), identity.operatorAlphaLong?.toString().orEmpty(), identity.lac.known(),
                 identity.cid.known()?.toLong(), identity.cpid.known(), identity.uarfcn.known(), dbm = info.cellSignalStrength.dbm.known(),
-            )
+            ).with(info)
         }
         val modern = Build.VERSION.SDK_INT >= 28
         return when (info) {
@@ -191,8 +343,9 @@ class CellSource(private val context: Context) {
                     if (modern) identity.operatorAlphaLong?.toString().orEmpty() else "", identity.tac.known(), identity.ci.known()?.toLong(), identity.pci.known(), identity.earfcn.known(),
                     bands = if (Build.VERSION.SDK_INT >= 30) identity.bands.toList() else emptyList(),
                     bandwidthKhz = if (modern) identity.bandwidth.known() else null,
-                    dbm = signal.dbm.known(), rsrp = signal.rsrp.known(), rsrq = signal.rsrq.known(), sinr = signal.rssnr.known(),
+                    dbm = signal.dbm.known(), rsrp = signal.rsrp.known(), rsrq = signal.rsrq.known(), sinr = signal.rssnr.any(),
                     rssi = if (Build.VERSION.SDK_INT >= 29) signal.rssi.known() else null, cqi = signal.cqi.known(), timingAdvance = signal.timingAdvance.known(),
+                    sharedWith = if (Build.VERSION.SDK_INT >= 30) others(identity.additionalPlmns) else emptyList(), closedGroup = if (Build.VERSION.SDK_INT >= 30) nameOf(identity.closedSubscriberGroupInfo) else "",
                 )
             }
             is CellInfoWcdma -> {
@@ -200,7 +353,8 @@ class CellSource(private val context: Context) {
                 Tower(
                     Radio.WCDMA, info.isRegistered, slot, if (modern) identity.mccString.orEmpty() else "", if (modern) identity.mncString.orEmpty() else "",
                     if (modern) identity.operatorAlphaLong?.toString().orEmpty() else "", identity.lac.known(), identity.cid.known()?.toLong(), identity.psc.known(), identity.uarfcn.known(),
-                    dbm = info.cellSignalStrength.dbm.known(),
+                    dbm = info.cellSignalStrength.dbm.known(), ecNo = if (Build.VERSION.SDK_INT >= 30) info.cellSignalStrength.ecNo.known() else null,
+                    sharedWith = if (Build.VERSION.SDK_INT >= 30) others(identity.additionalPlmns) else emptyList(), closedGroup = if (Build.VERSION.SDK_INT >= 30) nameOf(identity.closedSubscriberGroupInfo) else "",
                 )
             }
             is CellInfoGsm -> {
@@ -209,6 +363,8 @@ class CellSource(private val context: Context) {
                     Radio.GSM, info.isRegistered, slot, if (modern) identity.mccString.orEmpty() else "", if (modern) identity.mncString.orEmpty() else "",
                     if (modern) identity.operatorAlphaLong?.toString().orEmpty() else "", identity.lac.known(), identity.cid.known()?.toLong(), identity.bsic.known(), identity.arfcn.known(),
                     dbm = info.cellSignalStrength.dbm.known(), timingAdvance = info.cellSignalStrength.timingAdvance.known(),
+                    rssi = if (Build.VERSION.SDK_INT >= 30) info.cellSignalStrength.rssi.known() else null, bitErrors = if (Build.VERSION.SDK_INT >= 29) info.cellSignalStrength.bitErrorRate.known()?.takeIf { it <= 7 } else null,
+                    sharedWith = if (Build.VERSION.SDK_INT >= 30) others(identity.additionalPlmns) else emptyList(),
                 )
             }
             is CellInfoCdma -> Tower(
@@ -216,6 +372,24 @@ class CellSource(private val context: Context) {
                 cellId = info.cellIdentity.basestationId.known()?.toLong(), dbm = info.cellSignalStrength.dbm.known(),
             )
             else -> null
+        }?.with(info)
+    }
+
+    private fun others(codes: Set<String>): List<String> = codes.map { if (it.length > 3) "${it.take(3)}-${it.drop(3)}" else it }
+
+    @RequiresApi(30)
+    private fun nameOf(group: ClosedSubscriberGroupInfo?): String = group?.let { "${it.homeNodebName} (${it.csgIdentity})".trim() }.orEmpty()
+
+    /** What all kinds of cells have in common. */
+    private fun Tower.with(info: CellInfo): Tower {
+        val signal = if (Build.VERSION.SDK_INT >= 30) info.cellSignalStrength else null
+        val role = if (Build.VERSION.SDK_INT < 28) null else when (info.cellConnectionStatus) {
+            CellInfo.CONNECTION_PRIMARY_SERVING -> CellRole.PRIMARY
+            CellInfo.CONNECTION_SECONDARY_SERVING -> CellRole.SECONDARY
+            CellInfo.CONNECTION_NONE -> CellRole.NONE
+            else -> null
         }
+        // The 5G half of a connection with a 4G anchor is in use although nobody is registered there.
+        return copy(serving = serving || role == CellRole.PRIMARY || role == CellRole.SECONDARY, role = role.takeUnless { it == CellRole.NONE && serving }, asu = signal?.asuLevel?.takeIf { it in 0..254 && it != 99 }, raw = "$info".replace("${Long.MAX_VALUE}", "unknown").replace("${Int.MAX_VALUE}", "unknown"))
     }
 }

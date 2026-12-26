@@ -1,9 +1,11 @@
 package io.github.tamilselvanmsr.networktools
 
 import io.github.tamilselvanmsr.networktools.core.cell.CellBands
+import io.github.tamilselvanmsr.networktools.core.cell.CellRole
 import io.github.tamilselvanmsr.networktools.core.cell.MobileCountries
 import io.github.tamilselvanmsr.networktools.core.cell.Radio
 import io.github.tamilselvanmsr.networktools.core.cell.Tower
+import io.github.tamilselvanmsr.networktools.core.cell.TowerFacts
 import io.github.tamilselvanmsr.networktools.core.cell.TowerLocator
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconDetails
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconElement
@@ -99,5 +101,59 @@ class RadioTest {
         assertEquals("India", MobileCountries.nameOf("404"))
         val location = TowerLocator.parse("""{"location":{"lat":13.05,"lng":80.21},"accuracy":1200.0}""")
         assertTrue(location.latitude == 13.05 && location.accuracyMeters == 1200.0)
+    }
+
+    @Test
+    fun `knows where a band sends and receives`() {
+        val lte = Tower(Radio.LTE, true, arfcn = 1300)
+        assertEquals(1815.0, lte.frequencyMhz!!, 0.001)
+        assertEquals(1720.0, lte.uplinkMhz!!, 0.001)
+        assertEquals("B3 1800 MHz FDD", lte.band!!.run { "$code $name $duplex" })
+        // 700 MHz in Asia and Europe, where the uplink lies below, and in America, where band 13 has it above.
+        assertEquals(703.0, Tower(Radio.LTE, true, arfcn = 9210).uplinkMhz!!, 0.001)
+        assertEquals(777.0, Tower(Radio.LTE, true, arfcn = 5180).uplinkMhz!!, 0.001)
+        assertEquals("n78 3500 MHz TDD", Tower(Radio.NR, true, arfcn = 632_628).band!!.run { "$code $name $duplex" })
+        assertEquals("n258 26 GHz TDD", Tower(Radio.NR, true, arfcn = 2_024_999, bands = listOf(258)).band!!.run { "$code $name $duplex" })
+        assertEquals("B32 1500 MHz SDL", Tower(Radio.LTE, true, arfcn = 10_000).band!!.run { "$code $name $duplex" })
+        assertEquals(890.2, Tower(Radio.GSM, true, arfcn = 1).uplinkMhz!!, 0.001)
+        assertEquals(100, CellBands.lteBlocks(20_000))
+    }
+
+    @Test
+    fun `tells everything about a 5G cell`() {
+        val tower = Tower(
+            Radio.NR, true, mcc = "001", mnc = "01", operator = "Test", areaCode = 4660, cellId = 0x123456789, physicalId = 500, arfcn = 632_628, bands = listOf(78), dbm = -88, rsrp = -88, rsrq = -11, sinr = 14,
+            role = CellRole.SECONDARY, sharedWith = listOf("001-02"), delayMicros = 3,
+        )
+        val facts = TowerFacts.of(tower).flatMap { it.facts }.toMap()
+        assertEquals("4886718345 (0x123456789)", facts["5G cell ID (NCI)"])
+        assertEquals("001-01-4886718345", facts["Global cell ID (NCGI)"])
+        assertEquals("1193046 (0x123456)", facts["gNodeB"])
+        assertEquals("298261 / 19088743 / 305419896", facts["gNodeB if it has 22 / 28 / 32 bits"])
+        assertEquals("2 / 2 / 20", facts["PCI modulo 3 / 6 / 30"])
+        assertEquals("2 / 166", facts["Sync signals (PSS / SSS)"])
+        assertEquals("3489.42 MHz", facts["Download frequency"])
+        assertEquals("Both directions share one channel, so there is no second frequency", null, facts["Upload frequency"])
+        assertEquals("FR1, below 7 GHz", facts["Frequency range"])
+        assertEquals("8.6 cm", facts["Wavelength"])
+        assertEquals("Additional cell", facts["Use"])
+        assertEquals("About 899 m", facts["To the mast"])
+        assertEquals("5G n78 · gNodeB 1193046/1929 · PCI 500", TowerFacts.brief(tower))
+        val neighbour = TowerFacts.of(Tower(Radio.LTE, false, physicalId = 7, arfcn = 1300, dbm = -101))
+        assertEquals(listOf("Identity", "Frequency", "Signal"), neighbour.map { it.title })
+    }
+
+    @Test
+    fun `reads what Android writes about 5G`() {
+        val state = "{mVoiceRegState=0(IN_SERVICE), mChannelNumber=1300, mIsEmergencyOnly=false, mNrFrequencyRange=3, mIsUsingCarrierAggregation=true, DataSpecificRegistrationInfo :{ maxDataCalls = 16 isDcNrRestricted = false isNrAvailable = true isEnDcAvailable = true mLteAttachResultType = 0 } nrState=NOT_RESTRICTED rRplmn=00101 isUsingCarrierAggregation=true}"
+        val facts = TowerFacts.hidden(state).toMap()
+        assertEquals("Available, not in use", facts["5G connection"])
+        assertEquals("3–6 GHz", facts["5G frequencies"])
+        assertEquals("Yes", facts["5G beside 4G (EN-DC)"])
+        assertEquals("Yes", facts["Carrier aggregation"])
+        assertEquals("No", facts["Emergency calls only"])
+        assertTrue(TowerFacts.hidden("nrState=NONE").isEmpty())
+        val alone = TowerFacts.hidden("{getRilDataRadioTechnology=20(NR_SA), isUsingCarrierAggregation=false, isNrAvailable = false isEnDcAvailable = false}").toMap()
+        assertEquals("A 5G cell is not asked whether it offers 5G", setOf("Carrier aggregation"), alone.keys)
     }
 }

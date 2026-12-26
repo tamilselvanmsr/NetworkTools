@@ -1,7 +1,8 @@
 # NetworkTools
 
 An Android app for looking at networks: what is on your Wi-Fi, which ports are open, how fast and how stable the
-connection is, which cell towers the phone can hear, and which app talks to whom. No ads, no accounts, no tracking.
+connection is, which cell towers the phone can hear, and which app talks to whom. It also connects to what it finds: SSH
+terminals and files over SMB, FTP, SFTP and WebDAV. No ads, no accounts, no tracking.
 
 Needs Android 8.0 or later.
 
@@ -15,10 +16,14 @@ web services, the Wi-Fi signal, the traffic and the devices on your network. Tap
 
 | | |
 |---|---|
-| **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it in the right app. Pick the interface to scan, or type in another network. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
+| **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it, in this app or in the right one. Pick the interface to scan, or type in another network. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
 | **Port scanner** | TCP and UDP, for a name, an address, a range (`192.168.1.1-50`) or a block (`192.168.1.0/24`). Identifies services by their banner, web title, certificate and version. |
 | **Wi-Fi scanner** | Access points with channel, width, Wi-Fi generation, security, WPS, maker and signal history, a channel graph, and the quietest channels. |
-| **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, frequency, signal, and distance where the modem reports it. Can place them on a map. |
+| **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Tap a cell or a SIM for everything the phone knows. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
+| **File servers** | Browses SMB shares, FTP (also over TLS), SFTP and WebDAV: open, download, upload, share, rename, delete, whole folders too. Transfers go on in the background. |
+| **Terminal** | SSH and Telnet with colours, full-screen programs, extra keys and several sessions. Logs in with a password, a private key or one-time codes. |
+| **Servers nearby** | Finds SMB, FTP, SFTP, WebDAV, SSH and Telnet servers on your network. |
+| **FTP server** | Offers a folder of this phone to computers on the same network, read-only unless you allow changes, with TLS if you like. |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
@@ -49,6 +54,19 @@ The app remembers the devices of each network on the phone, so it can say when e
 
 Scan only networks and devices that you own or have permission to test.
 
+### Remote servers
+
+- The app suggests addresses while you type: servers it has found, devices on your network, and what you used before. You can
+  also paste a link such as `sftp://me@nas:2222/media` or `\\nas\media`.
+- Saved passwords and private keys are encrypted with a key in the phone's security hardware. They are left out of
+  backups. You can also save a server without its password.
+- The first time you connect to an SSH server, or to one with a certificate that nobody vouches for, the app shows the
+  fingerprint and asks. It warns if the key ever changes.
+- Private keys can be in OpenSSH, PEM or PuTTY form, with or without a passphrase.
+- Downloads go to *Download/Network Tools*.
+- SMB means versions 2 and 3. The first version is unsafe, and the app does not speak it.
+- The FTP server turns away whoever comes over mobile data. Without TLS, passwords and files can be read on the way.
+
 ### How the traffic tools work
 
 Packet capture, firewall and malware detection need no root. They use Android's VPN interface, which hands them the packets
@@ -71,6 +89,9 @@ phone and checked without a server:
 1. The user opens **Unlock** and sends you the installation code shown there.
 2. You make the token: `java tools/UnlockToken.java issue ABCD-EFGH-JKLM-NPQR`
 3. The user enters the token.
+
+The token `BYPASS` unlocks everything on any phone. Anyone who reads this page can use it, so take it out of `Unlock.kt`
+before you sell anything.
 
 Only the holder of the private key can make tokens. If you publish your own version of the app, make a key pair of your own
 once with `java tools/UnlockToken.java new-key`. The private key is stored in `.network-tools` in your home folder. Never
@@ -105,7 +126,9 @@ app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
 | VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
 | Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |
-| Notifications | Optional. Shows that one of the traffic tools is running, and warns of harmful hosts. |
+| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or the FTP server is running, and warns of harmful hosts. |
+| Storage | Android 8 and 9 only, for downloads from servers. |
+| All files | Optional, and only in the first of the two builds. Lets the FTP server offer the whole storage instead of one folder. |
 | List of apps | Not asked for. Names and icons for the traffic tools. |
 | Start with the phone | Not asked for. Brings the firewall and the malware detection back. |
 
@@ -126,6 +149,9 @@ for your public address and measure the delay to the internet while they are ope
 | BeaconDB | Locating cell towers, after you press the button |
 | GitLab, Spamhaus, GitHub | Lists of harmful hosts, once a day while the malware detection is on |
 
+Terminals and file servers connect straight to the server you enter, and to nobody else. What you save about them stays on
+the phone.
+
 Captured packets, and the hosts that your apps contact, stay on the phone. The lists of harmful hosts are downloaded as a
 whole and compared there. A capture leaves the app only when you share or save it.
 
@@ -134,6 +160,8 @@ whole and compared there. A capture leaves the app only when you share or save i
 - Android allows four Wi-Fi scans every two minutes. *Wi-Fi scan throttling* in Developer options turns that off.
 - An app without root cannot send raw packets, so there is no SYN scan and no monitor mode.
 - Phones report only the towers their modem shares. Many list the current one and few details about its neighbours.
+- The messages between the phone and a tower are out of reach for apps. Reading them takes root and a chipset that has a
+  diagnostic port. What Android tells about cells and connections is all there.
 - A 5G cell ID does not say how it is divided. The app assumes a 24-bit gNodeB number, the most common choice.
 - Phones and laptops often use a random MAC address, which names no maker.
 - Since version 11, Android tells no app the phone's own MAC address. You can copy it from the Wi-Fi settings once per
@@ -155,6 +183,13 @@ unit tests. `platform` holds what needs Android, and `ui` the screens. `tools/bu
 address makers from the IEEE, and `tools/build_models.py` the list of model names from Google Play.
 
 A pushed tag also publishes the APK as a GitHub release.
+
+## Libraries
+
+- [JSch](https://github.com/mwiede/jsch), the fork by Matthias Wiedemann, for SSH and SFTP (BSD and ISC licences)
+- [smbj](https://github.com/hierynomus/smbj) by Jeroen van Erp for SMB (Apache License 2.0), with
+  [MBassador](https://github.com/bennidi/mbassador) and [SLF4J](https://www.slf4j.org/) (MIT licence)
+- [Bouncy Castle](https://www.bouncycastle.org/) for the ciphers that Android lacks (MIT licence)
 
 ## Lists of harmful hosts
 

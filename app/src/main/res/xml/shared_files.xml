@@ -1,7 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only captures can be shared, and only the one that somebody picks. -->
+<!-- Only captures and files fetched from a server can be shared, and only the one that somebody picks. -->
 <paths>
     <files-path
         name="captures"
         path="captures/" />
+    <cache-path
+        name="opened"
+        path="opened/" />
+    <!-- Downloads, before Android 10. -->
+    <external-path
+        name="downloads"
+        path="Download/Network Tools/" />
 </paths>

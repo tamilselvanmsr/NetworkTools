@@ -95,8 +95,8 @@ object ServiceLinks {
         return when {
             kind == "https" || !detected && port in secureWebPorts -> ServiceLink("https://${address(443)}/", "Open web page", "web browser")
             kind == "http" || !detected && port in webPorts -> ServiceLink("http://${address(80)}/", "Open web page", "web browser")
-            kind.startsWith("ssh") || kind == "sftp-ssh" -> ServiceLink("ssh://${address(22)}", "Open in SSH app", "SSH client")
-            kind.startsWith("telnet") && kind != "telnets" -> ServiceLink("telnet://${address(23)}", "Open in Telnet app", "Telnet client")
+            kind.startsWith("ssh") || kind == "sftp-ssh" -> ServiceLink("ssh://${address(22)}", "Open terminal", "SSH client")
+            kind.startsWith("telnet") && kind != "telnets" -> ServiceLink("telnet://${address(23)}", "Open terminal", "Telnet client")
             kind == "ftp" || kind == "ftp-alt" -> ServiceLink("ftp://${address(21)}/", "Browse files", "FTP client")
             kind == "smb" || kind == "netbios-ssn" -> ServiceLink("smb://$at/", "Browse shared files", "SMB file manager")
             kind.startsWith("rtsp") -> ServiceLink("rtsp://${address(554)}/", "Play stream", "RTSP video player")

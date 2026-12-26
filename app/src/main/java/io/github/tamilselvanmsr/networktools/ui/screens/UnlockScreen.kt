@@ -107,11 +107,11 @@ fun UnlockScreen(onBack: () -> Unit, model: UnlockModel = viewModel()) {
                                 token = it
                                 isWrong = false
                             },
-                            label = { Text("Starts with NT1.") }, isError = isWrong, minLines = 3, shape = MaterialTheme.shapes.medium, textStyle = AppTheme.mono, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Token") }, isError = isWrong, minLines = 3, shape = MaterialTheme.shapes.medium, textStyle = AppTheme.mono, modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (token.isNotBlank()) unlock() }),
                             supportingText = if (isWrong) ({ Text("This token was not made for this phone, or a part of it is missing.") }) else null,
                         )
-                        Button(onClick = ::unlock, enabled = token.isNotBlank(), shape = MaterialTheme.shapes.medium) { Text("Unlock") }
+                        Button(onClick = { unlock() }, enabled = token.isNotBlank(), shape = MaterialTheme.shapes.medium) { Text("Unlock") }
                     }
                 }
             }

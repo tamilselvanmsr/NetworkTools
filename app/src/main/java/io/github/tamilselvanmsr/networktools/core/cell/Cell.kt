@@ -6,6 +6,9 @@ import java.net.URL
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** What the phone uses a cell for. */
+enum class CellRole(val label: String) { PRIMARY("Main cell"), SECONDARY("Additional cell"), NONE("In range") }
+
 enum class Radio(val label: String, val generation: String) {
     GSM("GSM", "2G"),
     CDMA("CDMA", "3G"),
@@ -38,6 +41,24 @@ data class Tower(
     val cqi: Int? = null,
     val timingAdvance: Int? = null,
     val ageMs: Long = 0,
+    /** Whether the modem uses it as the main cell or beside that one. Null where Android does not say. */
+    val role: CellRole? = null,
+    /** Other operators that share this cell. */
+    val sharedWith: List<String> = emptyList(),
+    /** The name or number of a cell that only some phones may use, such as one in a home or a company. */
+    val closedGroup: String = "",
+    val csiRsrp: Int? = null,
+    val csiRsrq: Int? = null,
+    val csiSinr: Int? = null,
+    /** Signal to noise on 3G, in dB. */
+    val ecNo: Int? = null,
+    /** Bit error rate on 2G, from 0 to 7. */
+    val bitErrors: Int? = null,
+    val asu: Int? = null,
+    /** Timing advance on 5G, which comes in microseconds for one way. */
+    val delayMicros: Int? = null,
+    /** All of it, in Android's own words. */
+    val raw: String = "",
 ) {
     /** The mast itself: one eNodeB, gNodeB or RNC runs several cells. */
     val nodeId: Long?
@@ -67,16 +88,23 @@ data class Tower(
     /** Empty when it contradicts the band: some modems report a made-up channel number. */
     val frequencyMhz: Double? get() = arfcn?.let { CellBands.downlinkMhz(radio, it) }?.takeIf { radio != Radio.NR || CellBands.nrFits(it, bands) }
 
+    val band: CellBand? get() = CellBands.of(radio, arfcn, bands)
+
+    val uplinkMhz: Double? get() = frequencyMhz?.let { mhz -> band?.let { CellBands.uplinkMhz(it, mhz) } }
+
     val bandName: String
         get() {
-            val number = bands.firstOrNull() ?: arfcn?.let { CellBands.bandOf(radio, it) } ?: return ""
+            val number = bands.firstOrNull() ?: band?.number ?: return ""
             val prefix = if (radio == Radio.NR) "n" else if (radio == Radio.LTE) "B" else ""
             return if (radio == Radio.GSM) CellBands.gsmName(number) else "$prefix$number"
         }
 
+    /** Tells this cell apart from every other one in the world: operator and cell ID. */
+    val globalId: String get() = cellId?.takeIf { mcc.isNotEmpty() }?.let { "$mcc-$mnc-$it" }.orEmpty()
+
     /** The network measures how long signals take to arrive, which gives the distance to the mast in coarse steps. */
     val distanceMeters: Int?
-        get() = timingAdvance?.let {
+        get() = if (delayMicros != null) (delayMicros * 299.8).toInt() else timingAdvance?.let {
             when (radio) {
                 Radio.LTE -> (it * 78.12).toInt()
                 Radio.GSM -> (it * 553.5).toInt()
@@ -97,83 +125,6 @@ data class Tower(
                 else -> "Weak"
             }
         }
-}
-
-object CellBands {
-    private class Lte(val band: Int, val low: Double, val first: Int, val last: Int)
-
-    /** 3GPP TS 36.101 table 5.7.3-1: band, lowest downlink frequency, EARFCN range. */
-    private val lte = """
-        1 2110 0 599|2 1930 600 1199|3 1805 1200 1949|4 2110 1950 2399|5 869 2400 2649|6 875 2650 2749|7 2620 2750 3449|8 925 3450 3799|9 1844.9 3800 4149
-        10 2110 4150 4749|11 1475.9 4750 4949|12 729 5010 5179|13 746 5180 5279|14 758 5280 5379|17 734 5730 5849|18 860 5850 5999|19 875 6000 6149|20 791 6150 6449
-        21 1495.9 6450 6599|22 3510 6600 7399|23 2180 7500 7699|24 1525 7700 8039|25 1930 8040 8689|26 859 8690 9039|27 852 9040 9209|28 758 9210 9659|29 717 9660 9769
-        30 2350 9770 9869|31 462.5 9870 9919|32 1452 9920 10359|33 1900 36000 36199|34 2010 36200 36349|35 1850 36350 36949|36 1930 36950 37549|37 1910 37550 37749
-        38 2570 37750 38249|39 1880 38250 38649|40 2300 38650 39649|41 2496 39650 41589|42 3400 41590 43589|43 3600 43590 45589|44 703 45590 46589|46 5150 46790 54539
-        48 3550 55240 56739|65 2110 65536 66435|66 2110 66436 67335|67 738 67336 67535|68 753 67536 67835|69 2570 67836 68335|70 1995 68336 68585|71 617 68586 68935
-        72 461 68936 68985|73 460 68986 69035|74 1475 69036 69465|85 728 70366 70545
-    """.split('|', '\n').map { it.trim() }.filter { it.isNotEmpty() }.map { row ->
-        val (band, low, first, last) = row.split(' ')
-        Lte(band.toInt(), low.toDouble(), first.toInt(), last.toInt())
-    }
-
-    /** 3GPP TS 38.104 downlink ranges in MHz. Overlapping bands are listed with the most widely deployed first. */
-    private val nr = listOf(
-        78 to 3300.0..3800.0, 77 to 3300.0..4200.0, 79 to 4400.0..5000.0, 41 to 2496.0..2690.0, 1 to 2110.0..2170.0, 3 to 1805.0..1880.0, 28 to 758.0..803.0, 8 to 925.0..960.0,
-        7 to 2620.0..2690.0, 40 to 2300.0..2400.0, 5 to 869.0..894.0, 71 to 617.0..652.0, 12 to 729.0..746.0, 13 to 746.0..756.0, 20 to 791.0..821.0, 25 to 1930.0..1995.0, 66 to 2110.0..2200.0,
-        75 to 1432.0..1517.0, 258 to 24250.0..27500.0, 257 to 26500.0..29500.0, 261 to 27500.0..28350.0, 260 to 37000.0..40000.0,
-    )
-
-    fun bandOf(radio: Radio, arfcn: Int): Int? = when (radio) {
-        Radio.LTE -> lte.firstOrNull { arfcn in it.first..it.last }?.band
-        Radio.NR -> downlinkMhz(radio, arfcn)?.let { mhz -> nr.firstOrNull { mhz in it.second }?.first }
-        Radio.WCDMA -> when (arfcn) {
-            in 10562..10838 -> 1
-            in 9662..9938 -> 2
-            in 1162..1513 -> 3
-            in 1537..1738 -> 4
-            in 4357..4458 -> 5
-            in 2937..3088 -> 8
-            else -> null
-        }
-        Radio.GSM -> when (arfcn) {
-            in 0..124, in 955..1023 -> 900
-            in 128..251 -> 850
-            in 512..885 -> 1800
-            else -> null
-        }
-        else -> null
-    }
-
-    fun nrFits(mhz: Double, bands: List<Int>): Boolean {
-        val ranges = nr.filter { it.first in bands }
-        return ranges.isEmpty() || ranges.any { mhz in it.second }
-    }
-
-    fun gsmName(band: Int) = "$band MHz"
-
-    fun downlinkMhz(radio: Radio, arfcn: Int): Double? = when (radio) {
-        Radio.LTE -> lte.firstOrNull { arfcn in it.first..it.last }?.let { it.low + 0.1 * (arfcn - it.first) }
-        Radio.NR -> when (arfcn) {
-            in 1..599_999 -> arfcn * 0.005
-            in 600_000..2_016_666 -> 3000 + 0.015 * (arfcn - 600_000)
-            in 2_016_667..3_279_165 -> 24_250.08 + 0.06 * (arfcn - 2_016_667)
-            else -> null
-        }
-        Radio.WCDMA -> when (arfcn) {
-            in 1162..1513 -> 1575 + arfcn / 5.0
-            in 1537..1738 -> 1805 + arfcn / 5.0
-            in 2937..3088 -> 340 + arfcn / 5.0
-            else -> arfcn / 5.0
-        }
-        Radio.GSM -> when (arfcn) {
-            in 0..124 -> 935 + 0.2 * arfcn
-            in 955..1023 -> 935 + 0.2 * (arfcn - 1024)
-            in 128..251 -> 869.2 + 0.2 * (arfcn - 128)
-            in 512..885 -> 1805.2 + 0.2 * (arfcn - 512)
-            else -> null
-        }
-        else -> null
-    }
 }
 
 data class TowerLocation(val latitude: Double, val longitude: Double, val accuracyMeters: Double)

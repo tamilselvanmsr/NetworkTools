@@ -14,8 +14,8 @@ android {
     defaultConfig {
         applicationId = "io.github.tamilselvanmsr.networktools"
         minSdk = 26
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
     }
 
     // Android only lets an app read the kernel's neighbour table (which holds the MAC address of
@@ -74,6 +74,15 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        resources {
+            // A file system for desktop Java, and code for newer versions of it.
+            excludes += listOf("META-INF/services/java.nio.file.spi.FileSystemProvider", "META-INF/versions/**", "META-INF/DEPENDENCIES")
+            // The licences of the libraries travel with them.
+            merges += listOf("META-INF/LICENSE*", "META-INF/NOTICE*")
+        }
+    }
+
     lint {
         // Deliberate for the "full" flavour, see above.
         disable += "ExpiredTargetSdkVersion"
@@ -99,8 +108,15 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.kotlinx.coroutines.android)
+    // Encrypted protocols are no place for code of one's own.
+    implementation(libs.jsch)
+    implementation(libs.smbj)
+    implementation(libs.bouncycastle)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+    // An SSH server to talk to.
+    testImplementation(libs.sshd.core)
+    testImplementation(libs.sshd.sftp)
 }

@@ -534,7 +534,7 @@ private fun DeviceRow(entry: LanEntry, subnet: Subnet?, /** Null where nobody ha
 @Composable
 fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, overview: OverviewModel) {
     val entry = model.find(ip)
-    val openService = rememberServiceOpener()
+    val openService = rememberServiceOpener(open)
     if (entry == null) {
         ToolScreen(ip, onBack, onRefresh = model::lookAgain) { item { EmptyState(Icons.Rounded.DeviceUnknown, "No details for $ip", "Scan the network again to find it.") } }
         return

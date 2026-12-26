@@ -43,6 +43,7 @@ import io.github.tamilselvanmsr.networktools.platform.AndroidLinkLayer
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
 import io.github.tamilselvanmsr.networktools.ui.KeepAwake
+import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
@@ -228,12 +229,12 @@ class PortsModel(application: Application) : ToolModel(application) {
 }
 
 @Composable
-fun PortsScreen(entry: Entry, onBack: () -> Unit, model: PortsModel = viewModel()) {
+fun PortsScreen(entry: Entry, onBack: () -> Unit, open: Open, model: PortsModel = viewModel()) {
     val context = LocalContext.current
     Arrive(model, entry)
     KeepAwake(model.running)
     val idle = !model.running
-    val openService = rememberServiceOpener()
+    val openService = rememberServiceOpener(open)
     ToolScreen(
         Tool.PORTS.title, onBack,
         actions = { if (model.hosts.isNotEmpty()) IconButton(onClick = { context.shareText("port scan", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the results") } },

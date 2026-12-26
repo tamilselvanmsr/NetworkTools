@@ -219,13 +219,13 @@ private fun BlockSheet(flow: Flow, line: FlowLine, model: CaptureModel, onClose:
                     if (!guard.firewallOn) consent { guard.turnFirewall(true) }
                 }
             }
-            line.app?.takeIf { it.packageName.isNotEmpty() }?.let { app -> BlockChoice({ AppIcon(app.packageName) }, app.label, "Everything this app sends", Rule(RuleKind.APP, app.packageName), guard.rules, ::toggle) }
-            line.host.takeIf { it.contains('.') }?.let { BlockChoice({ IconTile(Icons.Rounded.Language) }, it, "This host, for all apps", Rule(RuleKind.HOST, it), guard.rules, ::toggle) }
-            Firewall.domainOf(line.host).takeIf { it.isNotEmpty() }?.let { BlockChoice({ IconTile(Icons.Rounded.Public) }, it, "This domain and everything below it", Rule(RuleKind.HOST, it), guard.rules, ::toggle) }
+            line.app?.takeIf { it.packageName.isNotEmpty() }?.let { app -> BlockChoice({ AppIcon(app.packageName) }, app.label, "Everything this app sends", Rule(RuleKind.APP, app.packageName), guard.rules, { toggle(it) }) }
+            line.host.takeIf { it.contains('.') }?.let { BlockChoice({ IconTile(Icons.Rounded.Language) }, it, "This host, for all apps", Rule(RuleKind.HOST, it), guard.rules, { toggle(it) }) }
+            Firewall.domainOf(line.host).takeIf { it.isNotEmpty() }?.let { BlockChoice({ IconTile(Icons.Rounded.Public) }, it, "This domain and everything below it", Rule(RuleKind.HOST, it), guard.rules, { toggle(it) }) }
             // Without the phone's own DNS server, nothing would work any more.
             val isEssential = line.server.isNotEmpty()
-            if (!isEssential) BlockChoice({ IconTile(Icons.Rounded.SettingsEthernet) }, line.address, "This address, for all apps", Rule(RuleKind.ADDRESS, line.address), guard.rules, ::toggle)
-            if (!isEssential && flow.hasPorts) BlockChoice({ IconTile(Icons.Rounded.Numbers) }, "Port ${line.port}", "Everything on this port, for all apps", Rule(RuleKind.PORT, "${line.port}"), guard.rules, ::toggle)
+            if (!isEssential) BlockChoice({ IconTile(Icons.Rounded.SettingsEthernet) }, line.address, "This address, for all apps", Rule(RuleKind.ADDRESS, line.address), guard.rules, { toggle(it) })
+            if (!isEssential && flow.hasPorts) BlockChoice({ IconTile(Icons.Rounded.Numbers) }, "Port ${line.port}", "Everything on this port, for all apps", Rule(RuleKind.PORT, "${line.port}"), guard.rules, { toggle(it) })
             Text("The firewall page has all rules.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

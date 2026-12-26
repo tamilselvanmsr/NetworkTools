@@ -115,7 +115,7 @@ fun factIcon(label: String): ImageVector? = with(Icons.Rounded) {
         "Services", "Protocol", "Service" -> Cloud
         "Port", "Source port", "Destination port" -> Numbers
         "Flags" -> Flag
-        "Network code", "eNodeB", "gNodeB", "NodeB", "BTS", "Cell ID", "Sector", "Physical cell ID" -> CellTower
+        "Network code", "eNodeB", "gNodeB", "NodeB", "BTS", "Cell ID", "5G cell ID", "Sector", "Physical cell ID" -> CellTower
         "In use" -> VpnKey
         "Packets" -> DataUsage
         "Process" -> Terminal

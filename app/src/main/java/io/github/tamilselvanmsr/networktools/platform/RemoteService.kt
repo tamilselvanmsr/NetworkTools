@@ -1,0 +1,98 @@
+package io.github.tamilselvanmsr.networktools.platform
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.ServiceCompat
+import io.github.tamilselvanmsr.networktools.MainActivity
+import io.github.tamilselvanmsr.networktools.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+
+/** Keeps terminals, transfers and the FTP server going while the app is not in front. */
+class RemoteService : Service() {
+    private val hub by lazy { (application as NetworkToolsApp).services.remotes }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+
+    /** Terminals can sleep between two lines, but files cannot. */
+    private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "networktools:remote").apply { setReferenceCounted(false) } }
+
+    @Suppress("DEPRECATION")
+    private val wifi by lazy { applicationContext.getSystemService(WifiManager::class.java)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "networktools:remote")?.apply { setReferenceCounted(false) } }
+    private var shown = ""
+    private var lastStart = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        notifications.createNotificationChannel(NotificationChannel(CHANNEL, "Remote servers", NotificationManager.IMPORTANCE_LOW).apply { description = "Shown while a terminal is open, files are on their way or the FTP server is on" })
+        ServiceCompat.startForeground(this, NUMBER, notification("Starting", "TERMINALS"), if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0)
+        scope.launch {
+            combine(hub.sessions, hub.transfers, hub.server.state) { sessions, transfers, server -> Triple(sessions, transfers.filter { it.isActive }, server.isOn) }.conflate().collect { (sessions, moving, isServing) ->
+                if (sessions.isEmpty() && moving.isEmpty() && !isServing) {
+                    // If somebody has just asked for the service again, this does nothing.
+                    stopSelf(lastStart)
+                    return@collect
+                }
+                val works = moving.isNotEmpty() || isServing
+                if (works != awake.isHeld) if (works) awake.acquire(HOURS) else awake.release()
+                wifi?.let { if (works != it.isHeld) if (works) it.acquire() else it.release() }
+                val lines = listOfNotNull(
+                    if (sessions.isEmpty()) null else if (sessions.size == 1) "Terminal on ${sessions[0].remote.title}" else "${sessions.size} terminals",
+                    if (moving.isEmpty()) null else moving.first().let { first -> (if (first.isUpload) "Sending " else "Fetching ") + (if (moving.size == 1) first.name else "${moving.size} files") + (first.total?.takeIf { it > 0 && moving.size == 1 }?.let { " · ${first.done * 100 / it}%" }.orEmpty()) },
+                    if (isServing) "FTP server is on" else null,
+                )
+                val text = lines.joinToString("\n")
+                if (text != shown) notifications.notify(NUMBER, notification(text, if (isServing && sessions.isEmpty() && moving.isEmpty()) "FTP_SERVER" else if (sessions.isNotEmpty()) "TERMINALS" else "REMOTES"))
+                shown = text
+                // Android drops notifications that change too often.
+                delay(1000)
+            }
+        }
+    }
+
+    private fun notification(text: String, page: String): Notification {
+        val open = PendingIntent.getActivity(this, 20, Intent(this, MainActivity::class.java).putExtra(MainActivity.PAGE, page).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val stop = PendingIntent.getService(this, 21, Intent(this, RemoteService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_monitor).setContentTitle(text.substringBefore('\n')).setContentText(text.substringAfter('\n', "").replace("\n", " · ").ifEmpty { "Tap to open" }).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .setCategory(Notification.CATEGORY_SERVICE).addAction(Notification.Action.Builder(null, "Disconnect", stop).build()).build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
+        if (intent?.action == STOP) hub.stopEverything()
+        if (!hub.isBusy) stopSelf(startId)
+        // Nothing could be picked up again after Android has ended the app.
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        if (awake.isHeld) awake.release()
+        wifi?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+
+    private companion object {
+        const val CHANNEL = "remote"
+        const val NUMBER = 40
+        const val STOP = "stop"
+        const val HOURS = 12 * 3_600_000L
+    }
+}
