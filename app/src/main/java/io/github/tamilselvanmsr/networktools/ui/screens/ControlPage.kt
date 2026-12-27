@@ -595,7 +595,7 @@ private fun HeldRow(held: Held, onLetGo: () -> Unit, onOpen: () -> Unit) {
                 ControlState.Connecting -> "Connecting…"
                 is ControlState.Failed -> "Connection lost, trying again"
             }
-            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         TextButton(onClick = onLetGo) { Text("Disconnect") }
     }
