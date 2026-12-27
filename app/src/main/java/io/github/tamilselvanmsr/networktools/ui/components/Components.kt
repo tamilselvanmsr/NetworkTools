@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -100,7 +102,8 @@ import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-private val itemGap = 12.dp
+/** Between the parts of a page. [ListRow] counts on it. */
+val itemGap = 12.dp
 
 /**
  * Lets people pull a page down to load it again.
@@ -272,8 +275,16 @@ fun HostField(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun <T> Choices(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, title: String = "", label: (T) -> String) {
+fun <T> Choices(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, title: String = "", /** Shows all at once, in as many rows as it takes. */ wraps: Boolean = false, label: (T) -> String) {
+    if (wraps) {
+        Column(modifier) {
+            if (title.isNotEmpty()) Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (option in options) FilterChip(selected = option == selected, onClick = { onSelect(option) }, enabled = enabled, label = { Text(label(option)) }) }
+        }
+        return
+    }
     val scroll = rememberScrollState()
     var chosen by remember { mutableStateOf(IntRange.EMPTY) }
     // The current choice may lie beyond the edge.
@@ -462,7 +473,7 @@ private fun Modifier.joinedToNext() = layout { measurable, constraints ->
 }
 
 /**
- * Rows of a list, joined into one panel, so long lists stay lazy. Only for direct items of a [ToolScreen].
+ * Rows of a list, joined into one panel, so long lists stay lazy. Only for direct items of a [ToolScreen] or of another column with [itemGap] between its items.
  *
  * @param isDense leaves out the lines between the rows and the room for a finger
  */

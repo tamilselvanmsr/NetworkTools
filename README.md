@@ -2,7 +2,7 @@
 
 An Android app for looking at networks: what is on your Wi-Fi, which ports are open, how fast and how stable the
 connection is, which cell towers the phone can hear, and which app talks to whom. It also connects to what it finds: SSH
-terminals and files over SMB, FTP, SFTP and WebDAV. No ads, no accounts, no tracking.
+terminals and files over SMB, FTP, SFTP and WebDAV. The phone can be such a server too. No ads, no accounts, no tracking.
 
 Needs Android 8.0 or later.
 
@@ -12,18 +12,28 @@ The first page shows how this phone reaches the internet: the phone, the router,
 address, each with its delay and whether the address is private, CGNAT or public. Below it are the state of seven big
 web services, the Wi-Fi signal, the traffic and the devices on your network. Tap the traffic to see it app by app.
 
+## Servers
+
+The second page keeps the servers you have saved, those found on your network, open terminals and running transfers.
+
+| | |
+|---|---|
+| **Files** | Browses SMB shares, FTP (also over TLS), SFTP and WebDAV: open, download, upload, share, rename, delete, whole folders too. Transfers go on in the background and show progress, speed and time left. |
+| **Terminal** | SSH and Telnet with colours, full-screen programs, extra keys and several sessions. Logs in with a password, a key or one-time codes. |
+| **Servers nearby** | Finds SMB, FTP, SFTP, WebDAV, SSH and Telnet servers on your network. |
+| **Terminal on this phone** | A shell on the phone itself, with the rights of this app. |
+| **SSH server** | Lets a computer on the same network log in to this phone: a shell, commands, and files over SFTP. With a password, with keys, or both. |
+| **FTP server** | Offers a folder of this phone to computers on the same network, read-only unless you allow changes, with TLS if you like. |
+| **SSH keys** | Makes Ed25519, ECDSA and RSA keys, or takes in yours. Shares the public key, puts it on a server for you, and keeps the private one encrypted. |
+
 ## Tools
 
 | | |
 |---|---|
-| **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it, in this app or in the right one. Pick the interface to scan, or type in another network. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
+| **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it, in this app or in the right one. Pick the network to look at: Wi-Fi, Ethernet, your hotspot, mobile data, a VPN and what lies behind it, the provider's network after your router, or one that you type in. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
 | **Port scanner** | TCP and UDP, for a name, an address, a range (`192.168.1.1-50`) or a block (`192.168.1.0/24`). Identifies services by their banner, web title, certificate and version. |
 | **Wi-Fi scanner** | Access points with channel, width, Wi-Fi generation, security, WPS, maker and signal history, a channel graph, and the quietest channels. |
 | **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Tap a cell or a SIM for everything the phone knows. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
-| **File servers** | Browses SMB shares, FTP (also over TLS), SFTP and WebDAV: open, download, upload, share, rename, delete, whole folders too. Transfers go on in the background. |
-| **Terminal** | SSH and Telnet with colours, full-screen programs, extra keys and several sessions. Logs in with a password, a private key or one-time codes. |
-| **Servers nearby** | Finds SMB, FTP, SFTP, WebDAV, SSH and Telnet servers on your network. |
-| **FTP server** | Offers a folder of this phone to computers on the same network, read-only unless you allow changes, with TLS if you like. |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
@@ -44,6 +54,14 @@ web services, the Wi-Fi signal, the traffic and the devices on your network. Tap
 
 The app remembers the devices of each network on the phone, so it can say when each was first and last seen.
 
+### Mobile, VPN and provider networks
+
+- **Mobile data** shows this phone's address, the provider's routers and its DNS servers. The other addresses belong to
+  strangers, so a scan greets up to 256 of them and leaves their ports alone. Most mobile networks keep phones apart anyway.
+- **Provider's network** appears when there are private or CGNAT addresses between your router and the internet.
+- **VPN** covers the VPN's own block, and each private network that it leads to.
+- While the page is open, the app keeps mobile data awake next to Wi-Fi, if it is turned on.
+
 ### Port scanner options
 
 - **Ports:** quick, common, 1–1024, all 65,535, web, remote access, databases, smart home, or your own list.
@@ -54,7 +72,7 @@ The app remembers the devices of each network on the phone, so it can say when e
 
 Scan only networks and devices that you own or have permission to test.
 
-### Remote servers
+### Working with servers
 
 - The app suggests addresses while you type: servers it has found, devices on your network, and what you used before. You can
   also paste a link such as `sftp://me@nas:2222/media` or `\\nas\media`.
@@ -63,9 +81,17 @@ Scan only networks and devices that you own or have permission to test.
 - The first time you connect to an SSH server, or to one with a certificate that nobody vouches for, the app shows the
   fingerprint and asks. It warns if the key ever changes.
 - Private keys can be in OpenSSH, PEM or PuTTY form, with or without a passphrase.
-- Downloads go to *Download/Network Tools*.
+- *Default login* fills in the user name and the password of every new server.
+- Before a download, the app asks where to save it: in *Download/Network Tools* or in a folder of your choice. Tick *Always
+  save here, without asking* to be asked no more. The default is at the bottom of the **Servers** page.
 - SMB means versions 2 and 3. The first version is unsafe, and the app does not speak it.
-- The FTP server turns away whoever comes over mobile data. Without TLS, passwords and files can be read on the way.
+- The FTP and the SSH server turn away whoever comes over mobile data. Without TLS, FTP passwords and files can be read on
+  the way.
+- Whoever logs in to the SSH server can do what this app can: read its files, the shared storage if you have allowed that,
+  and use the network. The app makes up a password for it. Six wrong ones lock an address out for a minute.
+- To log in without a password, turn on one of your keys on the server's page and share its private half with your
+  computer, or put the computer's own key on the phone: `ssh-copy-id -p 8022 phone@<address>`.
+- The shell is the one that Android brings along, with its usual small commands. There is no root and no package manager.
 
 ### How the traffic tools work
 
@@ -126,9 +152,9 @@ app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
 | VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
 | Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |
-| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or the FTP server is running, and warns of harmful hosts. |
+| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or one of the servers is running, how far a transfer is, and warns of harmful hosts. |
 | Storage | Android 8 and 9 only, for downloads from servers. |
-| All files | Optional, and only in the first of the two builds. Lets the FTP server offer the whole storage instead of one folder. |
+| All files | Optional, and only in the first of the two builds. Lets the FTP server offer the whole storage instead of one folder, and the shell read it. |
 | List of apps | Not asked for. Names and icons for the traffic tools. |
 | Start with the phone | Not asked for. Brings the firewall and the malware detection back. |
 
@@ -170,7 +196,8 @@ whole and compared there. A capture leaves the app only when you share or save i
 
 ## Building
 
-You need JDK 17 or later and the Android SDK with `platforms;android-36.1`.
+You need JDK 17 or later and the Android SDK with `platforms;android-36.1` and `ndk;28.2.13676358`. Gradle fetches what is
+missing once you have accepted the licences.
 
 ```sh
 ./gradlew assembleFullRelease       # app/build/outputs/apk/full/release/
@@ -179,7 +206,8 @@ You need JDK 17 or later and the Android SDK with `platforms;android-36.1`.
 ```
 
 Written in Kotlin with Jetpack Compose. Protocols and scanning are in `core`, without Android code, so they run in plain
-unit tests. `platform` holds what needs Android, and `ui` the screens. `tools/build_oui.py` refreshes the list of MAC
+unit tests. `platform` holds what needs Android, `ui` the screens, and `cpp` the few lines of C that open a
+terminal on the phone. `tools/build_oui.py` refreshes the list of MAC
 address makers from the IEEE, and `tools/build_models.py` the list of model names from Google Play.
 
 A pushed tag also publishes the APK as a GitHub release.
@@ -189,6 +217,7 @@ A pushed tag also publishes the APK as a GitHub release.
 - [JSch](https://github.com/mwiede/jsch), the fork by Matthias Wiedemann, for SSH and SFTP (BSD and ISC licences)
 - [smbj](https://github.com/hierynomus/smbj) by Jeroen van Erp for SMB (Apache License 2.0), with
   [MBassador](https://github.com/bennidi/mbassador) and [SLF4J](https://www.slf4j.org/) (MIT licence)
+- [Apache MINA SSHD](https://mina.apache.org/sshd-project/) for the SSH server (Apache License 2.0)
 - [Bouncy Castle](https://www.bouncycastle.org/) for the ciphers that Android lacks (MIT licence)
 
 ## Lists of harmful hosts

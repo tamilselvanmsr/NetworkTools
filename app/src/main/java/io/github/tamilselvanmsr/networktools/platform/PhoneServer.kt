@@ -1,10 +1,6 @@
 package io.github.tamilselvanmsr.networktools.platform
 
 import android.content.Context
-import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.security.keystore.KeyGenParameterSpec
@@ -18,9 +14,6 @@ import io.github.tamilselvanmsr.networktools.core.remote.ServerEvent
 import io.github.tamilselvanmsr.networktools.core.remote.SharedFiles
 import java.io.IOException
 import java.math.BigInteger
-import java.net.Inet4Address
-import java.net.InetAddress
-import java.net.NetworkInterface
 import java.net.Socket
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -48,9 +41,8 @@ data class ServerSettings(
 data class ServerState(val isOn: Boolean = false, val error: String = "", /** SHA-256 of the certificate, when the server encrypts. */ val fingerprint: String = "")
 
 /** This phone's own FTP server. */
-class PhoneServer(private val context: Context, private val store: Store) {
+class PhoneServer(private val context: Context, private val store: Store, private val addresses: OwnAddresses) {
     private val vault = Vault("ftp-server")
-    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private var server: FtpServer? = null
     private val current = MutableStateFlow(ServerState())
     val state: StateFlow<ServerState> = current
@@ -80,20 +72,10 @@ class PhoneServer(private val context: Context, private val store: Store) {
         store.setText("ftp.folder", settings.folder)
     }
 
-    /** Easy to read and to type. */
-    fun newPassword(): String = SecureRandom().let { random -> (1..10).map { "abcdefghjkmnpqrstuvwxyz23456789"[random.nextInt(31)] }.joinToString("") }
-
-    /** Keeps the right to use a picked folder after a restart. */
-    fun adopt(folder: Uri): String {
-        val rights = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        runCatching { context.contentResolver.takePersistableUriPermission(folder, rights) }.onFailure { context.contentResolver.takePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        return folder.toString()
-    }
-
     fun nameOf(folder: String): String = when (folder) {
         "" -> ""
         EVERYTHING -> "The whole storage"
-        else -> runCatching { android.provider.DocumentsContract.getTreeDocumentId(folder.toUri()) }.getOrDefault("").let { id -> id.substringAfter(':').ifEmpty { if (id.startsWith("primary")) "The phone's storage" else "Memory card" } }
+        else -> nameOfFolder(folder)
     }
 
     /** Blocks for a moment. */
@@ -108,7 +90,7 @@ class PhoneServer(private val context: Context, private val store: Store) {
             }
             files.list("/")
             val certificate = if (settings.encrypts) certificate() else null
-            val next = FtpServer(files, settings.port, settings.user, settings.password, settings.canWrite, certificate?.first, isWelcome = ::isWelcome) { event -> log.update { (listOf(event) + it).take(200) } }
+            val next = FtpServer(files, settings.port, settings.user, settings.password, settings.canWrite, certificate?.first, isWelcome = addresses::isWelcome) { event -> log.update { (listOf(event) + it).take(200) } }
             try {
                 next.start()
             } catch (error: IOException) {
@@ -127,22 +109,6 @@ class PhoneServer(private val context: Context, private val store: Store) {
         server?.closeQuietly()
         server = null
         current.value = ServerState()
-    }
-
-    /** The addresses that belong to mobile data. */
-    @Suppress("DEPRECATION")
-    private fun mobileAddresses(): Set<InetAddress> = connectivity?.allNetworks.orEmpty().filter { connectivity?.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true }
-        .flatMap { connectivity?.getLinkProperties(it)?.linkAddresses.orEmpty() }.map { it.address }.toSet()
-
-    /** Nobody gets in over the mobile network, where the phone may have an address that the whole world can reach. */
-    private fun isWelcome(own: InetAddress): Boolean = own.isLoopbackAddress || own !in mobileAddresses()
-
-    /** Where computers can reach the server. One IPv6 address is enough, phones have several of them. */
-    fun addresses(): List<String> {
-        val mobile = mobileAddresses()
-        val all = runCatching { NetworkInterface.getNetworkInterfaces()?.toList() }.getOrNull().orEmpty().filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }.flatMap { it.inetAddresses.toList() }.filter { it !in mobile && !it.isLinkLocalAddress }
-        val (short, long) = all.partition { it is Inet4Address }
-        return (short + long.take(1)).map { it.hostAddress.orEmpty().substringBefore('%') }
     }
 
     /** A certificate of the phone's own. Nobody vouches for it, so people compare its fingerprint once. */

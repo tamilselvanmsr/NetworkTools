@@ -12,6 +12,7 @@ import io.github.tamilselvanmsr.networktools.core.remote.LoginRefused
 import io.github.tamilselvanmsr.networktools.core.remote.Paths
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteFile
+import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
 import io.github.tamilselvanmsr.networktools.core.remote.Shell
 import io.github.tamilselvanmsr.networktools.core.remote.UntrustedServer
 import io.github.tamilselvanmsr.networktools.core.terminal.Terminal
@@ -21,6 +22,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -28,8 +30,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -73,9 +75,10 @@ fun stateOf(error: Exception): LinkState = when (error) {
 }
 
 /** A command line on another machine. It goes on while other pages or apps are in front. */
-class TerminalSession(val id: Int, first: Remote, private val book: RemoteBook, private val scope: CoroutineScope) {
+class TerminalSession(val id: Int, first: Remote, private val book: RemoteBook, private val scope: CoroutineScope, /** Opens this phone's own command line. Null for other machines. */ private val local: ((columns: Int, rows: Int) -> Shell)? = null) {
     var remote = first
         private set
+    val isLocal: Boolean get() = local != null
     val state = MutableStateFlow<LinkState>(LinkState.Connecting)
 
     /** Every use locks it. */
@@ -117,7 +120,7 @@ class TerminalSession(val id: Int, first: Remote, private val book: RemoteBook, 
                 remote = book.find(remote.id) ?: remote
                 val (columns, rows) = synchronized(terminal) { terminal.columns to terminal.rows }
                 val ask: AskPerson = { title, questions -> Question(title, questions).let { state.value = LinkState.Asking(it); it.await().also { state.value = LinkState.Connecting } } }
-                val (shell, software) = Connector.shell(remote, columns, rows, ask)
+                val (shell, software) = if (local != null) local.invoke(columns, rows) to "" else Connector.shell(remote, columns, rows, ask)
                 opened = shell
                 ensureActive()
                 this@TerminalSession.shell = shell
@@ -142,7 +145,7 @@ class TerminalSession(val id: Int, first: Remote, private val book: RemoteBook, 
                 }
                 writer.cancel()
                 ensureActive()
-                state.value = LinkState.Ended("The server has closed the connection.")
+                state.value = LinkState.Ended(if (isLocal) "The command line has ended." else "The server has closed the connection.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -181,17 +184,34 @@ enum class TransferState { WAITING, RUNNING, DONE, FAILED, STOPPED }
 data class Transfer(
     val id: Int, val name: String, val server: String, val isUpload: Boolean, val state: TransferState = TransferState.WAITING, val done: Long = 0, val total: Long? = null, val error: String = "",
     /** Of a folder, how many files have come over. */
-    val files: Int = 0,
+    val files: Int = 0, /** Null until the folder has been looked through. */ val allFiles: Int? = null,
     /** Where a finished download can be opened, unless it was a folder. */
     val place: Uri? = null, /** Bytes per second, over the last moments. */ val speed: Double = 0.0,
+    /** The name of the place on this phone that a download goes to, unless it is only looked at. */
+    val target: String = "",
 ) {
     val isActive: Boolean get() = state == TransferState.WAITING || state == TransferState.RUNNING
+
+    /** From 0 to 1, or null while nobody knows. */
+    val part: Float? get() = total?.takeIf { it > 0 }?.let { (done.toFloat() / it).coerceIn(0f, 1f) }
+
+    /** Milliseconds until it is done, if it goes on like this. */
+    val left: Long? get() = if (state == TransferState.RUNNING && total != null && speed > 1) ((total - done).coerceAtLeast(0) / speed * 1000).toLong() else null
 }
 
+/** Where downloads go. */
+data class DownloadPlace(/** A folder that somebody has picked, "" for the usual one. */ val folder: String, /** Whether to ask every time. */ val asks: Boolean)
+
 /** What of the remote servers goes on in the background: terminals, transfers and this phone's own server. */
-class RemoteHub(private val context: Context, val book: RemoteBook, val server: PhoneServer) {
+class RemoteHub(private val context: Context, private val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val storage = PhoneStorage(context)
+    val book = RemoteBook(store)
+    val keys = KeyBook(store)
+    val addresses = OwnAddresses(context)
+    val server = PhoneServer(context, store, addresses)
+    private val shells = PhoneShells(context)
+    val ssh = PhoneSsh(store, shells, keys, addresses)
     private val numbers = AtomicInteger()
 
     private val terminals = MutableStateFlow<List<TerminalSession>>(emptyList())
@@ -204,8 +224,9 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
     private val lanes = Semaphore(2)
 
     init {
+        scope.launch(Dispatchers.IO) { storage.forgetKeys() }
         scope.launch {
-            combine(terminals, moving, server.state) { _, _, _ -> isBusy }.distinctUntilChanged().collect { isBusy ->
+            combine(terminals, moving, server.state, ssh.state) { _, _, _, _ -> isBusy }.distinctUntilChanged().collect { isBusy ->
                 // The service stops by itself.
                 if (isBusy) runCatching { ContextCompat.startForegroundService(context, Intent(context, RemoteService::class.java)) }
             }
@@ -213,14 +234,17 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
     }
 
     /** Whether there is a reason to keep going while the app is not in front. */
-    val isBusy: Boolean get() = terminals.value.isNotEmpty() || moving.value.any { it.isActive } || server.state.value.isOn
+    val isBusy: Boolean get() = terminals.value.isNotEmpty() || moving.value.any { it.isActive } || server.state.value.isOn || ssh.state.value.isOn
 
     // Terminals
 
-    fun openTerminal(remote: Remote): TerminalSession = TerminalSession(numbers.incrementAndGet(), remote, book, scope).also { session ->
+    fun openTerminal(remote: Remote): TerminalSession = TerminalSession(numbers.incrementAndGet(), remote, book, scope, if (remote.id == PHONE) ({ columns, rows -> shells.open(null, columns, rows) }) else null).also { session ->
         terminals.update { it + session }
         session.connect()
     }
+
+    /** The command line of Android itself. */
+    fun openPhone(): TerminalSession = openTerminal(Remote(PHONE, RemoteKind.SSH, "localhost", name = "This phone"))
 
     fun closeTerminal(session: TerminalSession) {
         session.close()
@@ -230,6 +254,15 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
     fun terminal(id: Int): TerminalSession? = terminals.value.firstOrNull { it.id == id }
 
     // Files
+
+    private val where = MutableStateFlow(DownloadPlace(store.text("downloads.folder"), store.flag("downloads.ask", true)))
+    val downloadPlace: StateFlow<DownloadPlace> = where
+
+    fun setDownloadPlace(place: DownloadPlace) {
+        store.setText("downloads.folder", place.folder)
+        store.setFlag("downloads.ask", place.asks)
+        where.value = place
+    }
 
     /** Connecting cannot be interrupted, so if nobody waits for the outcome any more, it is thrown away. */
     suspend fun openFiles(remote: Remote, ask: AskPerson): FileLink {
@@ -245,25 +278,37 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
     private fun change(id: Int, edit: (Transfer) -> Transfer) = moving.update { all -> all.map { if (it.id == id) edit(it) else it } }
 
     /** Runs [work] with a way to the files of its own, beside whatever else is going on. */
-    private fun start(link: FileLink, name: String, isUpload: Boolean, total: Long?, work: suspend (FileSpace, Meter) -> Uri?): Int {
+    private fun start(link: FileLink, name: String, isUpload: Boolean, total: Long?, target: String = "", work: suspend (FileSpace, Meter) -> Uri?): Int {
         val id = numbers.incrementAndGet()
-        moving.update { listOf(Transfer(id, name, link.remote.title, isUpload, total = total)) + it.filter { old -> old.isActive || old.id > id - 200 } }
+        moving.update { listOf(Transfer(id, name, link.remote.title, isUpload, total = total, target = target)) + it.filter { old -> old.isActive || old.id > id - 200 } }
         link.take()
         jobs[id] = scope.launch(Dispatchers.IO) {
             var space: FileSpace? = null
             try {
                 lanes.withPermit {
                     change(id) { it.copy(state = TransferState.RUNNING) }
-                    val own = link.space.another().also { space = it }
+                    suspend fun renewed() = openFiles(link.remote) { _, _ -> null }.space.also { space = it }
+                    // Android cuts the connections of an app that has been in the background for a while.
+                    var own = if (link.space.isAlive) runCatching { link.space.another() }.getOrElse { if (link.space.isAlive) throw it else null }?.also { space = it } ?: renewed() else renewed()
                     val meter = Meter(id, coroutineContext[Job]!!)
                     val watcher = launch {
                         try {
-                            awaitCancellation()
+                            while (true) {
+                                delay(1000)
+                                meter.showStandstill()
+                            }
                         } finally {
                             meter.interrupt()
                         }
                     }
-                    val place = work(own, meter)
+                    val place = try {
+                        work(own, meter)
+                    } catch (error: IOException) {
+                        // That it was cut may show only when it is used.
+                        if (own.isAlive || meter.hasBegun) throw error
+                        own = renewed()
+                        work(own, meter)
+                    }
                     watcher.cancel()
                     meter.show()
                     change(id) { it.copy(state = TransferState.DONE, place = place, speed = 0.0) }
@@ -285,8 +330,10 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
 
     /** Counts what has gone over and shows it now and then. */
     private inner class Meter(private val id: Int, private val job: Job) {
+        @Volatile
         private var done = 0L
         private var files = 0
+        val hasBegun: Boolean get() = done > 0 || files > 0
         private var shownAt = System.nanoTime()
         private var shownDone = 0L
 
@@ -319,6 +366,14 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
             files++
         }
 
+        fun expect(bytes: Long, count: Int) = change(id) { it.copy(total = bytes, allFiles = count) }
+
+        /** While nothing comes over, the speed must not stay as it was. */
+        fun showStandstill() {
+            if (System.nanoTime() - shownAt > 900_000_000) show()
+        }
+
+        @Synchronized
         fun show() {
             val now = System.nanoTime()
             val speed = (done - shownDone) / ((now - shownAt) / 1e9).coerceAtLeast(0.001)
@@ -328,10 +383,21 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
         }
     }
 
-    fun download(link: FileLink, file: RemoteFile): Int = start(link, file.name, isUpload = false, total = if (file.isFolder) null else file.size) { space, meter -> if (file.isFolder) fetchFolder(space, file, "", 0, meter).let { null } else fetch(space, file, "", meter) }
+    /** @param into a folder that somebody has picked, "" for the usual one */
+    fun download(link: FileLink, file: RemoteFile, into: String): Int = start(link, file.name, isUpload = false, total = if (file.isFolder) null else file.size, target = storage.nameOf(into)) { space, meter ->
+        if (!file.isFolder) return@start fetch(space, file, "", into, meter)
+        // Looking first tells how much there is, and so how long it takes.
+        val found = mutableListOf<Pair<RemoteFile, String>>()
+        lookThrough(space, file, "", 0, found)
+        meter.expect(found.sumOf { it.first.size ?: 0 }, found.size)
+        for ((one, folder) in found) fetch(space, one, folder, into, meter)
+        null
+    }
 
-    private suspend fun fetch(space: FileSpace, file: RemoteFile, folder: String, meter: Meter): Uri {
-        val target = storage.create(file.name, folder)
+    private suspend fun fetch(space: FileSpace, file: RemoteFile, folder: String, into: String, meter: Meter): Uri {
+        coroutineScope().ensureActive()
+        if (!storage.isUsable(into)) throw IOException("Android no longer lets this app use the folder \"${storage.nameOf(into)}\". Choose where downloads go again.")
+        val target = storage.create(file.name, folder, into)
         try {
             target.stream.use { output -> space.read(file.path).use { input -> meter.copy(input, output) } }
         } catch (error: Exception) {
@@ -342,13 +408,13 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
         return target.finish(file.modified)
     }
 
-    private suspend fun fetchFolder(space: FileSpace, folder: RemoteFile, parent: String, depth: Int, meter: Meter) {
+    private suspend fun lookThrough(space: FileSpace, folder: RemoteFile, parent: String, depth: Int, found: MutableList<Pair<RemoteFile, String>>) {
         if (depth > 24) throw IOException("The folders are nested too deeply")
         val here = "$parent/${folder.name}".trim('/')
         for (file in space.list(folder.path)) {
             coroutineScope().ensureActive()
             // A link could lead back up, and the same files would come again and again.
-            if (file.isFolder && !file.isLink) fetchFolder(space, file, here, depth + 1, meter) else if (!file.isFolder) fetch(space, file, here, meter)
+            if (file.isFolder && !file.isLink) lookThrough(space, file, here, depth + 1, found) else if (!file.isFolder) found += file to here
         }
     }
 
@@ -396,5 +462,11 @@ class RemoteHub(private val context: Context, val book: RemoteBook, val server: 
         terminals.value.forEach(::closeTerminal)
         jobs.values.forEach { it.cancel() }
         server.stop()
+        ssh.stop()
+    }
+
+    companion object {
+        /** Stands for this phone among the servers. */
+        const val PHONE = "this-phone"
     }
 }

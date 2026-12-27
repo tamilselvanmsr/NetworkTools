@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
@@ -64,8 +65,10 @@ import io.github.tamilselvanmsr.networktools.ui.screens.FilesScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FirewallScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FtpServerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.HomeTab
 import io.github.tamilselvanmsr.networktools.ui.screens.InfoScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.IperfScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.KeysScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.LanModel
 import io.github.tamilselvanmsr.networktools.ui.screens.LanScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.MalwareScreen
@@ -73,14 +76,13 @@ import io.github.tamilselvanmsr.networktools.ui.screens.NearbyScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PacketScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PingScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PortsScreen
-import io.github.tamilselvanmsr.networktools.ui.screens.RemotesScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ServerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SimScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SpeedScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.SshServerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.StoredScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SubnetScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.TerminalScreen
-import io.github.tamilselvanmsr.networktools.ui.screens.TerminalsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.TowerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.TraceScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.UnlockScreen
@@ -95,7 +97,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-enum class ToolGroup(val title: String) { DISCOVER("Discover"), REMOTE("Remote servers"), PROTECT("Watch and protect"), MEASURE("Measure"), LOOK_UP("Look up") }
+enum class ToolGroup(val title: String) { DISCOVER("Discover"), PROTECT("Watch and protect"), MEASURE("Measure"), LOOK_UP("Look up") }
 
 @Suppress("DEPRECATION")
 enum class Tool(val title: String, val summary: String, val icon: ImageVector, val group: ToolGroup?) {
@@ -104,10 +106,6 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     PORTS("Port scanner", "Open ports and what runs on them", Icons.Rounded.Radar, ToolGroup.DISCOVER),
     WIFI("Wi-Fi scanner", "Access points, channels, security", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
     CELLS("Cell towers", "Base stations, bands and signal", Icons.Rounded.CellTower, ToolGroup.DISCOVER),
-    REMOTES("File servers", "SMB, FTP, SFTP and WebDAV", Icons.Rounded.Storage, ToolGroup.REMOTE),
-    TERMINALS("Terminal", "SSH and Telnet, several at once", Icons.Rounded.Terminal, ToolGroup.REMOTE),
-    NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, ToolGroup.REMOTE),
-    FTP_SERVER("FTP server", "Reach this phone's files from a PC", Icons.Rounded.DriveFolderUpload, ToolGroup.REMOTE),
     CAPTURE("Packet capture", "Every connection and packet of your apps", Icons.Rounded.Sensors, ToolGroup.PROTECT),
     USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
     FIREWALL("Firewall", "Keep apps, hosts and ports offline", Icons.Rounded.Shield, ToolGroup.PROTECT),
@@ -122,6 +120,10 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     WEB("Web inspector", "Headers, certificate, TLS", Icons.Rounded.TravelExplore, ToolGroup.LOOK_UP),
     SUBNET("Subnet calculator", "Ranges, masks and splits", Icons.Rounded.Calculate, ToolGroup.LOOK_UP),
     WAKE("Wake-on-LAN", "Switch on a sleeping computer", Icons.Rounded.PowerSettingsNew, ToolGroup.LOOK_UP),
+    NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, null),
+    SSH_SERVER("SSH server", "Log in to this phone from a PC", Icons.Rounded.SettingsRemote, null),
+    FTP_SERVER("FTP server", "Reach this phone's files from a PC", Icons.Rounded.DriveFolderUpload, null),
+    KEYS("SSH keys", "Create, keep and share keys", Icons.Rounded.Key, null),
     DEVICE("Device", "", Icons.Rounded.Lan, null),
     CONNECTION("Connection", "", Icons.Rounded.Sensors, null),
     PACKET("Packet", "", Icons.Rounded.Sensors, null),
@@ -150,6 +152,7 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
     var stack by rememberSaveable(stateSaver = stackSaver) { mutableStateOf(listOf(Entry(0, Tool.HOME, ""))) }
     // Every visit has a number of its own, also after going back. Pages tell by it whether they have been given something new.
     var visits by rememberSaveable { mutableIntStateOf(0) }
+    var tab by rememberSaveable { mutableStateOf(HomeTab.OVERVIEW) }
     val holder = rememberSaveableStateHolder()
     val open: Open = { tool, argument -> stack = stack + Entry(++visits, tool, argument) }
     /** For a form that has done its work: coming back leads to where it was opened. */
@@ -166,8 +169,16 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
     // In a list of files, back leads to the folder above first. Two handlers at once would compete after a visit to another app.
     BackHandler(enabled = stack.size > 1 && stack.last().tool != Tool.FILES, onBack = goBack)
     LaunchedEffect(asked) {
-        val page = Tool.entries.firstOrNull { it.name == asked } ?: return@LaunchedEffect
-        if (stack.last().tool != page) open(page, "")
+        if (asked == null) return@LaunchedEffect
+        val page = Tool.entries.firstOrNull { it.name == asked }
+        if (page != null) {
+            if (stack.last().tool != page) open(page, "")
+        } else if (stack.none { it.tool == Tool.FILES || it.tool == Tool.SHELL }) {
+            // Whoever has files or a terminal open is where the notification leads to anyway.
+            stack.drop(1).forEach { holder.removeState(it.id) }
+            stack = stack.take(1)
+            tab = HomeTab.SERVERS
+        }
         onShown()
     }
     val overview: OverviewModel = viewModel()
@@ -197,7 +208,7 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
             val back = { if (stack.last().id == entry.id) goBack() }
             holder.SaveableStateProvider(entry.id) {
                 when (entry.tool) {
-                    Tool.HOME -> HomeScreen(open, overview, lan)
+                    Tool.HOME -> HomeScreen(open, overview, lan, tab) { tab = it }
                     Tool.LAN -> LanScreen(back, open, lan)
                     Tool.DEVICE -> DeviceScreen(entry.argument, back, open, lan, overview)
                     Tool.PORTS -> PortsScreen(entry, back, open)
@@ -205,10 +216,10 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
                     Tool.CELLS -> CellScreen(back, open)
                     Tool.TOWER -> TowerScreen(entry.argument, back)
                     Tool.SIM -> SimScreen(entry.argument.toInt(), back, open)
-                    Tool.REMOTES -> RemotesScreen(back, open)
-                    Tool.TERMINALS -> TerminalsScreen(back, open)
                     Tool.NEARBY -> NearbyScreen(back, open, lan)
                     Tool.FTP_SERVER -> FtpServerScreen(back)
+                    Tool.SSH_SERVER -> SshServerScreen(back, open)
+                    Tool.KEYS -> KeysScreen(back)
                     Tool.SERVER -> ServerScreen(entry, back, swap, lan)
                     Tool.FILES -> FilesScreen(entry, back, open, swap)
                     Tool.SHELL -> TerminalScreen(entry.argument, back, swap)

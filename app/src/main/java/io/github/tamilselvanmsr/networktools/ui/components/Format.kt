@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.ui.components
 
+import io.github.tamilselvanmsr.networktools.platform.Transfer
 import java.text.DateFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -91,6 +92,21 @@ fun duration(millis: Long): String {
         else -> "${seconds / 86400} days ${seconds / 3600 % 24} h"
     }
 }
+
+/** How much of all these transfers is done, from 0 to 1. Null while nobody knows. */
+fun partOf(transfers: List<Transfer>): Float? = transfers.mapNotNull { it.total }.takeIf { it.size == transfers.size }?.sum()?.takeIf { it > 0 }?.let { total -> (transfers.sumOf { it.done }.toFloat() / total).coerceIn(0f, 1f) }
+
+/** "45%  ·  5.2 MB/s  ·  12 s left" for everything that is on its way, or "" while nothing has begun. */
+fun progressText(transfers: List<Transfer>): String {
+    val speed = transfers.sumOf { it.speed }
+    val part = partOf(transfers)
+    if (speed < 1 && (part ?: 0f) == 0f) return ""
+    val left = if (part != null && speed > 1) (transfers.sumOf { (it.total ?: 0) - it.done } / speed * 1000).toLong() else null
+    return listOfNotNull(part?.let { "${(it * 100).toInt()}%" }, byteRateText(speed), left?.let(::leftText)).joinToString("  ·  ")
+}
+
+/** "12 s left", "2 min 5 s left". */
+fun leftText(millis: Long): String = if (millis < 1000) "nearly done" else if (millis > 48 * 3_600_000L) "days left" else (if (millis < 10_000) "${millis / 1000} s" else duration(millis)) + " left"
 
 fun date(time: Long): String = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(time))
 

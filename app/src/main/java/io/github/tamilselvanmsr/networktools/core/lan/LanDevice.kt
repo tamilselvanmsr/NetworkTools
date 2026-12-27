@@ -73,6 +73,8 @@ data class LanDevice(
     val ttl: Int? = null,
     val isGateway: Boolean = false,
     val isSelf: Boolean = false,
+    /** What it is on a network that is not at home, such as "Provider's router". */
+    val role: String = "",
     /** Every way this device gave itself away, in the order it happened. */
     val foundBy: Set<String> = emptySet(),
     val ipv6: List<String> = emptyList(),
@@ -129,7 +131,7 @@ data class LanDevice(
                 upnp.map { it.friendlyName }.filterNot { it.contains(ip) } +
                 services.filter { service -> friendlyTypes.any { service.type.startsWith(it) } }.map { it.label.substringAfter('@') } +
                 services.filter { it.typeName !in machineTypes }.map { it.label.substringAfter('@') } +
-                listOf(mdnsName, netbios?.name.orEmpty(), smb?.computer.orEmpty(), snmp?.name.orEmpty(), dnsName.substringBefore('.'), wsd?.name.orEmpty())
+                listOf(mdnsName, netbios?.name.orEmpty(), smb?.computer.orEmpty(), snmp?.name.orEmpty(), if (role.isEmpty()) dnsName.substringBefore('.') else dnsName, wsd?.name.orEmpty())
             ).map { it.trim() }.filter { it.isNotEmpty() && !looksGenerated(it) && !it.equals("_gateway", ignoreCase = true) }.distinctBy { it.lowercase() }
 
     /** Its own name, or what it is sold as when its name is only a code. Null when it has told nobody. */
@@ -147,6 +149,7 @@ data class LanDevice(
         get() = when {
             smart != null -> smart.label
             model.isNotEmpty() -> if (manufacturer.isEmpty() || model.contains(manufacturer.substringBefore(' '), ignoreCase = true)) model else "$manufacturer $model"
+            role.isNotEmpty() && role != ScanPlan.BEHIND_VPN -> role
             isGateway -> if (vendor != null) "$shortVendor router" else "Router"
             kind == DeviceKind.PHONE && os.startsWith("Android") -> if (vendor != null) "$shortVendor phone" else "Android phone"
             kind == DeviceKind.PHONE && os.startsWith("iOS") -> "iPhone or iPad"
@@ -251,7 +254,8 @@ object DeviceClassifier {
             scores[kind] = (scores[kind] ?: 0) + weight
         }
 
-        if (device.isGateway) vote(DeviceKind.ROUTER, 100)
+        if (device.isGateway || device.role == ScanPlan.ROUTER) vote(DeviceKind.ROUTER, 100)
+        if (device.role == ScanPlan.DNS) vote(DeviceKind.SERVER, 60)
         device.product?.let { product -> vote(if (television.containsMatchIn(product.name)) DeviceKind.TV else DeviceKind.PHONE, 60) }
         QuickShare.kindOf(device.services)?.let { vote(it, 45) }
         device.smart?.let {

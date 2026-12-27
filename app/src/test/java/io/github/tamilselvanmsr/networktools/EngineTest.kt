@@ -8,11 +8,13 @@ import io.github.tamilselvanmsr.networktools.core.iperf.IperfReport
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfSecond
 import io.github.tamilselvanmsr.networktools.core.iperf.IperfServer
 import io.github.tamilselvanmsr.networktools.core.iperf.perSecond
+import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
 import io.github.tamilselvanmsr.networktools.core.lan.LanScanner
 import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
 import io.github.tamilselvanmsr.networktools.core.lan.LinkLayer
 import io.github.tamilselvanmsr.networktools.core.lan.ModelDatabase
 import io.github.tamilselvanmsr.networktools.core.lan.Neighbour
+import io.github.tamilselvanmsr.networktools.core.lan.ScanPlan
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
@@ -32,10 +34,13 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -201,5 +206,64 @@ class EngineTest {
         assertEquals("B8:27:EB:01:02:03", found[1].mac)
         assertTrue(found[1].vendor.orEmpty(), found[1].vendor.orEmpty().contains("Raspberry"))
         assertEquals(listOf("fe80::ba27:ebff:fe01:203"), found[1].ipv6)
+    }
+
+    @Test
+    fun `greets strangers and leaves their ports alone`() = runBlocking {
+        val asked = CopyOnWriteArrayList<Int>()
+        val link = object : LinkLayer {
+            override suspend fun sweep(addresses: List<Int>, timeoutMs: Int, onReply: (address: Int, rttMs: Double, ttl: Int?) -> Unit) {
+                asked += addresses
+                addresses.filter { Ip.format(it) in listOf("127.0.0.1", "127.9.9.9") }.forEach { onReply(it, 20.0, 60) }
+            }
+
+            override fun neighbours(): List<Neighbour> = emptyList()
+        }
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { server ->
+            val visits = AtomicInteger()
+            val waiter = thread { runCatching { while (true) server.accept().use { visits.incrementAndGet() } } }
+            // The phone has the first address of its block, which is nobody's at home.
+            val target = LanTarget(Subnet.parse("127.0.0.0/30")!!, "127.0.0.0", null, emptyList(), more = mapOf("127.9.9.9" to ScanPlan.ROUTER), isShared = true)
+            val scanner = LanScanner(target, link, File("src/main/assets/oui.dat").inputStream().use { OuiDatabase.load(it) }, ModelDatabase.Empty, aggressive = true)
+            val found = scanner.run()
+            assertEquals(listOf("127.0.0.0", "127.0.0.1", "127.9.9.9"), found.map { it.ip })
+            assertTrue(found[0].isSelf)
+            assertEquals(ScanPlan.ROUTER, found[2].name)
+            assertEquals(DeviceKind.ROUTER, found[2].kind)
+            assertTrue(found.all { it.ports.isEmpty() } && scanner.checkedPorts.isEmpty() && visits.get() == 0)
+            assertEquals(setOf("127.0.0.1", "127.0.0.2", "127.9.9.9"), asked.map(Ip::format).toSet())
+            server.close()
+            waiter.join()
+        }
+    }
+
+    @Test
+    fun `finds the networks behind mobile data, a VPN and a router`() {
+        fun net(text: String) = Subnet.parse(text)!!
+        val hops = listOf("192.168.1.1", "100.71.0.1", "10.50.1.9", "203.0.114.7", "198.41.0.4")
+        assertEquals(listOf("100.71.0.1", "10.50.1.9"), ScanPlan.providerRouters(hops, "192.168.1.1"))
+        val beyond = ScanPlan.beyond("192.168.1.1", hops)!!
+        assertEquals("100.71.0.1/32", "${beyond.subnet}")
+        assertEquals(mapOf("100.71.0.1" to ScanPlan.ROUTER, "10.50.1.9" to ScanPlan.ROUTER), beyond.more)
+        assertNull("The router is on the internet itself", ScanPlan.beyond("192.168.1.1", listOf("192.168.1.1", "203.0.114.7")))
+        assertNull(ScanPlan.beyond("192.168.1.1", emptyList()))
+
+        val mobile = ScanPlan.mobile(net("100.80.3.4/30"), "100.80.3.5", listOf("203.0.114.53", "2001:db8::53"), listOf("100.80.3.5", "10.1.1.1", "203.0.114.7"))
+        assertEquals("100.80.3.4/30", "${mobile.subnet}")
+        assertEquals(mapOf("203.0.114.53" to ScanPlan.DNS, "10.1.1.1" to ScanPlan.ROUTER), mobile.more)
+
+        val office = ScanPlan.vpn(net("10.8.0.6/24"), "", listOf("10.8.0.1", "1.1.1.1"), listOf("0.0.0.0/0", "10.8.0.0/24", "192.168.50.0/24 via 10.8.0.1", "203.0.114.0/24", "fd00::/64"))
+        assertEquals(listOf("10.8.0.0/24", "192.168.50.0/24"), office.map { "${it.subnet}" })
+        assertEquals(mapOf("10.8.0.1" to ScanPlan.DNS), office[0].more)
+        assertFalse(office[0].isGuess)
+        // WireGuard gives out single addresses. The routes, if there are any, say how large the network is.
+        val single = ScanPlan.vpn(net("10.2.0.2/32"), "", listOf("10.2.0.1"), listOf("0.0.0.0/0", "10.2.0.2/32"))
+        assertEquals("10.2.0.0/24", "${single.single().subnet}")
+        assertTrue(single.single().isGuess)
+        val mesh = ScanPlan.vpn(net("100.90.1.2/32"), "", emptyList(), listOf("100.90.1.2/32", "100.101.5.6/32", "100.64.0.0/10"))
+        assertEquals("100.64.0.0/10", "${mesh.single().subnet}")
+        assertEquals("A scan stays around the phone", "100.90.0.0/20", "${mesh.single().subnet.limitedTo(4096)}")
+        assertEquals(mapOf("100.101.5.6" to ScanPlan.BEHIND_VPN), mesh.single().more)
+        assertTrue(ScanPlan.vpn(net("10.2.0.2/32"), "", emptyList(), (0..50).map { "172.16.$it.0/24" }).size <= 9)
     }
 }

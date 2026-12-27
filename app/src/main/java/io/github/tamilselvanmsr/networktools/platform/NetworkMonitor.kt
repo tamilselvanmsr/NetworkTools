@@ -13,7 +13,11 @@ import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
 import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
+import io.github.tamilselvanmsr.networktools.core.lan.ScanBlock
+import io.github.tamilselvanmsr.networktools.core.lan.ScanPlan
 import io.github.tamilselvanmsr.networktools.core.lan.SelfInfo
+import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
+import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
@@ -24,7 +28,10 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
@@ -46,6 +53,9 @@ enum class InterfaceKind(val label: String, private vararg val prefixes: String)
     MOBILE("Mobile data", "rmnet", "ccmni", "pdp", "ppp", "wwan", "seth", "qmapmux"),
     TRANSLATION("IPv4 over IPv6", "v4-", "clat"),
     VPN("VPN", "tun", "ipsec", "wg", "utun", "tap"),
+
+    /** No interface of this phone, but what comes after the router. */
+    PROVIDER("Provider"),
     OTHER("Other"),
     ;
 
@@ -109,17 +119,27 @@ data class InterfaceInfo(val name: String, val addresses: List<String>, val mtu:
     val kind: InterfaceKind get() = InterfaceKind.of(name)
 }
 
-/** A network that can be scanned: one that this phone is on, or one that somebody typed in. */
-data class LanOption(val subnet: Subnet, val title: String, val interfaceName: String, val kind: InterfaceKind, val isCustom: Boolean = false) {
-    val id: String get() = if (isCustom) "$subnet" else interfaceName
+/** A network that can be scanned: one that this phone is on, one that it leads to, or one that somebody typed in. */
+data class LanOption(val block: ScanBlock, val title: String, val interfaceName: String, val kind: InterfaceKind, val isCustom: Boolean = false, val id: String = if (isCustom) "${block.subnet}" else interfaceName) {
+    val subnet: Subnet get() = block.subnet
+
+    /** Whether the others on it are strangers. */
+    val isShared: Boolean get() = kind == InterfaceKind.MOBILE || kind == InterfaceKind.PROVIDER
+
+    /** Whether the phone is on it by cable or by Wi-Fi, so that it sees the others' MAC addresses. */
+    val isNear: Boolean get() = !isCustom && !isShared && kind != InterfaceKind.VPN
+    val scope: AddressScope? get() = AddressRanges.scopeOf(subnet) ?: AddressRanges.scopeOf(Ip.format(subnet.address))
+
+    /** "192.168.1.0/24", or just the address when there is only one. */
+    val range: String get() = if (subnet.prefix == 32) Ip.format(subnet.address) else "$subnet"
 }
 
-/** A local network and the way to pin sockets to it. */
-class Lan(val target: LanTarget, val network: Network?, val interfaceName: String, val isCustom: Boolean = false) {
+/** A network and the way to pin sockets to it. */
+class Lan(val target: LanTarget, val network: Network?, val interfaceName: String, val isCustom: Boolean = false, val isNear: Boolean = !isCustom) {
     val link = AndroidLinkLayer(network, interfaceName)
     val binder = AndroidBinder(network)
 
-    operator fun contains(address: String): Boolean = Ip.parseV4(address)?.let { it in target.subnet } == true
+    operator fun contains(address: String): Boolean = Ip.parseV4(address)?.let { it in target } == true
 }
 
 class NetworkMonitor(context: Context, private val store: Store) {
@@ -185,20 +205,65 @@ class NetworkMonitor(context: Context, private val store: Store) {
     /** The Wi-Fi or Ethernet connection, whichever connection the internet goes through. */
     fun lanConnection(): Connection? = lanNetwork()?.let(::describe)?.takeIf { it.subnet != null }
 
-    /** Every network that a scan could cover, the one chosen by default first. */
+    /** The first routers behind each connection. */
+    private val hops = ConcurrentHashMap<String, List<String>>()
+    private fun pathKey(link: Connection) = "${link.interfaceName} ${link.ipv4} ${link.gateway}"
+    private fun hopsOf(link: Connection) = hops[pathKey(link)].orEmpty()
+
+    /** Follows every connection a little way towards the internet, so that [lanOptions] knows the provider's routers. */
+    suspend fun findRouters() = coroutineScope {
+        if (hops.size > 40) hops.clear()
+        for (network in allNetworks()) launch(Dispatchers.IO) {
+            val link = describe(network)
+            if (link.kind == LinkKind.NONE || link.kind == LinkKind.VPN || link.ipv4.isEmpty() || hops.containsKey(pathKey(link))) return@launch
+            val engine = if (Build.VERSION.SDK_INT >= 31) SocketTraceEngine(TraceMethod.ICMP, network) else if (network == connectivity.activeNetwork) traceEngine(TraceMethod.ICMP) else return@launch
+            val found = firstRouters(engine).mapNotNull { it.address }
+            // A network that has only just come up may have answered nothing yet.
+            if (found.isNotEmpty()) hops[pathKey(link)] = found
+        }
+    }
+
+    /**
+     * Keeps mobile data up next to Wi-Fi for as long as this runs, if it is turned on. Otherwise Android puts it to sleep, and there would be
+     * nothing to look at.
+     */
+    suspend fun withMobile(block: suspend () -> Unit) {
+        val callback = object : ConnectivityManager.NetworkCallback() {}
+        val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        val isAsked = runCatching { connectivity.requestNetwork(request, callback) }.isSuccess
+        try {
+            block()
+        } finally {
+            if (isAsked) runCatching { connectivity.unregisterNetworkCallback(callback) }
+        }
+    }
+
+    /** Every network that a scan could cover, the one chosen by default first: those at hand, what a VPN leads to, mobile data, and what the provider has behind the router. */
     fun lanOptions(): List<LanOption> {
         val found = LinkedHashMap<String, LanOption>()
         fun add(option: LanOption) {
-            if (option.subnet.prefix in 1..30) found.putIfAbsent(option.id, option)
+            if (option.subnet.prefix > 0) found.putIfAbsent(option.id, option)
         }
-        val networks = (listOfNotNull(lanNetwork()) + allNetworks()).distinct().mapNotNull { network -> describe(network).takeIf { it.kind in scannable && it.ipv4 != OWN_TUNNEL } }
-        for (link in networks) link.subnet?.let { add(LanOption(it, link.title.ifEmpty { link.kind.label }, link.interfaceName, if (link.kind == LinkKind.VPN) InterfaceKind.VPN else InterfaceKind.of(link.interfaceName))) }
+        val links = (listOfNotNull(lanNetwork()) + allNetworks()).distinct().mapNotNull { network ->
+            // Phones keep further mobile connections for calls and messages, which no app can use.
+            val isOpen = connectivity.getNetworkCapabilities(network)?.let { !it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) || it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } == true
+            describe(network).takeIf { isOpen && it.kind != LinkKind.NONE && it.ipv4 != OWN_TUNNEL && it.subnet != null }
+        }
+        for (link in links) if (link.isLocal) add(LanOption(ScanBlock(link.subnet!!), link.title.ifEmpty { link.kind.label }, link.interfaceName, InterfaceKind.of(link.interfaceName)))
         for ((item, subnet) in ownNetworks()) {
             // A Wi-Fi interface without a network to be on is the phone's own hotspot.
             val kind = InterfaceKind.of(item.name).let { if (it == InterfaceKind.WIFI) InterfaceKind.HOTSPOT else it }
-            add(LanOption(subnet, kind.label, item.name, kind))
+            add(LanOption(ScanBlock(subnet), kind.label, item.name, kind))
         }
-        return found.values.toList() + store.networks().map { (subnet, name) -> LanOption(subnet, name.ifEmpty { "Added by you" }, "", InterfaceKind.OTHER, isCustom = true) }
+        for (link in links) if (link.kind == LinkKind.VPN) ScanPlan.vpn(link.subnet!!, link.gateway, link.dns, link.routes).forEachIndexed { index, block ->
+            add(if (index == 0) LanOption(block, "VPN", link.interfaceName, InterfaceKind.VPN) else LanOption(block, ScanPlan.BEHIND_VPN, link.interfaceName, InterfaceKind.VPN, id = "${link.interfaceName} ${block.subnet}"))
+        }
+        for (link in links) if (link.kind == LinkKind.MOBILE) add(LanOption(ScanPlan.mobile(link.subnet!!, link.gateway, link.dns, hopsOf(link)), listOf("Mobile data", link.operator).filter { it.isNotEmpty() }.joinToString(" · "), link.interfaceName, InterfaceKind.MOBILE))
+        for (link in links) if (link.isLocal) ScanPlan.beyond(link.gateway, hopsOf(link))?.let { block ->
+            val isCgnat = block.more.keys.any { AddressRanges.scopeOf(it) == AddressScope.CGNAT }
+            add(LanOption(block, if (isCgnat) "Provider's network" else "Beyond the router", "", InterfaceKind.PROVIDER, id = "beyond ${link.interfaceName}"))
+        }
+        return found.values.toList() + store.networks().map { (subnet, name) -> LanOption(ScanBlock(subnet), name.ifEmpty { "Added by you" }, "", InterfaceKind.OTHER, isCustom = true) }
     }
 
     /** @param choice the id of a [LanOption]. Without one, or when it is gone, this is the network the phone is on. */
@@ -215,7 +280,8 @@ class NetworkMonitor(context: Context, private val store: Store) {
         }
         for (network in allNetworks()) {
             val link = describe(network)
-            if (link.interfaceName == option.interfaceName && link.kind != LinkKind.NONE) return Lan(LanTarget(link.subnet ?: continue, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6, link.mac)), network, link.interfaceName)
+            if (link.interfaceName != option.interfaceName.ifEmpty { option.id.substringAfter(' ') } || link.kind == LinkKind.NONE) continue
+            return Lan(LanTarget(option.subnet, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6, link.mac), option.block.more, option.isShared), network, link.interfaceName, isNear = option.isNear)
         }
         return ownNetworks().firstOrNull { it.first.name == option.interfaceName }?.let { (item, subnet) -> ownLan(item, subnet) } ?: main
     }
@@ -353,7 +419,6 @@ class NetworkMonitor(context: Context, private val store: Store) {
     companion object {
         /** The address of the phone's end of the tunnel that the packet capture sets up. It leads nowhere else. */
         const val OWN_TUNNEL = "10.111.222.1"
-        private val scannable = setOf(LinkKind.WIFI, LinkKind.ETHERNET, LinkKind.VPN)
         private val elsewhere = setOf(InterfaceKind.LOOPBACK, InterfaceKind.MOBILE, InterfaceKind.TRANSLATION, InterfaceKind.VPN, InterfaceKind.WIFI_DIRECT)
     }
 }

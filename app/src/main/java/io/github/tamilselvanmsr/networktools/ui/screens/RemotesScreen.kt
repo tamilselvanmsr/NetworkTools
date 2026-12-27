@@ -1,42 +1,27 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
 import android.app.Application
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.Storage
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,46 +34,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.net.Ip
-import io.github.tamilselvanmsr.networktools.core.remote.AddressHint
-import io.github.tamilselvanmsr.networktools.core.remote.AddressHints
 import io.github.tamilselvanmsr.networktools.core.remote.Discovery
-import io.github.tamilselvanmsr.networktools.core.remote.KeyFile
 import io.github.tamilselvanmsr.networktools.core.remote.NearbyServer
 import io.github.tamilselvanmsr.networktools.core.remote.Protection
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
 import io.github.tamilselvanmsr.networktools.platform.LinkState
 import io.github.tamilselvanmsr.networktools.platform.TerminalSession
-import io.github.tamilselvanmsr.networktools.ui.Arrive
-import io.github.tamilselvanmsr.networktools.ui.Entry
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
-import io.github.tamilselvanmsr.networktools.ui.components.Choices
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
-import io.github.tamilselvanmsr.networktools.ui.components.Hairline
-import io.github.tamilselvanmsr.networktools.ui.components.HostField
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.NetworkPicker
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
-import io.github.tamilselvanmsr.networktools.ui.components.PlainField
 import io.github.tamilselvanmsr.networktools.ui.components.RunButton
-import io.github.tamilselvanmsr.networktools.ui.components.SecretField
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
-import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.copyText
@@ -96,7 +66,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.rememberRights
 import io.github.tamilselvanmsr.networktools.ui.components.tint
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
-import io.github.tamilselvanmsr.networktools.ui.theme.Tint
+import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
@@ -108,8 +78,20 @@ class RemotesModel(application: Application) : ToolModel(application) {
     val hub = services.remotes
     val guard = services.guard
 
+    /** Name and password that new servers begin with. Null until they have been read. */
+    var usual by mutableStateOf<Pair<String, String>?>(null)
+        private set
+
     init {
-        viewModelScope.launch { hub.book.load() }
+        viewModelScope.launch {
+            hub.book.load()
+            usual = hub.book.usualLogin()
+        }
+    }
+
+    fun setUsual(user: String, password: String) {
+        usual = user to password
+        viewModelScope.launch { hub.book.setUsualLogin(user, password) }
     }
 
     fun forget(remote: Remote) {
@@ -138,7 +120,8 @@ class NearbyModel(application: Application) : ToolModel(application) {
         place = chosen
         isDone = false
         progress = 0f
-        val network = withContext(Dispatchers.IO) { services.network.lanTarget(chosen) } ?: throw java.io.IOException("Connect to Wi-Fi or Ethernet, or turn on your hotspot, then search again.")
+        val network = withContext(Dispatchers.IO) { services.network.lanTarget(chosen) } ?: throw java.io.IOException("This phone is not connected to anything. Connect it, or turn on your hotspot, then search again.")
+        if (network.target.isShared) throw java.io.IOException("Only your provider and its other customers are on this network. Choose another one to search.")
         val own = network.target.selfIp
         val known = lan.online.map { it.device.ip }.filter { it in network && it != own }.mapNotNull(Ip::parseV4)
         val rest = if (everyone) network.target.subnet.limitedTo(1024).hosts().filter { it !in known && Ip.format(it) != own }.toList() else emptyList()
@@ -166,7 +149,7 @@ class NearbyModel(application: Application) : ToolModel(application) {
     /** For suggestions. Whoever is known to be here is asked at most every few minutes. */
     fun refresh(lan: LanModel) {
         settle(lan)
-        if (running || lan.online.isEmpty() || place == lan.chosen?.id && System.currentTimeMillis() - searchedAt < 300_000) return
+        if (running || lan.online.isEmpty() || lan.chosen?.isShared == true || place == lan.chosen?.id && System.currentTimeMillis() - searchedAt < 300_000) return
         search(lan, everyone = false)
     }
 }
@@ -174,39 +157,13 @@ class NearbyModel(application: Application) : ToolModel(application) {
 /** A saved server that fits an address. */
 fun List<Remote>?.matching(kind: RemoteKind, host: String, port: Int): Remote? = this?.firstOrNull { it.kind == kind && it.host.equals(host, ignoreCase = true) && it.port == port }
 
-private fun NearbyServer.toRemote(): Remote = Remote("", kind, host, port, path = path.takeIf { it != "/" }.orEmpty(), protection = protection)
+/** What opens a server that somebody has come across on the network: all its shared folders, not only the one that it is saved with. */
+val Remote.entrance: String get() = if (kind == RemoteKind.SMB) "$id /" else id
+
+fun NearbyServer.toRemote(): Remote = Remote("", kind, host, port, path = path.takeIf { it != "/" }.orEmpty(), protection = protection)
 
 @Composable
-fun RemotesScreen(onBack: () -> Unit, open: Open, model: RemotesModel = viewModel(), nearby: NearbyModel = viewModel()) {
-    val transfers by model.hub.transfers.collectAsState()
-    ToolScreen(Tool.REMOTES.title, onBack) {
-        remotes(model, nearby, hasFiles = true, onNew = { open(Tool.SERVER, "new SMB") }, onNearby = { open(Tool.NEARBY, "") }, onAdd = { open(Tool.SERVER, "new ${it.toRemote().address}") }, onEdit = { open(Tool.SERVER, "edit ${it.id}") }, onOpen = { open(Tool.FILES, it.id) }, extra = { remote ->
-            if (remote.kind == RemoteKind.SFTP) listOf("Open terminal" to { open(Tool.SHELL, "${model.hub.openTerminal(model.turnInto(remote, RemoteKind.SSH)).id}") }) else emptyList()
-        })
-        if (transfers.isNotEmpty()) {
-            item(key = "transfers") { SectionTitle("Transfers", trailing = "Kept in Download/Network Tools") }
-            transferItems(transfers, model.hub)
-        }
-    }
-}
-
-@Composable
-fun TerminalsScreen(onBack: () -> Unit, open: Open, model: RemotesModel = viewModel(), nearby: NearbyModel = viewModel()) {
-    val sessions by model.hub.sessions.collectAsState()
-    val rights = rememberRights(model.guard)
-    ToolScreen(Tool.TERMINALS.title, onBack) {
-        if (sessions.isNotEmpty()) {
-            item(key = "open") { SectionTitle("Open now") }
-            itemsIndexed(sessions, key = { _, session -> "session-${session.id}" }) { index, session -> ListRow(index == 0, index == sessions.lastIndex) { SessionRow(session, { model.hub.closeTerminal(session) }) { open(Tool.SHELL, "${session.id}") } } }
-        }
-        remotes(model, nearby, hasFiles = false, onNew = { open(Tool.SERVER, "new SSH") }, onNearby = { open(Tool.NEARBY, "") }, onAdd = { open(Tool.SERVER, "new ${it.toRemote().address}") }, onEdit = { open(Tool.SERVER, "edit ${it.id}") }, onOpen = { rights { open(Tool.SHELL, "${model.hub.openTerminal(it).id}") } }, extra = { remote ->
-            if (remote.kind == RemoteKind.SSH) listOf("Browse its files" to { open(Tool.FILES, model.turnInto(remote, RemoteKind.SFTP).id) }) else emptyList()
-        })
-    }
-}
-
-@Composable
-private fun SessionRow(session: TerminalSession, onClose: () -> Unit, onOpen: () -> Unit) {
+fun SessionRow(session: TerminalSession, onClose: () -> Unit, onOpen: () -> Unit) {
     val state by session.state.collectAsState()
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(session.remote.kind.icon, active = state is LinkState.Ready)
@@ -224,48 +181,8 @@ private fun SessionRow(session: TerminalSession, onClose: () -> Unit, onOpen: ()
     }
 }
 
-/** What both lists have in common: adding, what is saved, and what this network has to offer. */
-private fun LazyListScope.remotes(
-    model: RemotesModel, nearby: NearbyModel, hasFiles: Boolean, onNew: () -> Unit, onNearby: () -> Unit, onAdd: (NearbyServer) -> Unit, onEdit: (Remote) -> Unit, onOpen: (Remote) -> Unit, extra: (Remote) -> List<Pair<String, () -> Unit>>,
-) {
-    item(key = "add") {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onNew, Modifier.weight(1f).height(50.dp), shape = MaterialTheme.shapes.medium) {
-                Icon(Icons.Rounded.Add, contentDescription = null, Modifier.size(20.dp))
-                Text("Add server", Modifier.padding(start = 8.dp), maxLines = 1)
-            }
-            OutlinedButton(onClick = onNearby, Modifier.weight(1f).height(50.dp), shape = MaterialTheme.shapes.medium) {
-                Icon(Icons.Rounded.Radar, contentDescription = null, Modifier.size(20.dp))
-                Text("Find servers", Modifier.padding(start = 8.dp), maxLines = 1)
-            }
-        }
-    }
-    item(key = "saved") {
-        val all by model.hub.book.all.collectAsState()
-        val shown = all?.filter { it.kind.hasFiles == hasFiles } ?: return@item
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (shown.isEmpty()) {
-                EmptyState(if (hasFiles) Icons.Rounded.Storage else Icons.Rounded.Terminal, if (hasFiles) "Your files on other machines" else "A command line on other machines", if (hasFiles) "Shared folders of Windows and NAS boxes (SMB), FTP, SFTP and WebDAV. Browse, open, fetch and send files." else "Log in to servers, routers and small computers with SSH or Telnet. Several terminals can be open at once.")
-            } else {
-                SectionTitle("Saved")
-                Panel(padding = PaddingValues(0.dp)) {
-                    shown.forEachIndexed { index, remote ->
-                        RemoteRow(remote, { onOpen(remote) }, extra(remote) + listOf("Edit" to { onEdit(remote) }), { model.forget(remote) })
-                        if (index < shown.lastIndex) Box(Modifier.padding(start = 16.dp)) { Hairline() }
-                    }
-                }
-            }
-            val fresh = nearby.servers.filter { it.kind.hasFiles == hasFiles && all.matching(it.kind, it.host, it.port) == null }
-            if (fresh.isNotEmpty()) {
-                SectionTitle("Found on this network", Modifier.padding(top = 4.dp))
-                Panel(padding = PaddingValues(0.dp)) { fresh.forEach { NearbyRow(it, it.name.ifEmpty { it.host }, "Add") { onAdd(it) } } }
-            }
-        }
-    }
-}
-
 @Composable
-private fun RemoteRow(remote: Remote, onOpen: () -> Unit, actions: List<Pair<String, () -> Unit>>, onForget: () -> Unit) {
+fun RemoteRow(remote: Remote, onOpen: () -> Unit, actions: List<Pair<String, () -> Unit>>, onForget: () -> Unit) {
     val context = LocalContext.current
     var isMenuOpen by remember { mutableStateOf(false) }
     var isAsking by remember { mutableStateOf(false) }
@@ -302,7 +219,7 @@ private fun RemoteRow(remote: Remote, onOpen: () -> Unit, actions: List<Pair<Str
 
 /** @param action goes without a word on the screen when there is none, the arrow is enough */
 @Composable
-private fun NearbyRow(server: NearbyServer, title: String, action: String?, onClick: () -> Unit) {
+fun NearbyRow(server: NearbyServer, title: String, action: String?, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = action ?: "Connect", onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(66.dp)) { Label(server.kind.label, server.kind.tint) }
         Column(Modifier.weight(1f)) {
@@ -326,7 +243,7 @@ fun NearbyScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: NearbyMod
         val known = saved.matching(server.kind, server.host, server.port)
         when {
             known == null -> open(Tool.SERVER, "new ${server.toRemote().address}")
-            known.kind.hasFiles -> open(Tool.FILES, known.id)
+            known.kind.hasFiles -> open(Tool.FILES, known.entrance)
             else -> rights { open(Tool.SHELL, "${remotes.hub.openTerminal(known).id}") }
         }
     }
@@ -355,253 +272,3 @@ fun NearbyScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: NearbyMod
     }
 }
 
-/** The form for one server. Passwords stay in here and never go into the saved state of the page. */
-class ServerModel(application: Application) : ToolModel(application) {
-    val hub = services.remotes
-    val guard = services.guard
-    private var id = ""
-    private var before: Remote? = null
-    var isEditing by mutableStateOf(false)
-        private set
-    var kind by mutableStateOf(RemoteKind.SMB)
-        private set
-    var address by mutableStateOf("")
-    var port by mutableStateOf("")
-    var protection by mutableStateOf(Protection.NONE)
-        private set
-    var user by mutableStateOf("")
-    var password by mutableStateOf("")
-    var domain by mutableStateOf("")
-    var path by mutableStateOf("")
-    var name by mutableStateOf("")
-    var key by mutableStateOf("")
-        private set
-    var keyFile by mutableStateOf<KeyFile?>(null)
-        private set
-    var passphrase by mutableStateOf("")
-    var isKept by mutableStateOf(true)
-
-    /** What is missing, once somebody has tried to go on. */
-    var fault by mutableStateOf("")
-        private set
-    val recents: List<String> get() = services.store.recents("remote")
-
-    /** "edit ID", "new KIND" or "new ADDRESS". */
-    override fun accept(argument: String) {
-        val value = argument.substringAfter(' ')
-        fault = ""
-        if (argument.startsWith("edit ")) {
-            viewModelScope.launch { hub.book.find(value)?.let { fill(it, isKnown = true) } }
-        } else {
-            fill(Remote.parse(value, RemoteKind.SSH)?.takeIf { value.contains("://") } ?: Remote("", RemoteKind.entries.firstOrNull { it.name == value } ?: RemoteKind.SMB, ""), isKnown = false)
-        }
-    }
-
-    private fun fill(remote: Remote, isKnown: Boolean) {
-        before = remote.takeIf { isKnown }
-        isEditing = isKnown
-        id = remote.id.takeIf { isKnown }.orEmpty().ifEmpty { UUID.randomUUID().toString() }
-        kind = remote.kind
-        address = remote.host
-        port = "${remote.port}"
-        protection = remote.protection
-        user = remote.user
-        password = remote.password
-        domain = remote.domain
-        path = remote.path.trimStart('/').takeIf { remote.kind == RemoteKind.SMB } ?: remote.path
-        name = remote.name
-        useKey(remote.privateKey)
-        passphrase = remote.passphrase
-        isKept = !isKnown || hub.book.isSaved(remote.id)
-    }
-
-    /** The port follows along as long as it is the usual one. */
-    fun choose(next: RemoteKind, guard: Protection = next.protections.firstOrNull() ?: Protection.NONE) {
-        if (port.isBlank() || port == "${kind.portFor(protection)}") port = "${next.portFor(guard)}"
-        kind = next
-        protection = guard
-        fault = ""
-    }
-
-    fun take(hint: AddressHint) {
-        hint.server?.let { server ->
-            choose(server.kind, server.protection.takeIf { it in server.kind.protections } ?: server.kind.protections.firstOrNull() ?: Protection.NONE)
-            if (path.isBlank()) path = server.path.takeIf { it != "/" }.orEmpty()
-        }
-        hint.port?.let { port = "$it" }
-        address = hint.host
-        if (name.isBlank() && hint.title != hint.host) name = hint.title
-        fault = ""
-    }
-
-    /** Takes a pasted link apart, such as "sftp://me@nas:2222/media". */
-    fun absorb() {
-        val text = address.trim()
-        if (text.isEmpty() || !text.contains("://") && !text.startsWith("\\\\") && text.none { it == '/' || it == ':' || it == '@' || it == '\\' }) return
-        val found = Remote.parse(text, kind) ?: return
-        val hasPort = Regex(""":\d+(?:[/\\]|$)""").containsMatchIn(text.substringAfter("://"))
-        choose(found.kind, if (text.contains("://") || found.kind != kind) found.protection else protection)
-        address = found.host
-        if (hasPort) port = "${found.port}"
-        if (found.user.isNotEmpty()) user = found.user
-        if (found.password.isNotEmpty()) password = found.password
-        if (found.path.isNotEmpty()) path = if (kind == RemoteKind.SMB) found.path.trimStart('/') else found.path
-    }
-
-    fun useKey(text: String) {
-        key = text
-        keyFile = if (text.isEmpty()) null else KeyFile.of(text)
-        if (text.isNotEmpty() && keyFile == null) {
-            key = ""
-            fault = "That file holds no private key that this app can read. It takes keys in OpenSSH, PEM and PuTTY form."
-        }
-    }
-
-    fun importKey(source: Uri) {
-        viewModelScope.launch {
-            val text = withContext(Dispatchers.IO) {
-                runCatching {
-                    hub.storage.open(source).use { input ->
-                        val bytes = ByteArray(64 * 1024)
-                        var length = 0
-                        while (length < bytes.size) input.read(bytes, length, bytes.size - length).let { if (it < 0) return@use String(bytes, 0, length) else length += it }
-                        ""
-                    }
-                }.getOrDefault("")
-            }
-            fault = ""
-            useKey(text.ifEmpty { "nothing" })
-        }
-    }
-
-    fun hints(typed: String, nearby: List<NearbyServer>, devices: List<LanEntry>): List<AddressHint> =
-        AddressHints.of(typed, kind, nearby, devices.filterNot { it.device.isSelf }.map { AddressHints.Device(it.device.ip, it.device.name, it.online) }, (recents + hub.book.all.value.orEmpty().map { it.host }).distinct())
-            // The one that has been taken has nothing more to say.
-            .filterNot { it.host == typed.trim() && (it.port == null || "${it.port}" == port) }
-
-    private fun read(): Remote? {
-        absorb()
-        val number = port.trim().ifEmpty { "${kind.portFor(protection)}" }.toIntOrNull()
-        val host = address.trim()
-        fault = when {
-            host.isEmpty() -> "Enter the name or address of the server."
-            Remote.parse(host, kind) == null -> "That is no address."
-            number == null || number !in 1..65535 -> "The port is a number from 1 to 65535."
-            (kind == RemoteKind.SSH || kind == RemoteKind.SFTP) && user.isBlank() -> "Enter the user to log in as."
-            else -> ""
-        }
-        if (fault.isNotEmpty() || number == null) return null
-        val old = before
-        val hasLogin = kind == RemoteKind.SSH || kind == RemoteKind.SFTP
-        return Remote(
-            id, kind, host, number, name.trim(), user.trim(), password, if (kind == RemoteKind.SMB) domain.trim() else "", if (kind.hasFiles && path.isNotBlank()) (if (kind == RemoteKind.SMB || kind == RemoteKind.WEBDAV) "/" else "") + path.trim().replace('\\', '/').let { if (kind == RemoteKind.SMB || kind == RemoteKind.WEBDAV) it.trimStart('/') else it } else "",
-            protection, if (hasLogin) key else "", if (hasLogin) passphrase else "",
-            // Another machine or service has another key.
-            if (old != null && old.host == host && old.port == number) old.trusted else "",
-        )
-    }
-
-    /** Keeps the server, for good or until the app is closed. */
-    fun keep(then: (Remote) -> Unit) {
-        val remote = read() ?: return
-        services.store.remember("remote", remote.host)
-        viewModelScope.launch {
-            if (isKept) hub.book.save(remote) else hub.book.keepForNow(remote)
-            then(remote)
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-fun ServerScreen(entry: Entry, onBack: () -> Unit, /** Opens a page in place of this one. */ swap: Open, lan: LanModel, model: ServerModel = viewModel(), nearby: NearbyModel = viewModel()) {
-    Arrive(model, entry)
-    val focus = LocalFocusManager.current
-    val rights = rememberRights(model.guard)
-    val online = lan.online.size
-    LaunchedEffect(online, lan.chosen?.id) { nearby.refresh(lan) }
-    fun connect() {
-        focus.clearFocus()
-        model.keep { remote -> if (remote.kind.hasFiles) swap(Tool.FILES, remote.id) else rights { swap(Tool.SHELL, "${model.hub.openTerminal(remote).id}") } }
-    }
-    ToolScreen(if (model.isEditing) "Edit server" else "Add server", onBack) {
-        item(key = "address") {
-            Panel {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Choices(RemoteKind.entries, model.kind, { model.choose(it) }, title = model.kind.summary) { it.label }
-                    HostField(model.address, { model.address = it }, "Name or address", Modifier.onFocusChanged { if (!it.hasFocus) model.absorb() })
-                    HintList(model.hints(model.address, nearby.servers, lan.entries), nearby.running && model.address.isBlank(), model::take)
-                    if (model.kind.protections.isNotEmpty()) Choices(model.kind.protections, model.protection, { model.choose(model.kind, it) }, title = "Encryption") { it.label }
-                    PlainField(model.port, { text -> model.port = text.filter(Char::isDigit).take(5) }, "Port", keyboard = KeyboardType.Number)
-                }
-            }
-        }
-        if (model.kind == RemoteKind.TELNET) item(key = "clear") { Notice("Telnet sends everything as it is, passwords included. Anybody on the way can read along. Use SSH where the server has it.", Tone.WARNING) }
-        else if (model.kind == RemoteKind.FTP && model.protection == Protection.NONE) item(key = "clear") { Notice("Without encryption, the password and the files can be read on the way. That is fine at home, and not on the internet.") }
-        if (model.kind != RemoteKind.TELNET) item(key = "login") { LoginPanel(model) }
-        item(key = "more") {
-            Panel {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (model.kind.hasFiles) PlainField(model.path, { model.path = it }, if (model.kind == RemoteKind.SMB) "Shared folder (optional), such as media" else if (model.kind == RemoteKind.WEBDAV) "Path (optional), such as /dav" else "Folder to begin in (optional)")
-                    OutlinedTextField(model.name, { model.name = it.take(60) }, Modifier.fillMaxWidth(), label = { Text("Name of your choice (optional)") }, singleLine = true, shape = MaterialTheme.shapes.medium)
-                    Toggle("Save this server", if (!model.isKept) "Forgotten once the app is closed" else if (model.kind == RemoteKind.TELNET) "Kept on this phone" else "The password is encrypted with a key that never leaves this phone", model.isKept) { model.isKept = it }
-                }
-            }
-        }
-        if (model.fault.isNotEmpty()) item(key = "fault") { Notice(model.fault, Tone.WARNING) }
-        item(key = "go") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (model.isEditing) OutlinedButton(onClick = {
-                    focus.clearFocus()
-                    model.keep { onBack() }
-                }, Modifier.weight(1f).height(50.dp), shape = MaterialTheme.shapes.medium) { Text("Save") }
-                Button(onClick = { connect() }, Modifier.weight(1f).height(50.dp), shape = MaterialTheme.shapes.medium) { Text(if (model.kind.hasFiles) "Connect" else "Open terminal") }
-            }
-        }
-    }
-}
-
-/** Who could be meant, while somebody types. */
-@Composable
-private fun HintList(hints: List<AddressHint>, isSearching: Boolean, onTake: (AddressHint) -> Unit) {
-    if (hints.isEmpty() && !isSearching) return
-    Column {
-        Text(if (hints.isEmpty()) "Looking for servers on this network" else "Suggestions", Modifier.padding(start = 4.dp, bottom = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for (hint in hints) Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClickLabel = "Use this address") { onTake(hint) }.padding(horizontal = 4.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(hint.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (hint.detail.isNotEmpty() && hint.detail != hint.title) Text(hint.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            hint.server?.let { Label(it.kind.label, it.kind.tint) }
-            if (hint.fits && hint.server == null) Label("Fits", Tint.GREEN)
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LoginPanel(model: ServerModel) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source -> source?.let(model::importKey) }
-    val takesKeys = model.kind == RemoteKind.SSH || model.kind == RemoteKind.SFTP
-    Panel {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            PlainField(model.user, { model.user = it }, if (takesKeys) "User" else "User (empty for guests)")
-            SecretField(model.password, { model.password = it }, "Password", note = if (takesKeys && model.key.isEmpty() && model.password.isEmpty()) "Leave it empty to be asked every time" else "")
-            if (model.kind == RemoteKind.SMB) PlainField(model.domain, { model.domain = it }, "Windows domain (optional)")
-            if (takesKeys) {
-                val file = model.keyFile
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { runCatching { picker.launch(arrayOf("*/*")) } }, shape = MaterialTheme.shapes.medium) {
-                        Icon(Icons.Rounded.Key, contentDescription = null, Modifier.size(18.dp))
-                        Text(if (file == null) "Import private key" else "Replace key", Modifier.padding(start = 8.dp))
-                    }
-                    if (file != null) {
-                        TextButton(onClick = { model.useKey("") }) { Text("Remove key") }
-                        Label(listOf(file.kind, if (file.bits > 0) "${file.bits} bit" else "", if (file.isLocked) "with passphrase" else "").filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "Private key" }, Tint.GREEN)
-                    }
-                }
-                if (file?.isLocked == true) SecretField(model.passphrase, { model.passphrase = it }, "Passphrase of the key")
-            }
-        }
-    }
-}

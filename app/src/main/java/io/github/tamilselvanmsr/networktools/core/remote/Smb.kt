@@ -9,6 +9,7 @@ import com.hierynomus.mssmb2.SMB2Dialect
 import com.hierynomus.mssmb2.SMB2ImpersonationLevel
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.mssmb2.SMBApiException
+import com.hierynomus.protocol.transport.TransportException
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
@@ -71,7 +72,7 @@ class SmbFiles(remote: Remote, timeoutMs: Int = 20_000) : FileSpace {
         throw LoginRefused("The server does not know this name, or the password is wrong")
     } catch (error: SMBRuntimeException) {
         val causes = generateSequence<Throwable>(error) { it.cause }.take(10).toList()
-        throw if (causes.any { it is java.util.concurrent.TimeoutException }) java.net.SocketTimeoutException("No answer in time") else causes.firstNotNullOfOrNull { it as? IOException } ?: IOException("The connection broke off", error)
+        throw if (causes.any { it is java.util.concurrent.TimeoutException }) java.net.SocketTimeoutException("No answer in time") else causes.firstNotNullOfOrNull { cause -> (cause as? IOException)?.takeIf { it !is TransportException } } ?: IOException("The connection broke off", error)
     }
 
     /** The share and what is below it, in the server's spelling. */
@@ -112,7 +113,7 @@ class SmbFiles(remote: Remote, timeoutMs: Int = 20_000) : FileSpace {
                 }
             }
         } catch (error: IOException) {
-            throw IOException("The server does not tell which folders it shares. Add the name of the folder to the address, such as /media.", error)
+            throw SharesHidden(error)
         }
         return names.filter { it.isFolder }.map { RemoteFile(it.name, "/${it.name}", true, note = it.remark) }
     }
@@ -215,6 +216,9 @@ class SmbFiles(remote: Remote, timeoutMs: Int = 20_000) : FileSpace {
     }
 }
 
+/** The server keeps the names of its shared folders to itself. Whoever knows one can still open it. */
+class SharesHidden(cause: Throwable) : IOException("This server does not say which folders it shares.", cause)
+
 /** NetShareEnumAll of MS-SRVS over DCE/RPC, just enough to learn the names of the shares. */
 object ShareList {
     data class Share(val name: String, val type: Int, val remark: String) {
@@ -246,7 +250,8 @@ object ShareList {
     /** Call number 15, with the level of detail 1: names, kinds and remarks. */
     fun request(server: String): ByteArray {
         val name = "\\\\$server\u0000"
-        val out = buffer(1024 + name.length * 2).head(3, 2).putInt(0).putShort(0).putShort(15)
+        // Kind 0 is a request. Windows never answers any other kind.
+        val out = buffer(1024 + name.length * 2).head(0, 2).putInt(0).putShort(0).putShort(15)
         out.putInt(0x20000).putInt(name.length).putInt(0).putInt(name.length)
         name.forEach { out.putShort(it.code.toShort()) }
         while (out.position() % 4 != 0) out.put(0)

@@ -54,6 +54,7 @@ import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
+import io.github.tamilselvanmsr.networktools.ui.screens.entrance
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.math.BigInteger
@@ -209,7 +210,7 @@ fun rememberServiceOpener(open: Open): (ServiceLink) -> Unit {
             val known = services.remotes.book.load().firstOrNull { it.kind == remote.kind && it.host.equals(remote.host, ignoreCase = true) && it.port == remote.port }
             when {
                 known == null -> open(Tool.SERVER, "new ${remote.address}")
-                known.kind.hasFiles -> open(Tool.FILES, known.id)
+                known.kind.hasFiles -> open(Tool.FILES, known.entrance)
                 else -> rights { open(Tool.SHELL, "${services.remotes.openTerminal(known).id}") }
             }
         }

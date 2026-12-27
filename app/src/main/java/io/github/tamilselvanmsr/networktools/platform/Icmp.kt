@@ -22,6 +22,10 @@ import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
@@ -236,7 +240,7 @@ enum class TraceMethod(val label: String) { ICMP("ICMP"), UDP("UDP") }
 
 /** Reads the "time exceeded" errors routers send back from the socket's error queue, which gives true timings. */
 @RequiresApi(31)
-class SocketTraceEngine(private val method: TraceMethod) : TraceEngine {
+class SocketTraceEngine(private val method: TraceMethod, private val network: Network? = null) : TraceEngine {
     override val exactTiming = true
 
     override suspend fun probe(target: InetAddress, ttl: Int, timeoutMs: Int): ProbeReply = withContext(Dispatchers.IO) {
@@ -252,6 +256,7 @@ class SocketTraceEngine(private val method: TraceMethod) : TraceEngine {
         val ipv6 = target is Inet6Address
         val protocol = if (method == TraceMethod.UDP) 0 else if (ipv6) OsConstants.IPPROTO_ICMPV6 else OsConstants.IPPROTO_ICMP
         Os.socket(if (ipv6) OsConstants.AF_INET6 else OsConstants.AF_INET, OsConstants.SOCK_DGRAM, protocol).useFd { fd ->
+            network?.bindSocket(fd)
             val level = if (ipv6) Linux.IPPROTO_IPV6 else Linux.IPPROTO_IP
             Os.setsockoptInt(fd, level, if (ipv6) Linux.IPV6_UNICAST_HOPS else OsConstants.IP_TTL, ttl)
             Os.setsockoptInt(fd, level, if (ipv6) Linux.IPV6_RECVERR else Linux.IP_RECVERR, 1)
@@ -318,3 +323,22 @@ class CommandTraceEngine : TraceEngine {
 }
 
 fun traceEngine(method: TraceMethod): TraceEngine = if (Build.VERSION.SDK_INT >= 31) SocketTraceEngine(method) else CommandTraceEngine()
+
+/** Addresses that answer pings all over the world. */
+val ANCHORS = listOf("1.1.1.1", "8.8.8.8")
+private const val MAX_HOPS = 8
+
+/** One quick look at the first routers on the way to the internet. Traceroute has the full picture. */
+suspend fun firstRouters(engine: TraceEngine): List<ProbeReply> = coroutineScope {
+    val target = InetAddress.getByName(ANCHORS.first())
+    val replies = (1..MAX_HOPS).map { ttl ->
+        async {
+            delay(ttl * 20L)
+            var reply = ProbeReply(null, null, false)
+            repeat(2) { if (reply.address == null) reply = engine.probe(target, ttl, 1200) }
+            reply
+        }
+    }.awaitAll()
+    val end = replies.indexOfFirst { it.reached }.let { if (it < 0) replies.size else it }
+    replies.take(end).filter { it.address != null && it.address !in ANCHORS }.distinctBy { it.address }
+}

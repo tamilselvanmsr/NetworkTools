@@ -14,8 +14,8 @@ android {
     defaultConfig {
         applicationId = "io.github.tamilselvanmsr.networktools"
         minSdk = 26
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
     }
 
     // Android only lets an app read the kernel's neighbour table (which holds the MAC address of
@@ -64,6 +64,14 @@ android {
         }
     }
 
+    // The phone's own command line needs a little native code. Gradle fetches this version by itself.
+    ndkVersion = "28.2.13676358"
+    externalNativeBuild {
+        ndkBuild {
+            path = file("src/main/cpp/Android.mk")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -76,6 +84,8 @@ android {
 
     packaging {
         resources {
+            // Bouncy Castle brings a megabyte of tables for Picnic, a signature that nothing here uses, and the texts of its certificate checker.
+            excludes += listOf("org/bouncycastle/pqc/legacy/picnic/**", "org/bouncycastle/x509/**")
             // A file system for desktop Java, and code for newer versions of it.
             excludes += listOf("META-INF/services/java.nio.file.spi.FileSystemProvider", "META-INF/versions/**", "META-INF/DEPENDENCIES")
             // The licences of the libraries travel with them.
@@ -112,11 +122,10 @@ dependencies {
     implementation(libs.jsch)
     implementation(libs.smbj)
     implementation(libs.bouncycastle)
+    implementation(libs.sshd.core)
+    implementation(libs.sshd.sftp)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
-    // An SSH server to talk to.
-    testImplementation(libs.sshd.core)
-    testImplementation(libs.sshd.sftp)
 }

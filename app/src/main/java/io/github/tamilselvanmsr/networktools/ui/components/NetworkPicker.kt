@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.SyncAlt
@@ -72,6 +73,7 @@ val InterfaceKind.icon: ImageVector
         InterfaceKind.TRANSLATION -> Icons.Rounded.SyncAlt
         InterfaceKind.VPN -> Icons.Rounded.VpnKey
         InterfaceKind.LOOPBACK -> Icons.Rounded.PhoneAndroid
+        InterfaceKind.PROVIDER -> Icons.Rounded.Hub
         InterfaceKind.OTHER -> Icons.Rounded.DeveloperBoard
     }
 
@@ -89,10 +91,17 @@ private val LanOption.icon: ImageVector get() = if (isCustom) Icons.Rounded.Edit
 /** "Home · wlan0" for the phone's own networks, the given name for others. */
 private val LanOption.heading: String get() = listOf(title, interfaceName).filter { it.isNotEmpty() }.joinToString(" · ")
 
+/** Its addresses, and how far they reach. */
+@Composable
+private fun RangeText(option: LanOption) = Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(option.range, Modifier.weight(1f, fill = false), style = AppTheme.mono, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    option.scope?.let { Label(it.label, it.tint) }
+}
+
 /** The most addresses a scan goes through. */
 const val LARGEST_NETWORK = 4_096L
 
-/** Which network a scan looks at. The list has every network this phone is on, and those added by hand. */
+/** Which network a scan looks at. The list has every network this phone is on or leads to, and those added by hand. */
 @Composable
 fun NetworkPicker(options: List<LanOption>, chosen: LanOption?, onChoose: (LanOption) -> Unit, onAdd: (Subnet, String) -> Unit, onRemove: (LanOption) -> Unit, enabled: Boolean = true) {
     var open by remember { mutableStateOf(false) }
@@ -103,8 +112,8 @@ fun NetworkPicker(options: List<LanOption>, chosen: LanOption?, onChoose: (LanOp
             Row(Modifier.padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(chosen?.icon ?: Icons.Rounded.SettingsEthernet, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(chosen?.heading ?: "Not on a local network", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(chosen?.let { it.subnet.toString() } ?: "Join one, or add a network", style = if (chosen != null) AppTheme.mono else MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(chosen?.heading ?: "Not connected", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (chosen != null) RangeText(chosen) else Text("Join a network, or add one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -115,7 +124,7 @@ fun NetworkPicker(options: List<LanOption>, chosen: LanOption?, onChoose: (LanOp
                     text = {
                         Column {
                             Text(option.heading, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(option.subnet.toString(), style = AppTheme.mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            RangeText(option)
                         }
                     },
                     onClick = {

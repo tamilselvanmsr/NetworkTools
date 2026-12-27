@@ -59,6 +59,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceClassifier
@@ -67,6 +69,9 @@ import io.github.tamilselvanmsr.networktools.core.lan.LanDevice
 import io.github.tamilselvanmsr.networktools.core.lan.LanProgress
 import io.github.tamilselvanmsr.networktools.core.lan.LanScanner
 import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
+import io.github.tamilselvanmsr.networktools.core.lan.reverseName
+import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
+import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
@@ -75,6 +80,7 @@ import io.github.tamilselvanmsr.networktools.core.scan.PortScanner
 import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
+import io.github.tamilselvanmsr.networktools.platform.InterfaceKind
 import io.github.tamilselvanmsr.networktools.platform.Lan
 import io.github.tamilselvanmsr.networktools.platform.LanOption
 import io.github.tamilselvanmsr.networktools.ui.KeepAwake
@@ -116,6 +122,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.dateTime
 import io.github.tamilselvanmsr.networktools.ui.components.fact
 import io.github.tamilselvanmsr.networktools.ui.components.rememberServiceOpener
 import io.github.tamilselvanmsr.networktools.ui.components.shareText
+import io.github.tamilselvanmsr.networktools.ui.components.tint
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.util.concurrent.ConcurrentHashMap
@@ -125,6 +132,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -185,7 +196,7 @@ class LanModel(application: Application) : ToolModel(application) {
     suspend fun watch() {
         var round = 0
         while (true) {
-            options = withContext(Dispatchers.IO) { services.network.lanOptions() }
+            readOptions()
             if (!running && fullScan == null) {
                 val everyone = lookAtEveryone || round % 8 == 0
                 lookAtEveryone = false
@@ -193,6 +204,23 @@ class LanModel(application: Application) : ToolModel(application) {
                 round++
             }
             withTimeoutOrNull(if (round <= 1) 4_000 else 12_000) { nudge.receive() }
+        }
+    }
+
+    private suspend fun readOptions() {
+        options = withContext(Dispatchers.IO) { services.network.lanOptions() }
+    }
+
+    /** Runs while the page is open: brings up mobile data next to Wi-Fi, and finds the provider's routers behind each connection. */
+    suspend fun lookFurther() = services.network.withMobile {
+        services.network.changes().map { all -> all.map { listOf(it.interfaceName, it.ipv4, it.gateway) } }.distinctUntilChanged().collectLatest {
+            readOptions()
+            nudge.trySend(Unit)
+            // The routes of a new connection arrive one after another.
+            delay(500)
+            services.network.findRouters()
+            readOptions()
+            nudge.trySend(Unit)
         }
     }
 
@@ -232,8 +260,11 @@ class LanModel(application: Application) : ToolModel(application) {
 
     private fun placeOf(network: Subnet) = "added $network"
 
+    /** Mobile networks hand out another address every time, and strangers are nobody to remember. */
+    private fun isKept(place: String) = !place.startsWith(PASSING)
+
     private suspend fun lookAround(everyone: Boolean) = withContext(Dispatchers.IO) {
-        val lan = services.network.lanTarget(choice)
+        val lan = services.network.lanTarget(chosen?.id)
         if (lan == null) {
             withContext(Dispatchers.Main) {
                 subnet = null
@@ -243,19 +274,20 @@ class LanModel(application: Application) : ToolModel(application) {
             return@withContext
         }
         val target = lan.target
-        val near = target.subnet.limitedTo(1024)
+        // Strangers are left in peace until somebody asks for a scan.
+        val near = target.subnet.limitedTo(if (target.isShared || chosen?.block?.isGuess == true) 1 else 1024)
         val vendors = services.vendors()
         settle(lan)
-        val known = book.devices.mapNotNull { Ip.parseV4(it.ip) }.filter { it in target.subnet }
-        val addresses = (known + if (everyone) near.hosts().toList() else emptyList()).distinct()
+        val known = book.devices.mapNotNull { Ip.parseV4(it.ip) }.filter { it in target }
+        val addresses = (known + target.more.keys.mapNotNull(Ip::parseV4) + if (everyone) near.hosts().toList() else emptyList()).distinct()
         val answers = ConcurrentHashMap<String, Double>()
         lan.link.sweep(addresses, 900) { address, rtt, _ -> answers[Ip.format(address)] = rtt }
         val neighbours = lan.link.neighbours().filter { it.confirmed && it.ip in lan }.associateBy { it.ip }
         val seen = (answers.keys + neighbours.keys + target.selfIp).filter { it in lan }.map { ip ->
             val mac = (neighbours[ip]?.mac ?: target.self.mac?.takeIf { ip == target.selfIp })?.let(Mac::normalize)
             val before = live[ip]?.takeIf { mac == null || it.mac == null || it.mac == mac }
-            val device = before ?: LanDevice(ip, mac, mac?.let(vendors::lookup), isGateway = ip == target.gateway, isSelf = ip == target.selfIp, remembered = book.find(ip, mac)?.details)
-            val self = if (device.isSelf && before == null) describeSelf(device, target) else device
+            val device = before ?: LanDevice(ip, mac, mac?.let(vendors::lookup), isGateway = ip == target.gateway, isSelf = ip == target.selfIp, role = target.more[ip].orEmpty(), remembered = book.find(ip, mac)?.details)
+            val self = if (device.isSelf && before == null) describeSelf(device, target) else if (device.role.isNotEmpty() && before == null) device.copy(dnsName = reverseName(ip, target, lan.binder).orEmpty()) else device
             DeviceClassifier.classify(self.copy(mac = device.mac ?: mac, vendor = device.vendor ?: mac?.let(vendors::lookup), rttMs = answers[ip] ?: device.rttMs))
         }
         // A scan that began in the meantime knows better.
@@ -270,11 +302,16 @@ class LanModel(application: Application) : ToolModel(application) {
     private suspend fun settle(lan: Lan) {
         val target = lan.target
         val gatewayMac = target.gateway?.let { gateway -> lan.link.neighbours().firstOrNull { it.ip == gateway }?.mac }
-        val here = if (lan.isCustom) placeOf(target.subnet) else gatewayMac ?: "${target.subnet}@${target.gateway.orEmpty()}"
-        val opened = if (here == place) null else services.store.book(here)
+        val here = when {
+            lan.isCustom -> placeOf(target.subnet)
+            target.isShared -> "$PASSING${lan.interfaceName} ${target.subnet} ${target.selfIp}"
+            lan.isNear -> gatewayMac ?: "${target.subnet}@${target.gateway.orEmpty()}"
+            else -> "${target.subnet}@${lan.interfaceName}"
+        }
+        val opened = if (here == place) null else if (isKept(here)) services.store.book(here) else DeviceBook()
         withContext(Dispatchers.Main) {
             subnet = target.subnet
-            macWanted = if (services.network.hidesMac && lan.network != null) lan.interfaceName else ""
+            macWanted = if (services.network.hidesMac && lan.network != null && lan.isNear) lan.interfaceName else ""
             if (opened == null) return@withContext
             place = here
             book = opened
@@ -296,7 +333,7 @@ class LanModel(application: Application) : ToolModel(application) {
             devices.forEach { missed[it.ip] = 0 }
             show()
         }
-        withContext(Dispatchers.IO) { services.store.setBook(at, updated) }
+        if (isKept(at)) withContext(Dispatchers.IO) { services.store.setBook(at, updated) }
     }
 
     private fun show() {
@@ -309,8 +346,8 @@ class LanModel(application: Application) : ToolModel(application) {
     }
 
     fun scan() = begin {
-        val lan = withContext(Dispatchers.IO) { services.network.lanTarget(choice) } ?: throw java.io.IOException("Connect to Wi-Fi or Ethernet, or turn on your hotspot, then scan again.")
-        val limited = lan.target.copy(subnet = lan.target.subnet.limitedTo(LARGEST_NETWORK))
+        val lan = withContext(Dispatchers.IO) { services.network.lanTarget(chosen?.id) } ?: throw java.io.IOException("This phone is not connected to anything. Connect it, or turn on your hotspot, then scan again.")
+        val limited = lan.target.copy(subnet = lan.target.subnet.limitedTo(if (lan.target.isShared) LARGEST_SHARED else LARGEST_NETWORK))
         narrowed = limited.subnet.prefix != lan.target.subnet.prefix
         finished = false
         progress = null
@@ -345,7 +382,7 @@ class LanModel(application: Application) : ToolModel(application) {
         fullScan = ip to 0f
         fullScanJob = viewModelScope.launch {
             try {
-                val lan = withContext(Dispatchers.IO) { services.network.lanTarget(choice) } ?: return@launch
+                val lan = withContext(Dispatchers.IO) { services.network.lanTarget(chosen?.id) } ?: return@launch
                 val address = Ip.parseV4(ip)?.let(Ip::toInet) ?: return@launch
                 val open = java.util.concurrent.CopyOnWriteArrayList<PortResult>()
                 var done = 0
@@ -395,7 +432,7 @@ class LanModel(application: Application) : ToolModel(application) {
         live = live - entry.device.ip
         show()
         val (at, kept) = place to book
-        viewModelScope.launch(Dispatchers.IO) { services.store.setBook(at, kept) }
+        if (isKept(at)) viewModelScope.launch(Dispatchers.IO) { services.store.setBook(at, kept) }
     }
 
     fun report(): String = buildString {
@@ -416,6 +453,10 @@ class LanModel(application: Application) : ToolModel(application) {
     private companion object {
         /** Greetings in a row without an answer. */
         const val ABSENT_AFTER = 3
+        const val PASSING = "passing "
+
+        /** The most strangers that a scan greets. */
+        const val LARGEST_SHARED = 256L
     }
 }
 
@@ -443,6 +484,11 @@ fun DeviceKind.icon(): ImageVector = when (this) {
 fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
     val context = LocalContext.current
     KeepAwake(model.running)
+    LifecycleStartEffect(model) {
+        val job = lifecycleScope.launch { model.lookFurther() }
+        onStopOrDispose { job.cancel() }
+    }
+    val network = model.chosen
     ToolScreen(
         Tool.LAN.title, onBack,
         actions = { if (model.entries.isNotEmpty()) IconButton(onClick = { context.shareText("device list", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the list") } },
@@ -451,7 +497,7 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
         item {
             Panel {
                 NetworkPicker(model.options, model.chosen, model::choose, model::addNetwork, model::removeNetwork, enabled = !model.running)
-                Toggle("Aggressive", "Checks up to 10,000 ports on every device. Takes a few minutes", model.aggressive, enabled = !model.running, onChange = model::chooseAggressive)
+                if (network?.isShared != true) Toggle("Aggressive", "Checks up to 10,000 ports on every device. Takes a few minutes", model.aggressive, enabled = !model.running, onChange = model::chooseAggressive)
                 RunButton(model.running, "Scan network", model::scan, model::stop, Modifier.padding(top = 6.dp))
                 val progress = model.progress
                 if (model.running && progress != null) {
@@ -461,13 +507,18 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
             }
         }
         model.error?.let { item { Notice(it, Tone.WARNING) } }
-        if (model.narrowed) item { Notice("This network is very large, so only the 4,096 addresses around this phone are scanned.") }
+        when {
+            network?.kind == InterfaceKind.MOBILE -> item(key = "about") { Notice("The routers here belong to your provider, the other addresses to its customers. A scan greets them and leaves their ports alone. Few will answer.") }
+            network?.kind == InterfaceKind.PROVIDER -> item(key = "about") { Notice("What your connection goes through after your own router. " + if (network.scope == AddressScope.CGNAT || network.block.more.keys.any { AddressRanges.scopeOf(it) == AddressScope.CGNAT }) "The provider shares one public address among many customers here (CGNAT)." else "These routers have private addresses, so there is a second NAT on the way.") }
+            network?.block?.isGuess == true -> item(key = "about") { Notice("This VPN does not say how large its network is. A scan tries the 256 addresses around this phone.") }
+        }
+        if (model.narrowed) item { Notice("This network is very large. A scan covers ${if (network?.isShared == true) "256" else "4,096"} of its addresses${if (model.entries.any { it.device.isSelf }) ", those around this phone" else ""}.") }
         val online = model.online
         val offline = model.offline
         val onMac = model::setOwnMac.takeIf { model.macWanted.isNotEmpty() }
         if (model.finished && online.isEmpty()) item { Notice("Nobody answered on ${model.subnet}. Check that this phone has a way there, through its router or a VPN.", Tone.WARNING) }
-        if (model.finished && online.size == 1 && online.first().device.isSelf) item { Notice("Only this phone was found. Guest networks and some access points keep devices from seeing each other.") }
-        if (model.finished && model.chosen?.isCustom != true && online.size > 2 && online.count { it.device.mac == null && !it.device.isSelf } > online.size / 2) {
+        if (model.finished && network?.isNear == true && online.size == 1 && online.first().device.isSelf) item { Notice("Only this phone was found. Guest networks and some access points keep devices from seeing each other.") }
+        if (model.finished && network?.isNear == true && online.size > 2 && online.count { it.device.mac == null && !it.device.isSelf } > online.size / 2) {
             item { Notice("Android is hiding most hardware addresses from this build. The \"full\" build of the app can read them.") }
         }
         if (model.entries.isEmpty()) {
@@ -521,6 +572,8 @@ private fun DeviceRow(entry: LanEntry, subnet: Subnet?, /** Null where nobody ha
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(3.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                 AddressText(device.ip, subnet = subnet)
                 if (device.isGateway) Label("Gateway", Tint.BLUE)
+                if (device.role.isNotEmpty() && device.role != device.name) Label(device.role, Tint.VIOLET)
+                if (device.role.isNotEmpty()) AddressRanges.scopeOf(device.ip)?.let { Label(it.label, it.tint) }
                 if (entry.isNew) Label("New", Tint.ORANGE)
                 if (device.smart?.state?.isNotEmpty() == true) Label(device.smart.state.substringBefore(','), Tint.SLATE)
             }

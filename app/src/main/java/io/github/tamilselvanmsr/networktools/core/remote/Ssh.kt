@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.core.remote
 
+import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.HostKey
@@ -112,6 +113,31 @@ class SshLogin(private val remote: Remote, private val timeoutMs: Int = 20_000, 
         setEnv("LANG", "en_US.UTF-8")
     })
 
+    /** Runs one command without a terminal. @return what it says, and how it ended */
+    fun run(command: String, input: ByteArray = ByteArray(0)): Pair<String, Int> {
+        val channel = channel("exec") as ChannelExec
+        channel.setCommand(command)
+        channel.inputStream = input.inputStream()
+        val answer = channel.inputStream
+        try {
+            channel.connect(15_000)
+            val text = answer.readBytes().toString(Charsets.UTF_8)
+            // The code comes shortly after the last words.
+            for (turn in 1..50) if (channel.isClosed) break else Thread.sleep(20)
+            return text to channel.exitStatus
+        } catch (error: JSchException) {
+            throw IOException("The server runs no commands", error)
+        } finally {
+            channel.disconnect()
+        }
+    }
+
+    /** Lets a key log in from now on, like `ssh-copy-id`. */
+    fun admit(publicKey: String) {
+        val (text, _) = run(ADMIT, "$publicKey\n".toByteArray())
+        if (!text.contains(ADMITTED)) throw IOException("The server did not take the key. This works on Linux, macOS and similar systems. Elsewhere, add the public key by hand.")
+    }
+
     internal fun channel(type: String): com.jcraft.jsch.Channel = try {
         session.openChannel(type)
     } catch (error: JSchException) {
@@ -142,10 +168,19 @@ class SshLogin(private val remote: Remote, private val timeoutMs: Int = 20_000, 
     override fun close() = session.disconnect()
 
     companion object {
+        private const val ADMITTED = "key-is-in"
+
+        /** Reads the key from its input. Adds it once, on a line of its own, where only the owner can read it. */
+        private const val ADMIT = "exec sh -c 'umask 077; f=\"\$HOME/.ssh/authorized_keys\"; mkdir -p \"\$HOME/.ssh\" && touch \"\$f\" && read -r key && " +
+            "{ grep -qxF \"\$key\" \"\$f\" || { [ -z \"\$(tail -c 1 \"\$f\")\" ] || echo; echo \"\$key\"; } >> \"\$f\"; } && echo $ADMITTED'"
         private const val CIPHERS = "chacha20-poly1305@openssh.com,aes128-cbc"
 
         init {
-            // Android has these only in its latest versions, so the library that comes with the app does them everywhere.
+            useOwnCurves()
+        }
+
+        /** Android has these only in its latest versions, so the library that comes with the app does them everywhere. */
+        internal fun useOwnCurves() {
             for ((name, type) in listOf("xdh" to "XDH", "keypairgen.eddsa" to "KeyPairGenEdDSA", "ssh-ed25519" to "SignatureEd25519", "ssh-ed448" to "SignatureEd448")) JSch.setConfig(name, "com.jcraft.jsch.bc.$type")
         }
 
@@ -195,7 +230,9 @@ class SftpFiles(private val login: SshLogin, private val ownsLogin: Boolean = tr
         // Keeps more requests under way, which matters over long distances.
         bulkRequests = 64
     }
-    override val home: String = act { channel.home }.ifEmpty { "/" }
+
+    /** Some servers on Windows say "C:/Users/me", which would count as a name within the current folder. */
+    override val home: String = "/" + act { channel.home }.trimStart('/')
     override val isAlive get() = channel.isConnected && login.isAlive
 
     private fun <T> act(block: () -> T): T = try {

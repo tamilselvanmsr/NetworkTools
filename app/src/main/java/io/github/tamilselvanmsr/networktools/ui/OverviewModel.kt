@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.TrafficStats
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -23,15 +24,17 @@ import io.github.tamilselvanmsr.networktools.core.net.WebService
 import io.github.tamilselvanmsr.networktools.core.net.WebServiceCheck
 import io.github.tamilselvanmsr.networktools.core.net.closeQuietly
 import io.github.tamilselvanmsr.networktools.core.net.openTcp
-import io.github.tamilselvanmsr.networktools.core.trace.ProbeReply
+import io.github.tamilselvanmsr.networktools.platform.ANCHORS
 import io.github.tamilselvanmsr.networktools.platform.AndroidLinkLayer
 import io.github.tamilselvanmsr.networktools.platform.Connection
 import io.github.tamilselvanmsr.networktools.platform.LinkKind
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.platform.TraceMethod
+import io.github.tamilselvanmsr.networktools.platform.firstRouters
 import io.github.tamilselvanmsr.networktools.platform.traceEngine
 import io.github.tamilselvanmsr.networktools.ui.components.PathHop
 import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -153,20 +156,9 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** One quick look at the first routers. Traceroute has the full picture. */
     private suspend fun route(now: Connection): List<PathHop> = coroutineScope {
-        val target = InetAddress.getByName(ANCHORS.first())
         val engine = traceEngine(TraceMethod.ICMP)
-        val replies = (1..MAX_HOPS).map { ttl ->
-            async {
-                delay(ttl * 20L)
-                var reply = ProbeReply(null, null, false)
-                repeat(2) { if (reply.address == null) reply = engine.probe(target, ttl, 1200) }
-                reply
-            }
-        }.awaitAll()
-        val end = replies.indexOfFirst { it.reached }.let { if (it < 0) replies.size else it }
-        val routers = replies.take(end).filter { it.address != null && it.address != now.gateway && it.address !in ANCHORS }.distinctBy { it.address }
+        val routers = firstRouters(engine).filter { it.address != now.gateway }
         val server = monitor.dnsServer()
         routers.map { reply ->
             async { PathHop(reply.address!!, reply.rttMs.takeIf { engine.exactTiming }, runCatching { DnsClient.reverse(server, InetAddress.getByName(reply.address), 1200) }.getOrNull().orEmpty()) }
@@ -233,10 +225,6 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val SAMPLES = 60
         private const val CHECK_EVERY = 60_000L
-        private const val MAX_HOPS = 8
-
-        /** Addresses that answer pings all over the world. */
-        private val ANCHORS = listOf("1.1.1.1", "8.8.8.8")
     }
 }
 

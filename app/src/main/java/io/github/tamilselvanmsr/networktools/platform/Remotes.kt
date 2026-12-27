@@ -107,6 +107,14 @@ class RemoteBook(private val store: Store) {
         if (saved.value?.firstOrNull()?.id != id && isSaved(id)) change { all -> all.sortedByDescending { it.id == id } }
     }
 
+    /** The name and password that new servers begin with. */
+    suspend fun usualLogin(): Pair<String, String> = withContext(Dispatchers.IO) { store.text("login.user") to store.text("login.password").takeIf { it.isNotEmpty() }?.let(vault::reveal).orEmpty() }
+
+    suspend fun setUsualLogin(user: String, password: String) = withContext(Dispatchers.IO) {
+        store.setText("login.user", user)
+        store.setText("login.password", if (password.isEmpty()) "" else vault.hide(password))
+    }
+
     suspend fun forget(id: String) {
         lent.remove(id)
         change { all -> all.filterNot { it.id == id } }

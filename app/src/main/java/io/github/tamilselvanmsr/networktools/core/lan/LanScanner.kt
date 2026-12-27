@@ -62,9 +62,25 @@ data class LanTarget(
     val gateway: String?,
     val dnsServers: List<String>,
     val self: SelfInfo = SelfInfo(),
-)
+    /** Addresses that belong to the network but lie outside its block, and what each of them is. */
+    val more: Map<String, String> = emptyMap(),
+    /** Whether the others are strangers, as on a mobile network. They are greeted, and their ports are left alone. */
+    val isShared: Boolean = false,
+) {
+    operator fun contains(address: Int): Boolean = address in subnet || Ip.format(address) in more
+
+    /** Whether something can have this address. The first and the last of a block stand for all of it, except between two ends of a line. */
+    fun isHost(address: Int): Boolean = address in this && (subnet.prefix >= 31 || address != subnet.network && address != subnet.broadcast || Ip.format(address).let { it == selfIp || it in more })
+}
 
 data class LanProgress(val stage: String, val fraction: Float)
+
+/** The name that this network's own DNS servers have for an address. */
+suspend fun reverseName(ip: String, target: LanTarget, binder: NetBinder): String? {
+    val address = Ip.toInet(Ip.parseV4(ip) ?: return null)
+    val servers = (listOfNotNull(target.gateway) + target.dnsServers.filter { Ip.parseV4(it) != null }).distinct().take(2)
+    return servers.firstNotNullOfOrNull { DnsClient.reverse(it, address, 1200, binder) }
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LanScanner(
@@ -83,9 +99,9 @@ class LanScanner(
 
     private fun update(ip: String, foundBy: String? = null, change: (LanDevice) -> LanDevice = { it }) {
         val value = Ip.parseV4(ip) ?: return
-        if (value !in target.subnet || value == target.subnet.network && target.subnet.prefix < 31 || value == target.subnet.broadcast && target.subnet.prefix < 31) return
+        if (!target.isHost(value)) return
         synchronized(devices) {
-            val before = devices[ip] ?: LanDevice(ip, isGateway = ip == target.gateway, isSelf = ip == target.selfIp, remembered = book.find(ip, null)?.details)
+            val before = devices[ip] ?: LanDevice(ip, isGateway = ip == target.gateway, isSelf = ip == target.selfIp, role = target.more[ip].orEmpty(), remembered = book.find(ip, null)?.details)
             var after = change(before)
             if (foundBy != null) after = after.copy(foundBy = after.foundBy + foundBy)
             if (after.mac != before.mac) after = after.copy(vendor = after.mac?.let { vendors.lookup(it) }, remembered = book.find(ip, after.mac)?.details)
@@ -116,7 +132,7 @@ class LanScanner(
     }
 
     private fun setMac(ip: String, mac: String?) {
-        val clean = mac?.let { Mac.normalize(it) }?.takeIf { Mac.isUsable(it) && Ip.parseV4(ip)?.let { value -> value in target.subnet } == true } ?: return
+        val clean = mac?.let { Mac.normalize(it) }?.takeIf { Mac.isUsable(it) && Ip.parseV4(ip)?.let { value -> value in target } == true } ?: return
         update(ip) { it.copy(mac = clean) }
     }
 
@@ -125,7 +141,7 @@ class LanScanner(
         val neighbours = link.neighbours().filter { Mac.isUsable(it.mac) }
         for (neighbour in neighbours) {
             val value = Ip.parseV4(neighbour.ip) ?: continue
-            if (value !in target.subnet) continue
+            if (value !in target) continue
             if (neighbour.confirmed || devices.containsKey(neighbour.ip)) {
                 update(neighbour.ip, "ARP".takeIf { neighbour.confirmed })
                 setMac(neighbour.ip, neighbour.mac)
@@ -142,11 +158,19 @@ class LanScanner(
 
     /** Safe to call from any thread. The work never runs on the caller's: Android refuses network calls on its main thread. */
     suspend fun run(): List<LanDevice> = withContext(Dispatchers.IO) {
-        val hosts = target.subnet.hosts().toList()
+        val hosts = (target.subnet.hosts() + target.more.keys.asSequence().mapNotNull(Ip::parseV4)).distinct().toList()
         val self = target.self
         update(target.selfIp, "This device") { it.copy(apiName = self.name, apiMaker = self.maker, apiModel = self.modelCode, apiOs = self.os, product = models.lookup(self.modelCode), ipv6 = self.ipv6) }
         setMac(target.selfIp, self.mac)
         onProgress(LanProgress("Looking for devices", 0.02f))
+        if (target.isShared) {
+            sweep(hosts)
+            onProgress(LanProgress("Looking up their names", 0.7f))
+            identifyNew(identified).joinAll()
+            publish(force = true)
+            onProgress(LanProgress("Done", 1f))
+            return@withContext devices.values.sortedWith(compareBy(Ip.comparator) { it.ip })
+        }
 
         val listening = if (aggressive) 9000L else 6000L
         val alive = { isActive }
@@ -193,7 +217,7 @@ class LanScanner(
             target.gateway?.let { gateway ->
                 launch(io) {
                     for ((ip, mac) in Snmp.arpTable(gateway, binder = binder)) {
-                        if (Ip.parseV4(ip)?.let { it in target.subnet } == true) {
+                        if (Ip.parseV4(ip)?.let { it in target } == true) {
                             update(ip, "Router's ARP table")
                             setMac(ip, mac)
                         }
@@ -219,20 +243,21 @@ class LanScanner(
     private val probed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** The ports that every device was asked about. */
-    val checkedPorts: Set<Int> get() = PortCatalog.fingerprint.toSet()
+    val checkedPorts: Set<Int> get() = if (target.isShared) emptySet() else PortCatalog.fingerprint.toSet()
 
     private suspend fun sweep(hosts: List<Int>) = coroutineScope {
         val passes = if (aggressive) 3 else 2
         for (pass in 1..passes) {
             val missing = hosts.filter { devices[Ip.format(it)]?.rttMs == null }
             // Any datagram makes the kernel resolve the address, which shows devices that ignore every ping.
-            launch(io) { nudge(missing) }
+            if (!target.isShared) launch(io) { nudge(missing) }
             link.sweep(missing, if (aggressive) 1200 else 900) { address, rtt, ttl ->
                 update(Ip.format(address), "Ping") { it.copy(rttMs = minOf(rtt, it.rttMs ?: rtt), ttl = ttl ?: it.ttl) }
             }
             readNeighbours()
             onProgress(LanProgress("Looking for devices", 0.02f + 0.2f * pass / passes))
         }
+        if (target.isShared) return@coroutineScope
         val silent = hosts.filter { !devices.containsKey(Ip.format(it)) }
         val ports = if (aggressive) PortCatalog.discovery else PortCatalog.discovery.copyOf(4)
         val answered = ConcurrentHashMap.newKeySet<String>()
@@ -262,9 +287,13 @@ class LanScanner(
         }
     }
 
+    private suspend fun nameOf(ip: String): String? = reverseName(ip, target, binder)
+
     private fun kotlinx.coroutines.CoroutineScope.identifyNew(done: MutableSet<String>): List<Job> =
         devices.keys.filter { done.add(it) }.flatMap { ip ->
             buildList {
+                add(launch(io) { nameOf(ip)?.let { name -> update(ip) { it.copy(dnsName = name) } } })
+                if (target.isShared) return@buildList
                 add(launch(io) {
                     NetBios.query(ip, binder = binder)?.let { found ->
                         update(ip, "NetBIOS") { it.copy(netbios = found) }
@@ -272,11 +301,6 @@ class LanScanner(
                     }
                 })
                 add(launch(io) { Mdns.reverse(ip, binder = binder)?.let { name -> update(ip, "mDNS") { it.copy(mdnsName = name) } } })
-                add(launch(io) {
-                    val address = Ip.toInet(Ip.parseV4(ip) ?: return@launch)
-                    val servers = (listOfNotNull(target.gateway) + target.dnsServers.filter { Ip.parseV4(it) != null }).distinct().take(2)
-                    servers.firstNotNullOfOrNull { DnsClient.reverse(it, address, 1200, binder) }?.let { name -> update(ip) { it.copy(dnsName = name) } }
-                })
                 add(launch(io) { Smb.probe(ip, timeoutMs = 1500, binder = binder)?.let { info -> update(ip, "SMB") { it.copy(smb = info) } } })
                 if (aggressive) {
                     add(launch(io) { Snmp.system(ip, binder = binder)?.let { info -> update(ip, "SNMP") { it.copy(snmp = info) } } })

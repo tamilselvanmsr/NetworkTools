@@ -3,6 +3,7 @@ package io.github.tamilselvanmsr.networktools.ui.screens
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,11 +40,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.platform.PhoneServer
 import io.github.tamilselvanmsr.networktools.platform.ServerSettings
+import io.github.tamilselvanmsr.networktools.platform.adoptFolder
+import io.github.tamilselvanmsr.networktools.platform.newPassword
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Fingerprint
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
-import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
@@ -57,11 +58,9 @@ import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.breakable
 import io.github.tamilselvanmsr.networktools.ui.components.bytesText
-import io.github.tamilselvanmsr.networktools.ui.components.clock
 import io.github.tamilselvanmsr.networktools.ui.components.copyText
 import io.github.tamilselvanmsr.networktools.ui.components.rememberRights
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
-import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -98,7 +97,7 @@ class FtpServerModel(application: Application) : ToolModel(application) {
         drafts.trySend(next)
     }
 
-    fun adopt(folder: Uri) = change { it.copy(folder = server.adopt(folder)) }
+    fun adopt(folder: Uri) = change { it.copy(folder = getApplication<Application>().adoptFolder(folder)) }
 
     fun checkRights() {
         mayUseEverything = server.mayUseEverything
@@ -115,7 +114,7 @@ class FtpServerModel(application: Application) : ToolModel(application) {
 
     suspend fun watch() {
         while (true) {
-            addresses = withContext(Dispatchers.IO) { server.addresses() }
+            addresses = withContext(Dispatchers.IO) { services.remotes.addresses.list() }
             counts = Triple(server.clients, server.sent, server.received)
             delay(1500)
         }
@@ -197,7 +196,7 @@ fun FtpServerScreen(onBack: () -> Unit, model: FtpServerModel = viewModel()) {
                     PlainField(settings.user, { text -> model.change { it.copy(user = text.filterNot(Char::isWhitespace).take(40)) } }, "User", enabled = !state.isOn)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PlainField(settings.password, { text -> model.change { it.copy(password = text.take(60)) } }, "Password", Modifier.weight(1f), enabled = !state.isOn)
-                        OutlinedButton(onClick = { model.change { it.copy(password = model.server.newPassword()) } }, enabled = !state.isOn, shape = MaterialTheme.shapes.medium) { Text("New") }
+                        OutlinedButton(onClick = { model.change { it.copy(password = newPassword()) } }, enabled = !state.isOn, shape = MaterialTheme.shapes.medium) { Text("New") }
                     }
                     PlainField(if (settings.port == 0) "" else "${settings.port}", { text -> model.change { it.copy(port = text.filter(Char::isDigit).take(5).toIntOrNull() ?: 0) } }, "Port", keyboard = KeyboardType.Number, enabled = !state.isOn, note = if (settings.port in 1024..65535) "" else "Android allows 1024 to 65535", isWrong = settings.port !in 1024..65535)
                     Toggle("Allow changes", if (settings.canWrite) "Others can add, change and delete files" else "Others can only look and fetch", settings.canWrite, enabled = !state.isOn) { value -> model.change { it.copy(canWrite = value) } }
@@ -209,15 +208,7 @@ fun FtpServerScreen(onBack: () -> Unit, model: FtpServerModel = viewModel()) {
         if (events.isNotEmpty()) {
             item(key = "log") { SectionTitle("What happened") }
             itemsIndexed(events) { index, event ->
-                ListRow(index == 0, index == events.lastIndex, isDense = true) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(clock(event.time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Label(event.client, if (event.isProblem) Tint.RED else Tint.SLATE)
-                        }
-                        Text(event.text, style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
+                ListRow(index == 0, index == events.lastIndex, isDense = true) { EventRow(event) }
             }
         }
     }

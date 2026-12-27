@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -38,6 +40,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -172,12 +175,12 @@ fun TerminalScreen(argument: String, onBack: () -> Unit, /** Opens a page in pla
                     title = {
                         Column {
                             Text(session.remote.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(statusText(state, session.remote), style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (session.isLocal) "With the rights of this app" else statusText(state, session.remote), style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     },
                     navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back, the terminal stays open") } },
                     actions = {
-                        IconButton(onClick = { chosen = model.hub.openTerminal(session.remote).id }) { Icon(Icons.Rounded.Add, contentDescription = "Another terminal on this server") }
+                        IconButton(onClick = { chosen = model.hub.openTerminal(session.remote).id }) { Icon(Icons.Rounded.Add, contentDescription = if (session.isLocal) "Another local terminal" else "Another terminal on this server") }
                         IconButton(onClick = { close() }) { Icon(Icons.Rounded.Close, contentDescription = "Close this terminal") }
                         Box {
                             IconButton(onClick = { isMenuOpen = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More") }
@@ -198,7 +201,7 @@ fun TerminalScreen(argument: String, onBack: () -> Unit, /** Opens a page in pla
                                     synchronized(session.terminal) { session.terminal.tidy() }
                                     view?.invalidate()
                                 }
-                                entry("Connect again", session::connect)
+                                entry(if (session.isLocal) "Start again" else "Connect again", session::connect)
                             }
                         }
                     },
@@ -261,8 +264,8 @@ private fun Overlay(state: LinkState, session: TerminalSession, onEdit: () -> Un
             Column(Modifier.clip(MaterialTheme.shapes.medium).background(keyColor).padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(message, color = ink, style = MaterialTheme.typography.bodyMedium)
                 Row {
-                    TextButton(onClick = session::connect) { Text("Connect again", color = Color(0xFF79B8FF)) }
-                    if (state is LinkState.Failed) TextButton(onClick = onEdit) { Text("Edit server", color = Color(0xFF79B8FF)) }
+                    TextButton(onClick = session::connect) { Text(if (session.isLocal) "Start again" else "Connect again", color = Color(0xFF79B8FF)) }
+                    if (state is LinkState.Failed && !session.isLocal) TextButton(onClick = onEdit) { Text("Edit server", color = Color(0xFF79B8FF)) }
                     TextButton(onClick = onClose) { Text("Close", color = Color(0xFF79B8FF)) }
                 }
             }

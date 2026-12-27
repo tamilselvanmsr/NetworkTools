@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
@@ -88,9 +89,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.remote.AskPerson
 import io.github.tamilselvanmsr.networktools.core.remote.FileSpace
 import io.github.tamilselvanmsr.networktools.core.remote.Paths
-import io.github.tamilselvanmsr.networktools.core.remote.RemoteFile
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
+import io.github.tamilselvanmsr.networktools.core.remote.RemoteFile
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
+import io.github.tamilselvanmsr.networktools.core.remote.SharesHidden
 import io.github.tamilselvanmsr.networktools.platform.FileLink
 import io.github.tamilselvanmsr.networktools.platform.LinkState
 import io.github.tamilselvanmsr.networktools.platform.Question
@@ -104,10 +106,12 @@ import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
 import io.github.tamilselvanmsr.networktools.ui.components.Fact
+import io.github.tamilselvanmsr.networktools.ui.components.HostField
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.LinkDialogs
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
+import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PlainField
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
@@ -117,6 +121,9 @@ import io.github.tamilselvanmsr.networktools.ui.components.copyText
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.dateTime
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
+import io.github.tamilselvanmsr.networktools.ui.components.leftText
+import io.github.tamilselvanmsr.networktools.ui.components.partOf
+import io.github.tamilselvanmsr.networktools.ui.components.progressText
 import io.github.tamilselvanmsr.networktools.ui.components.rememberRights
 import java.io.File
 import java.io.IOException
@@ -148,12 +155,19 @@ class FilesModel(application: Application) : ToolModel(application) {
     var path by mutableStateOf("/")
         private set
     private var start = "/"
+
+    /** Where to begin, when that is not where the server is set to begin. */
+    private var wanted = ""
     private var content by mutableStateOf<List<RemoteFile>?>(null)
     var isLoading by mutableStateOf(false)
         private set
 
     /** Why the folder cannot be shown. */
     var problem by mutableStateOf("")
+        private set
+
+    /** Whether the server only opens shared folders to those who know their names. */
+    var hidesShares by mutableStateOf(false)
         private set
 
     /** Why something that somebody wanted did not work. */
@@ -194,14 +208,17 @@ class FilesModel(application: Application) : ToolModel(application) {
 
     /** The names of the shared folders cannot be changed from here. */
     val canChange: Boolean get() = !(remote?.kind == RemoteKind.SMB && path == "/")
-    val isAtStart: Boolean get() = path == start || path == "/"
+
+    /** Where going back leaves the server. From a shared folder of SMB, it leads to the others first. */
+    val isAtStart: Boolean get() = path == "/" || path == start && remote?.kind != RemoteKind.SMB
 
     /** Every visit has a login of its own. */
     fun visit(entry: Entry) {
         if (entry.id == shownEntry) return
         leave()
         shownEntry = entry.id
-        id = entry.argument
+        id = entry.argument.substringBefore(' ')
+        wanted = entry.argument.substringAfter(' ', "")
         connect()
     }
 
@@ -225,7 +242,7 @@ class FilesModel(application: Application) : ToolModel(application) {
                     else -> if (server.path.isBlank()) made.space.home else Paths.resolve(made.space.home, server.path)
                 }.let { Paths.resolve("/", it) }
                 state.value = LinkState.Ready("")
-                go(start)
+                go(wanted.ifEmpty { start })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -246,6 +263,7 @@ class FilesModel(application: Application) : ToolModel(application) {
         start = "/"
         content = null
         problem = ""
+        hidesShares = false
         work = ""
         marked = emptySet()
         clash = null
@@ -281,6 +299,7 @@ class FilesModel(application: Application) : ToolModel(application) {
         path = folder
         content = seen[folder]
         problem = ""
+        hidesShares = false
         isLoading = true
         loading?.cancel()
         loading = viewModelScope.launch {
@@ -292,6 +311,7 @@ class FilesModel(application: Application) : ToolModel(application) {
             } catch (error: Exception) {
                 content = null
                 problem = error.friendly()
+                hidesShares = error is SharesHidden
             }
             isLoading = false
         }
@@ -382,9 +402,10 @@ class FilesModel(application: Application) : ToolModel(application) {
         files.forEach { remove(it, 0) }
     }
 
-    fun download(files: List<RemoteFile>) {
+    /** @param into a folder that somebody has picked, "" for the usual one */
+    fun download(files: List<RemoteFile>, into: String) {
         val current = link ?: return
-        files.forEach { hub.download(current, it) }
+        files.forEach { hub.download(current, it, into) }
         unmark()
     }
 
@@ -468,12 +489,20 @@ fun FilesScreen(entry: Entry, onBack: () -> Unit, open: Open, /** Opens a page i
     var renamed by remember { mutableStateOf<RemoteFile?>(null) }
     var doomed by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
     var isNaming by remember { mutableStateOf(false) }
+
+    /** What waits for an answer to where it should go. */
+    var wanted by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
     val remote = model.remote
     val isReady = state is LinkState.Ready
     val marked = model.marked
     fun leave() {
         model.leave()
         onBack()
+    }
+
+    fun download(files: List<RemoteFile>) = rights {
+        val place = model.hub.downloadPlace.value
+        if (place.asks || !model.hub.storage.isUsable(place.folder)) wanted = files else model.download(files, place.folder)
     }
 
     fun back() = if (marked.isNotEmpty()) model.unmark() else if (isReady && !model.isAtStart) model.up() else leave()
@@ -483,7 +512,7 @@ fun FilesScreen(entry: Entry, onBack: () -> Unit, open: Open, /** Opens a page i
         if (marked.isNotEmpty()) "${marked.size} selected" else remote?.title.orEmpty(), { back() },
         actions = {
             if (marked.isNotEmpty()) {
-                IconButton(onClick = { rights { model.download(model.chosen) } }) { Icon(Icons.Rounded.Download, contentDescription = "Download") }
+                IconButton(onClick = { download(model.chosen) }) { Icon(Icons.Rounded.Download, contentDescription = "Download") }
                 if (model.canChange) IconButton(onClick = { doomed = model.chosen }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                 IconButton(onClick = model::unmark) { Icon(Icons.Rounded.Close, contentDescription = "Clear the selection") }
             } else if (isReady) {
@@ -525,7 +554,8 @@ fun FilesScreen(entry: Entry, onBack: () -> Unit, open: Open, /** Opens a page i
                 TextButton(onClick = model::stopWork) { Text("Stop") }
             }
         }
-        if (model.problem.isNotEmpty()) item(key = "problem") { Notice(model.problem, Tone.WARNING, action = "Try again", onAction = model::refresh) }
+        if (model.hidesShares) item(key = "shares") { ShareField(model.problem, model::refresh) { model.go("/$it") } }
+        else if (model.problem.isNotEmpty()) item(key = "problem") { Notice(model.problem, Tone.WARNING, action = "Try again", onAction = model::refresh) }
         val files = model.files
         if (files == null) {
             if (model.isLoading) item(key = "loading") { Box(Modifier.fillMaxWidth().padding(vertical = 60.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
@@ -546,8 +576,9 @@ fun FilesScreen(entry: Entry, onBack: () -> Unit, open: Open, /** Opens a page i
     shown?.let { file ->
         FileSheet(file, model.canChange, { shown = null }, onOpen = {
             if (file.isFolder) model.go(file.path) else rights { model.fetch(file) { target -> if (!context.begin(model.hub.storage.view(model.hub.storage.shareable(target), file.name))) model.failure = "$NOBODY You can still download it." } }
-        }, onDownload = { rights { model.download(listOf(file)) } }, onShare = { rights { model.fetch(file) { target -> context.begin(model.hub.storage.share(model.hub.storage.shareable(target), file.name)) } } }, onRename = { renamed = file }, onDelete = { doomed = listOf(file) })
+        }, onDownload = { download(listOf(file)) }, onShare = { rights { model.fetch(file) { target -> context.begin(model.hub.storage.share(model.hub.storage.shareable(target), file.name)) } } }, onRename = { renamed = file }, onDelete = { doomed = listOf(file) })
     }
+    wanted.takeIf { it.isNotEmpty() }?.let { files -> PlaceDialog(model.hub, if (files.size == 1) files[0].name else "${files.size} items", { wanted = emptyList() }) { model.download(files, it) } }
     if (isNaming) NameDialog("New folder", "", "Create", { isNaming = false }) { model.makeFolder(it) }
     renamed?.let { file -> NameDialog("Rename", file.name, "Rename", { renamed = null }) { if (it != file.name) model.rename(file, it) } }
     if (doomed.isNotEmpty()) AlertDialog(
@@ -675,10 +706,28 @@ private fun FileSheet(file: RemoteFile, canChange: Boolean, onClose: () -> Unit,
     }
 }
 
+/** Some servers keep the names of their shared folders to themselves. */
 @Composable
-private fun NameDialog(title: String, first: String, action: String, onClose: () -> Unit, onDone: (String) -> Unit) {
+private fun ShareField(reason: String, onRetry: () -> Unit, onOpen: (String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val clean = name.trim().trim('/', '\\')
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("$reason If you know the name of one, you can open it.", style = MaterialTheme.typography.bodyMedium)
+            HostField(name, { name = it }, "Shared folder, such as Public", keyboard = KeyboardType.Text) { if (Paths.isName(clean)) onOpen(clean) }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { onOpen(clean) }, enabled = Paths.isName(clean), shape = MaterialTheme.shapes.medium) { Text("Open") }
+                OutlinedButton(onClick = onRetry, shape = MaterialTheme.shapes.medium) { Text("Try again") }
+            }
+        }
+    }
+}
+
+/** @param takesAll whether this is no file, so that every name will do */
+@Composable
+fun NameDialog(title: String, first: String, action: String, onClose: () -> Unit, takesAll: Boolean = false, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(first) }
-    val isFine = Paths.isName(name.trim())
+    val isFine = if (takesAll) name.isNotBlank() else Paths.isName(name.trim())
     AlertDialog(
         onDismissRequest = onClose, title = { Text(title) },
         text = { PlainField(name, { name = it }, "Name", note = if (name.isNotBlank() && !isFine) "A name cannot contain / or \\" else "", isWrong = name.isNotBlank() && !isFine) },
@@ -692,6 +741,16 @@ private fun NameDialog(title: String, first: String, action: String, onClose: ()
     )
 }
 
+/** "12.3 MB of 80 MB  ·  5.2 MB/s  ·  13 s left". */
+private fun Transfer.pace(): String = listOfNotNull(
+    if (total == null) bytesText(done) else bytesText(total).let { all -> bytesText(done).let { if (it.substringAfter(' ') == all.substringAfter(' ')) it.substringBefore(' ') else it } + " of $all" },
+    allFiles?.let { "$files of ${count(it, "file")}" },
+    byteRateText(speed),
+    left?.let(::leftText),
+).joinToString("  ·  ")
+
+private val Transfer.verb get() = if (isUpload) "Uploading" else "Downloading"
+
 /** What is on its way, at the bottom of the page. Tap it for the whole list. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -700,25 +759,32 @@ private fun TransferBar(transfers: List<Transfer>, hub: RemoteHub) {
     if (transfers.isEmpty()) return
     val active = transfers.filter { it.isActive }
     val failed = transfers.count { it.state == TransferState.FAILED }
+    // The oldest one is the one that is moving.
+    val first = active.lastOrNull()
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show all transfers") { isOpen = true }.navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                val first = active.lastOrNull()
-                Text(
-                    if (first == null) (if (failed > 0) "${count(failed, "transfer")} failed" else "${count(transfers.count { it.state == TransferState.DONE }, "transfer")} done") else (if (first.isUpload) "Sending " else "Fetching ") + first.name + if (active.size > 1) " and ${active.size - 1} more" else "",
-                    style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (first != null) Progress(first)
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show all transfers") { isOpen = true }.navigationBarsPadding().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (first != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("${first.verb} " + if (active.size == 1) first.name else count(active.size, "item"), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        partOf(active)?.let { Text("${(it * 100).toInt()}%", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")) }
+                    }
+                    Progress(partOf(active))
+                    Text(if (active.size == 1) (if (first.state == TransferState.WAITING) "Waiting" else first.pace()) else progressText(active).ifEmpty { "Starting" }, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else {
+                    val last = transfers.first()
+                    Text(if (failed > 0) "${count(failed, "transfer")} failed" else if (transfers.size == 1) last.name else "${count(transfers.size, "transfer")} done", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (failed > 0) "Tap to see why" else last.outcome(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            if (active.isEmpty()) IconButton(onClick = hub::clearFinished) { Icon(Icons.Rounded.Close, contentDescription = "Clear the list") } else Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, Modifier.padding(12.dp))
+            if (first == null) IconButton(onClick = hub::clearFinished) { Icon(Icons.Rounded.Close, contentDescription = "Clear the list") }
+            else if (active.size == 1) IconButton(onClick = { hub.stop(first.id) }) { Icon(Icons.Rounded.Close, contentDescription = "Stop ${first.name}") }
+            else Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = null, Modifier.padding(12.dp))
         }
     }
     if (isOpen) ModalBottomSheet(onDismissRequest = { isOpen = false }, containerColor = MaterialTheme.colorScheme.background) {
         Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Transfers", style = MaterialTheme.typography.titleMedium)
-                Text("Downloads are in Download/Network Tools", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text("Transfers", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = {
                 hub.clearFinished()
                 if (active.isEmpty()) isOpen = false
@@ -728,13 +794,22 @@ private fun TransferBar(transfers: List<Transfer>, hub: RemoteHub) {
     }
 }
 
+/** @param part from 0 to 1, or null while nobody knows */
 @Composable
-private fun Progress(transfer: Transfer) {
-    val total = transfer.total?.takeIf { it > 0 }
-    if (total != null) LinearProgressIndicator(progress = { (transfer.done.toFloat() / total).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
+private fun Progress(part: Float?) {
+    if (part != null) LinearProgressIndicator(progress = { part }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {}) else LinearProgressIndicator(Modifier.fillMaxWidth())
 }
 
 fun LazyListScope.transferItems(transfers: List<Transfer>, hub: RemoteHub) = itemsIndexed(transfers, key = { _, transfer -> "transfer-${transfer.id}" }) { index, transfer -> ListRow(index == 0, index == transfers.lastIndex) { TransferRow(transfer, hub) } }
+
+/** What has become of it. */
+private fun Transfer.outcome(): String = when (state) {
+    TransferState.WAITING -> "Waiting"
+    TransferState.RUNNING -> pace()
+    TransferState.DONE -> listOf(if (isUpload) "Sent to $server" else if (target.isEmpty()) "Opened from $server" else "Saved in $target", bytesText(done), if (files > 1) count(files, "file") else "").filter { it.isNotEmpty() }.joinToString("  ·  ")
+    TransferState.FAILED -> error
+    TransferState.STOPPED -> "Stopped"
+}
 
 @Composable
 private fun TransferRow(transfer: Transfer, hub: RemoteHub) {
@@ -743,18 +818,13 @@ private fun TransferRow(transfer: Transfer, hub: RemoteHub) {
     val place = transfer.place?.takeIf { transfer.state == TransferState.DONE }
     Row(Modifier.fillMaxWidth().clickable(enabled = place != null, onClickLabel = "Open") { place?.let { if (!context.begin(hub.storage.view(it, transfer.name))) isStuck = true } }.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (transfer.isUpload) Icons.Rounded.Upload else Icons.Rounded.Download, contentDescription = if (transfer.isUpload) "Upload" else "Download", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(transfer.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val amount = bytesText(transfer.done) + if (transfer.isActive && transfer.total != null) " of ${bytesText(transfer.total)}" else ""
-            val text = when (transfer.state) {
-                TransferState.WAITING -> "Waiting"
-                TransferState.RUNNING -> "$amount  ·  ${byteRateText(transfer.speed)}" + if (transfer.files > 0) "  ·  ${count(transfer.files, "file")}" else ""
-                TransferState.DONE -> listOf(if (transfer.isUpload) "Sent to ${transfer.server}" else "From ${transfer.server}", amount, if (transfer.files > 1) count(transfer.files, "file") else "").filter { it.isNotEmpty() }.joinToString("  ·  ")
-                TransferState.FAILED -> transfer.error
-                TransferState.STOPPED -> "Stopped"
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(transfer.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (transfer.isActive) transfer.part?.let { Text("${(it * 100).toInt()}%", style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")) }
             }
-            Text(if (isStuck) NOBODY else text, style = MaterialTheme.typography.bodySmall, color = if (transfer.state == TransferState.FAILED || isStuck) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-            if (transfer.isActive) Progress(transfer)
+            if (transfer.isActive) Progress(transfer.part)
+            Text(if (isStuck) NOBODY else transfer.outcome(), style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"), color = if (transfer.state == TransferState.FAILED || isStuck) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (transfer.isActive) IconButton(onClick = { hub.stop(transfer.id) }) { Icon(Icons.Rounded.Close, contentDescription = "Stop") }
         else if (place != null) IconButton(onClick = { context.begin(hub.storage.share(place, transfer.name)) }) { Icon(Icons.Rounded.Share, contentDescription = "Share") }

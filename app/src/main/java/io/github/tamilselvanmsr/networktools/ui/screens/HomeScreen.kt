@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -38,11 +40,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,15 +80,16 @@ import io.github.tamilselvanmsr.networktools.ui.signalPercent
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import kotlinx.coroutines.launch
 
-private enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), TOOLS("Tools", Icons.Rounded.Apps) }
+enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), SERVERS("Servers", Icons.Rounded.Storage), TOOLS("Tools", Icons.Rounded.Apps) }
 
 @Composable
-fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel) {
-    var tab by rememberSaveable { mutableStateOf(HomeTab.OVERVIEW) }
+fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel, tab: HomeTab, onTab: (HomeTab) -> Unit) {
+    // Back leads to the first page before it leaves the app.
+    BackHandler(enabled = tab != HomeTab.OVERVIEW) { onTab(HomeTab.OVERVIEW) }
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-                HomeTab.entries.forEach { item -> NavigationBarItem(selected = tab == item, onClick = { tab = item }, icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.title) }) }
+                HomeTab.entries.forEach { item -> NavigationBarItem(selected = tab == item, onClick = { onTab(item) }, icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.title) }) }
             }
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -96,6 +99,7 @@ fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel) {
         Box(Modifier.fillMaxSize().padding(padding).padding(top = insets.calculateTopPadding()), contentAlignment = Alignment.TopCenter) {
             when (tab) {
                 HomeTab.OVERVIEW -> OverviewPage(open, overview, lan)
+                HomeTab.SERVERS -> ServersPage(open, lan)
                 HomeTab.TOOLS -> ToolsPage(open)
             }
         }
@@ -121,7 +125,7 @@ private fun OverviewList(open: Open, overview: OverviewModel, lan: LanModel) {
         }
         if (overview.connection.kind != LinkKind.NONE) item { ServicesPanel(overview.health) }
         val wifi = overview.connection.wifi
-        val subnet = lan.subnet
+        val subnet = lan.subnet.takeIf { lan.chosen?.isShared != true }
         if (wifi != null || subnet != null) item {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (wifi != null) {
@@ -252,13 +256,17 @@ private fun ToolsPage(open: Open) {
 }
 
 @Composable
-private fun ToolCard(tool: Tool, onClick: () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClick = onClick)) {
+private fun ToolCard(tool: Tool, onClick: () -> Unit) = ActionCard(tool.icon, tool.title, tool.summary, onClick = onClick)
+
+/** @param isOn whether something is going on behind it */
+@Composable
+fun ActionCard(icon: ImageVector, title: String, summary: String, modifier: Modifier = Modifier, isOn: Boolean = false, onClick: () -> Unit) {
+    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(onClick = onClick)) {
         Column(Modifier.heightIn(min = 120.dp).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            IconTile(tool.icon)
+            IconTile(icon, active = isOn)
             Column(Modifier.padding(top = 12.dp)) {
-                Text(tool.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tool.summary, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(summary, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

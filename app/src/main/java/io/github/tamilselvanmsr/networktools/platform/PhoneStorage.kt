@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.platform
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.system.Os
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import io.github.tamilselvanmsr.networktools.core.remote.Paths
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteFile
 import io.github.tamilselvanmsr.networktools.core.remote.SharedFiles
@@ -25,6 +27,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where downloads go and uploads come from. */
 class PhoneStorage(private val context: Context) {
@@ -40,11 +43,45 @@ class PhoneStorage(private val context: Context) {
     /** Characters that a phone's storage does not take. */
     private fun clean(name: String): String = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimEnd('.').ifEmpty { "file" }.take(200)
 
-    /** Creates a file in the folder for downloads, with a number behind the name if there is one already. @param folder below it, "" for none */
-    fun create(name: String, folder: String): Target {
-        val place = (listOf(FOLDER) + folder.split('/').filter { it.isNotEmpty() && it != "." && it != ".." }.map(::clean)).joinToString("/")
+    /**
+     * Creates a file, with a number behind the name if there is one already.
+     *
+     * @param folder below the place, "" for none
+     * @param into a folder that somebody has picked, "" for the usual one
+     */
+    fun create(name: String, folder: String, into: String): Target {
+        val parts = folder.split('/').filter { it.isNotEmpty() && it != "." && it != ".." }.map(::clean)
+        if (into.isNotEmpty()) return createPicked(clean(name), parts, into)
+        val place = (listOf(FOLDER) + parts).joinToString("/")
         return if (Build.VERSION.SDK_INT >= 29) createShared(clean(name), place) else createPlain(clean(name), place)
     }
+
+    @Volatile
+    private var lastPicked: Pair<String, PickedFiles>? = null
+
+    private fun createPicked(name: String, parts: List<String>, into: String): Target {
+        val files = lastPicked?.takeIf { it.first == into }?.second ?: PickedFiles(context, into.toUri()).also { lastPicked = into to it }
+        var place = "/"
+        for (part in parts) {
+            place = Paths.join(place, part)
+            if (files.find(place) == null) files.makeFolder(place)
+        }
+        // Android adds the number itself.
+        val address = files.add(Paths.join(place, name), typeOf(name))
+        return object : Target {
+            override val stream: OutputStream = resolver.openOutputStream(address, "w") ?: throw IOException("The phone does not let this app store the file")
+            override fun finish(modified: Long?): Uri = address
+            override fun discard() {
+                runCatching { DocumentsContract.deleteDocument(resolver, address) }
+            }
+        }
+    }
+
+    /** What to call the place where downloads go. */
+    fun nameOf(into: String): String = if (into.isEmpty()) "Download/$FOLDER" else nameOfFolder(into)
+
+    /** Whether files can still be stored in a folder that was picked before. */
+    fun isUsable(into: String): Boolean = into.isEmpty() || resolver.persistedUriPermissions.any { it.isWritePermission && it.uri.toString() == into }
 
     @RequiresApi(29)
     private fun createShared(name: String, place: String): Target {
@@ -109,6 +146,21 @@ class PhoneStorage(private val context: Context) {
 
     fun open(source: Uri): InputStream = resolver.openInputStream(source) ?: throw IOException("That file cannot be read")
 
+    /** A small file as text. Larger ones are not what somebody has meant to pick. */
+    fun readText(source: Uri): String = open(source).use { input ->
+        val bytes = ByteArray(MOST_TEXT)
+        var length = 0
+        while (length < bytes.size) input.read(bytes, length, bytes.size - length).let { if (it < 0) return@use String(bytes, 0, length) else length += it }
+        ""
+    }
+
+    fun writeText(target: Uri, text: String) = (resolver.openOutputStream(target, "wt") ?: throw IOException("The phone does not let this app store the file")).use { it.write(text.toByteArray()) }
+
+    /** Private keys that were handed to another app do not stay behind. */
+    fun forgetKeys() {
+        for (folder in corner.listFiles().orEmpty()) if (folder.list().orEmpty().any { it.startsWith("id_") }) folder.deleteRecursively()
+    }
+
     /** Name and size of a file that somebody has picked. */
     fun describe(source: Uri): Pair<String, Long?> {
         val found = runCatching {
@@ -119,8 +171,18 @@ class PhoneStorage(private val context: Context) {
 
     companion object {
         const val FOLDER = "Network Tools"
+        private const val MOST_TEXT = 64 * 1024
     }
 }
+
+/** Keeps the right to use a picked folder after a restart. */
+fun Context.adoptFolder(folder: Uri): String {
+    val rights = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+    runCatching { contentResolver.takePersistableUriPermission(folder, rights) }.onFailure { runCatching { contentResolver.takePersistableUriPermission(folder, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+    return folder.toString()
+}
+
+fun nameOfFolder(folder: String): String = runCatching { DocumentsContract.getTreeDocumentId(folder.toUri()) }.getOrDefault("").let { id -> id.substringAfter(':').ifEmpty { if (id.startsWith("primary")) "The phone's storage" else "Memory card" } }
 
 /** A folder that somebody has picked with Android's own file chooser, for others to use. */
 class PickedFiles(context: Context, private val tree: Uri) : SharedFiles {
@@ -216,6 +278,9 @@ class PickedFiles(context: Context, private val tree: Uri) : SharedFiles {
             }
         }
     }
+
+    /** @return where the new file is. Its name may have been changed, if there was one already. */
+    fun add(path: String, type: String): Uri = guarded { create(path, type) }
 
     private fun create(path: String, type: String): Uri {
         val made = DocumentsContract.createDocument(resolver, need(Paths.parent(path)), type, Paths.name(path)) ?: throw IOException("The phone does not allow that")
