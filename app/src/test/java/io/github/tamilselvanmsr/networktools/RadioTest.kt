@@ -2,8 +2,10 @@ package io.github.tamilselvanmsr.networktools
 
 import io.github.tamilselvanmsr.networktools.core.cell.CellBands
 import io.github.tamilselvanmsr.networktools.core.cell.CellRole
+import io.github.tamilselvanmsr.networktools.core.cell.Grade
 import io.github.tamilselvanmsr.networktools.core.cell.MobileCountries
 import io.github.tamilselvanmsr.networktools.core.cell.Radio
+import io.github.tamilselvanmsr.networktools.core.cell.Terms
 import io.github.tamilselvanmsr.networktools.core.cell.Tower
 import io.github.tamilselvanmsr.networktools.core.cell.TowerFacts
 import io.github.tamilselvanmsr.networktools.core.cell.TowerLocator
@@ -19,6 +21,7 @@ import io.github.tamilselvanmsr.networktools.core.wifi.WifiNetwork
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiSecurity
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiSpeed
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -228,7 +231,36 @@ class RadioTest {
         assertEquals("About 899 m", facts["To the mast"])
         assertEquals("5G n78 · gNodeB 1193046/1929 · PCI 500", TowerFacts.brief(tower))
         val neighbour = TowerFacts.of(Tower(Radio.LTE, false, physicalId = 7, arfcn = 1300, dbm = -101))
-        assertEquals(listOf("Identity", "Frequency", "Signal"), neighbour.map { it.title })
+        assertEquals("What matters to people comes first", listOf("Signal", "Frequency", "Identity"), neighbour.map { it.title })
+        assertEquals("-88 dBm · Good", facts["Strength"])
+        assertEquals("64%", facts["Signal in percent"])
+        assertEquals("1.6 pW", facts["Received power"])
+        assertEquals("-102 dBm", facts["Noise and interference"])
+        assertEquals("Speed, over shorter distances", facts["Good at"])
+        // Whatever is shown can be asked about.
+        val unexplained = (TowerFacts.of(tower) + neighbour + TowerFacts.of(Tower(Radio.GSM, true, cellId = 77, areaCode = 5, physicalId = 9, arfcn = 1, dbm = -70)) + TowerFacts.of(Tower(Radio.WCDMA, true, cellId = 77, areaCode = 5, physicalId = 9, arfcn = 3012, dbm = -70, ecNo = -8))).flatMap { it.facts }.map { it.first }.filter { Terms.of(it) == null }
+        assertEquals(emptyList<String>(), unexplained.distinct())
+    }
+
+    @Test
+    fun `says whether a reading is good`() {
+        assertEquals(listOf(Grade.POOR, Grade.FAIR, Grade.GOOD, Grade.BEST), listOf(-115, -105, -95, -80).map { Terms.strengthOf(Radio.LTE).gradeOf(it.toDouble()) })
+        assertEquals("Older networks are measured over a wider channel, so their numbers are higher", Grade.FAIR, Terms.strengthOf(Radio.GSM).gradeOf(-95.0))
+        assertEquals(0.0 to 1.0, Terms.strengthOf(Radio.NR).run { part(-200.0) to part(0.0) })
+        assertEquals("-85 dBm and more", Terms.strengthOf(Radio.LTE).steps.first().second)
+        assertEquals("below -110 dBm", Terms.strengthOf(Radio.LTE).steps.last().second)
+        assertEquals(listOf(0, 100), listOf(-140, -44).map { Terms.percent(Tower(Radio.LTE, true, dbm = it)) })
+        assertEquals("1.0 pW", Terms.watts(-90))
+        assertEquals("10.0 nW", Terms.watts(-50))
+        assertEquals("An empty 4G cell and a full one", listOf(0, 100), listOf(Terms.load(-3), Terms.load(-11)))
+        assertEquals(-95.0, Terms.numberIn("−95 dBm · Good")!!, 0.0)
+        assertNull(Terms.numberIn("B3"))
+        // 20 MHz of 4G with a very clear signal, and with a poor one.
+        val clear = Tower(Radio.LTE, true, arfcn = 1300, bandwidthKhz = 20_000, dbm = -70, sinr = 25)
+        assertEquals(195.5, Terms.fastest(clear)!!, 0.1)
+        assertTrue(Terms.likely(clear)!! in 100.0..195.5)
+        assertTrue(Terms.likely(clear.copy(sinr = -2))!! < 15)
+        assertNull("Nothing is made up without a bandwidth", Terms.likely(clear.copy(bandwidthKhz = null)))
     }
 
     @Test

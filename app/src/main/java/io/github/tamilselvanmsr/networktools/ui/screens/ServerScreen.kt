@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.remote.AddressHint
 import io.github.tamilselvanmsr.networktools.core.remote.AddressHints
 import io.github.tamilselvanmsr.networktools.core.remote.KeyFile
@@ -113,12 +114,12 @@ class ServerModel(application: Application) : ToolModel(application) {
         val value = argument.substringAfter(' ')
         fault = ""
         if (argument.startsWith("edit ")) {
-            viewModelScope.launch { hub.book.find(value)?.let { fill(it, isKnown = true) } }
+            viewModelScope.launch(Problems.handler) { hub.book.find(value)?.let { fill(it, isKnown = true) } }
         } else {
             fill(Remote.parse(value, RemoteKind.SSH)?.takeIf { value.contains("://") } ?: Remote("", RemoteKind.entries.firstOrNull { it.name == value } ?: RemoteKind.SMB, ""), isKnown = false)
         }
         val mine = id
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.keys.load()
             usual = hub.book.usualLogin()
             // Whoever has begun to type in the meantime goes first.
@@ -190,7 +191,7 @@ class ServerModel(application: Application) : ToolModel(application) {
     }
 
     fun importKey(source: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             val (name, text) = withContext(Dispatchers.IO) { hub.storage.describe(source).first to runCatching { hub.storage.readText(source) }.getOrDefault("") }
             fault = ""
             useKey(text.ifEmpty { "nothing" })
@@ -207,7 +208,7 @@ class ServerModel(application: Application) : ToolModel(application) {
 
     fun makeUsual() {
         usual = user.trim() to password
-        viewModelScope.launch { hub.book.setUsualLogin(user.trim(), password) }
+        viewModelScope.launch(Problems.handler) { hub.book.setUsualLogin(user.trim(), password) }
     }
 
     fun hints(typed: String, nearby: List<NearbyServer>, devices: List<LanEntry>): List<AddressHint> =
@@ -242,7 +243,7 @@ class ServerModel(application: Application) : ToolModel(application) {
     fun keep(then: (Remote) -> Unit) {
         val remote = read() ?: return
         services.store.remember("remote", remote.host)
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             if (isKept) hub.book.save(remote) else hub.book.keepForNow(remote)
             then(remote)
         }

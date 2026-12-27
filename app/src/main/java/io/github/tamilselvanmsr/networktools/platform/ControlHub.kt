@@ -2,6 +2,8 @@ package io.github.tamilselvanmsr.networktools.platform
 
 import android.content.Context
 import android.os.Build
+import android.os.SystemClock
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.AirLine
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beam
@@ -44,6 +46,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -83,7 +86,10 @@ class ControlBook(context: Context, private val store: Store) {
         saved.value = next
     }
 
-    suspend fun find(id: String): Appliance? = load().firstOrNull { it.id == id } ?: passing[id]
+    /** Where else to look for a device, such as among those that a notification has told about. */
+    var others: (String) -> Appliance? = { null }
+
+    suspend fun find(id: String): Appliance? = load().firstOrNull { it.id == id } ?: passing[id] ?: others(id)
     fun isSaved(id: String): Boolean = saved.value.orEmpty().any { it.id == id }
 
     /** Remembers it until the app is closed, or for good once it has worked. */
@@ -206,6 +212,20 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
     private val latest = ConcurrentHashMap<String, Order>()
     private var users = 0
     private var pages = 0
+
+    /** Whether the connection is kept although nobody may be looking. */
+    @Volatile
+    private var isKept = false
+
+    /** When somebody has last used it or looked at its page, in milliseconds since the phone was started. */
+    @Volatile
+    var usedAt = SystemClock.elapsedRealtime()
+        private set
+
+    /** Since when it has not answered. Null while it does. */
+    @Volatile
+    var lostAt: Long? = null
+        private set
     private var job: Job? = null
     private var ending: Job? = null
 
@@ -221,6 +241,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         users++
         ending?.cancel()
         ending = null
+        usedAt = SystemClock.elapsedRealtime()
         if (!quiet) pages++
         isQuiet = pages == 0
         if (job?.isActive != true) job = scope.launch(Dispatchers.IO) { work() } else if (!quiet && state.value is ControlState.Failed) retry()
@@ -235,12 +256,28 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             release()
             ask.value?.answer(null)
         }
-        if (--users > 0) return
+        usedAt = SystemClock.elapsedRealtime()
+        if (--users > 0 || isKept) return
         users = 0
         ending = scope.launch {
             delay(LINGER)
             stop()
         }
+    }
+
+    /** Keeps the connection until [letGo], also when every page is closed. */
+    @Synchronized
+    fun keep() {
+        isKept = true
+        ending?.cancel()
+        ending = null
+        if (job?.isActive != true) job = scope.launch(Dispatchers.IO) { work() }
+    }
+
+    @Synchronized
+    fun letGo() {
+        isKept = false
+        if (users <= 0) stop()
     }
 
     @Synchronized
@@ -265,19 +302,27 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             connect()
             var silent = 0
             while (scope.isActive) {
-                val order = withTimeoutOrNull(if (state.value is ControlState.Failed) 12_000 else REFRESH) { orders.receive() }
+                // A connection that is only kept needs no more than a sign of life now and then.
+                val isIdle = isKept && users <= 0
+                val order = withTimeoutOrNull(if (state.value is ControlState.Failed) (if (isIdle) 30_000 else 12_000) else if (isIdle) IDLE else REFRESH) { orders.receive() }
                 val next = if (order?.slot == null) order else latest.remove(order.slot)
                 val line = line
                 when {
                     next == null && order != null -> Unit
-                    line == null || state.value !is ControlState.Ready || !line.isAlive -> if (connect() && next != null) follow(next)
+                    line == null || state.value !is ControlState.Ready || !line.isAlive -> {
+                        val isBack = connect()
+                        lostAt = if (isBack) null else lostAt ?: SystemClock.elapsedRealtime()
+                        if (isBack && next != null) follow(next)
+                    }
                     next != null -> follow(next)
                     else -> try {
                         line.refresh()
                         silent = 0
                     } catch (_: CannotDo) {
-                    } catch (error: IOException) {
-                        // One lost answer is no reason to worry anybody.
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        // One lost or strange answer is no reason to worry anybody.
                         if (++silent >= 2) state.value = ControlState.Failed(error.friendly())
                     }
                 }
@@ -344,6 +389,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
 
     /** @param slot commands with the same one replace each other while they wait */
     fun run(slot: String? = null, act: (Line) -> Unit) {
+        usedAt = SystemClock.elapsedRealtime()
         val order = Order(slot, now(), act)
         if (slot == null || latest.put(slot, order) == null) orders.trySend(order)
     }
@@ -357,6 +403,13 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             retry()
         }
         run { it.press(key) }
+    }
+
+    /** Turns it on or off, whichever it is not. */
+    fun switch() {
+        val on = doing.value.on ?: doing.value.climate?.on
+        val keys = skills.value.keys
+        if (skills.value.switches && on != null) run { it.power(!on) } else if (keys.isEmpty() || Key.POWER in keys) press(Key.POWER) else press(if (on == true && Key.POWER_OFF in keys) Key.POWER_OFF else Key.POWER_ON)
     }
 
     /** A finger goes down on a button. [release] has to follow. */
@@ -403,17 +456,71 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         const val SETTLED = "settled"
         private const val LINGER = 25_000L
         private const val REFRESH = 5_000L
+        private const val IDLE = 20_000L
         private const val FIRST = 380L
     }
 }
+
+/** A device whose connection stays while other pages and apps are in front. A notification stands for it. */
+class Held(val appliance: Appliance, val control: Control)
 
 /** Everything about controlling other devices. Lives as long as the app. */
 class ControlHub(private val context: Context, private val store: Store, private val network: NetworkMonitor) {
     val book = ControlBook(context, store)
     val infrared = Infrared(context)
-    val bluetooth = Bluetooth(context)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val bluetooth = Bluetooth(context, store)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + Problems.handler)
     private val controls = ConcurrentHashMap<String, Control>()
+
+    private val kept = MutableStateFlow<List<Held>>(emptyList())
+    val held: StateFlow<List<Held>> = kept
+    private val keeping = MutableStateFlow(store.flag(KEEPS, true))
+
+    /** Whether devices stay connected after their page is closed. */
+    val keepsConnected: StateFlow<Boolean> = keeping
+    private var tidying: Job? = null
+
+    /** Whether headphones that Android has connected get a notification too, although nobody is looking around in the background. */
+    val showsSound = MutableStateFlow(false)
+
+    fun chooseKeeping(value: Boolean) {
+        keeping.value = value
+        store.setFlag(KEEPS, value)
+        if (value) return
+        showsSound.value = false
+        for (one in kept.value) letGo(one.appliance.id)
+    }
+
+    /** Keeps a device connected, and shows a notification that leads back to it. An infrared remote has no connection to keep. */
+    fun hold(appliance: Appliance, control: Control) {
+        if (!keeping.value || control.gadget.way == Way.INFRARED) return
+        if (control.gadget.way == Way.SOUND) {
+            // Android keeps these connected by itself, so there is nothing to hold.
+            if (control.doing.value.on != true || showsSound.value) return
+            showsSound.value = true
+            return NearbyService.start(context)
+        }
+        val before = kept.value.firstOrNull { it.appliance.id == appliance.id }
+        if (before?.control === control && before.appliance == appliance) return
+        control.keep()
+        kept.update { all -> all.filterNot { it.appliance.id == appliance.id } + Held(appliance, control) }
+        if (before != null && before.control !== control) before.control.letGo()
+        NearbyService.start(context)
+        if (tidying?.isActive != true) tidying = scope.launch {
+            while (kept.value.isNotEmpty()) {
+                delay(30_000)
+                val now = SystemClock.elapsedRealtime()
+                // Nobody misses a device that has been gone for minutes, or that nobody has touched for hours.
+                for (one in kept.value) if (one.control.lostAt?.let { now - it > GONE } == true || now - one.control.usedAt > FORGOTTEN) letGo(one.appliance.id)
+            }
+        }
+    }
+
+    fun letGo(id: String) {
+        val one = kept.value.firstOrNull { it.appliance.id == id } ?: return
+        kept.update { all -> all.filterNot { it.appliance.id == id } }
+        one.control.letGo()
+    }
 
     private val lock = Mutex()
     private var ownLibrary: IrLibrary? = null
@@ -478,12 +585,20 @@ class ControlHub(private val context: Context, private val store: Store, private
             remote.scheme?.let { scheme -> AirLine(gadget, scheme, remote.air, beam) { state -> book.setRemote(remote.copy(air = state)) } } ?: IrLine(gadget, remote.remote, beam)
         }
         Way.KEYBOARD -> if (Build.VERSION.SDK_INT >= 28) KeyboardLine(gadget, AndroidKeyboard(bluetooth, gadget.address) { block -> runBlocking { block() } }) else throw CannotDo("This takes Android 9 or newer")
-        Way.SOUND -> SoundLine(gadget, context)
+        Way.SOUND -> SoundLine(gadget, context, bluetooth)
         else -> throw CannotDo()
     }
 
     /** The work with a device, shared by all pages. */
-    fun control(gadget: Gadget): Control = controls.compute(gadget.key) { _, old ->
+    fun control(gadget: Gadget): Control {
+        val before = controls[gadget.key]
+        val control = current(gadget)
+        // A connection that is kept moves along with its device.
+        if (before != null && before !== control) kept.value.firstOrNull { it.control === before }?.let { hold(it.appliance, control) }
+        return control
+    }
+
+    private fun current(gadget: Gadget): Control = controls.compute(gadget.key) { _, old ->
         // The device may have got another address since.
         if (old != null && old.gadget == gadget) old else {
             old?.let { scope.launch { it.stop() } }
@@ -505,5 +620,11 @@ class ControlHub(private val context: Context, private val store: Store, private
             for (address in listOfNotNull("255.255.255.255", lan?.target?.subnet?.let { Ip.format(it.broadcast) }, gadget.address)) runCatching { WakeOnLan.send(mac, address, binder = lan?.binder ?: NetBinder.Default) }
         }
         return true
+    }
+
+    private companion object {
+        const val KEEPS = "control.keeps"
+        const val GONE = 150_000L
+        const val FORGOTTEN = 3 * 3_600_000L
     }
 }

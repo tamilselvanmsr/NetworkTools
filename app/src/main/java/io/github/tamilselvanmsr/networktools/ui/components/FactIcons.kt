@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Cable
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Memory
@@ -96,6 +98,11 @@ fun factIcon(label: String): ImageVector? = with(Icons.Rounded) {
         "Humidity" -> WaterDrop
         "Power" -> Bolt
         "Battery" -> BatteryFull
+        "Kind of address", "Second address" -> Fingerprint
+        "Speaks" -> Bluetooth
+        "Connected for", "Takes connections" -> Link
+        "Signal then" -> SignalCellularAlt
+        "Sample rate", "Steps of volume" -> GraphicEq
         "Resolution" -> AspectRatio
         "Sound" -> GraphicEq
         "Proxy" -> Icons.AutoMirrored.Rounded.AltRoute
@@ -105,6 +112,13 @@ fun factIcon(label: String): ImageVector? = with(Icons.Rounded) {
         "Standard", "Multi-link", "Wi-Fi" -> Wifi
         "Antenna streams" -> SettingsInputAntenna
         "Roaming" -> WifiTethering
+        "Good at", "Fastest this cell can do", "Likely with this signal" -> Speed
+        "Strength", "Signal in percent", "RSRP", "RSRQ", "SS-RSRP", "SS-RSRQ", "CSI-RSRP", "CSI-RSRQ", "ASU", "Received power" -> SignalCellularAlt
+        "SINR (RSSNR)", "SS-SINR", "CSI-SINR", "Noise and interference", "Ec/No", "RSSI", "Channel quality (CQI)", "Bit error class" -> GraphicEq
+        "Cell is busy" -> DataUsage
+        "To the mast", "Timing advance" -> SocialDistance
+        "Operator" -> Business
+        "Technology", "Use" -> CellTower
         "Security", "Security patch", "Protected management", "WPS", "Signing" -> Security
         "Encryption", "Cipher", "Private DNS server" -> Lock
         "Key", "Sign-in", "Signature", "Passpoint" -> Key
@@ -112,7 +126,12 @@ fun factIcon(label: String): ImageVector? = with(Icons.Rounded) {
         "Provider", "Organisation", "Registrar", "Issued by", "Registrant" -> Business
         "Location", "Country", "Coordinates" -> LocationOn
         "Distance", "Distance to mast" -> SocialDistance
-        "Time zone", "Up for", "Lasted" -> Schedule
+        "Time zone", "Up for", "Lasted", "Time on it" -> Schedule
+        "Times connected" -> Numbers
+        "Known from" -> Icons.AutoMirrored.Rounded.ManageSearch
+        "Best so far" -> Speed
+        "MAC of this phone" -> Memory
+        "Internet" -> Public
         "Received", "Download", "Mobile received", "Bytes received" -> Icons.AutoMirrored.Rounded.CallReceived
         "Sent", "Upload", "Mobile sent", "Bytes sent" -> Icons.AutoMirrored.Rounded.CallMade
         "Name", "Local name", "AP name", "Computer", "Title", "Issued to", "Host" -> Badge
@@ -120,8 +139,9 @@ fun factIcon(label: String): ImageVector? = with(Icons.Rounded) {
         "Android", "Platform", "App" -> Android
         "Version", "Firmware", "Software", "Updated" -> Update
         "Hardware", "Chipset hints" -> DeveloperBoard
-        "First seen", "Created", "Valid from", "Started" -> Event
-        "Last seen", "Expires", "Valid until", "Last activity" -> History
+        "Password" -> Key
+        "Connected since", "First connected", "That connection began", "First seen", "Created", "Valid from", "Started" -> Event
+        "Last connected", "Last seen", "Expires", "Valid until", "Last activity" -> History
         "Found by" -> Icons.AutoMirrored.Rounded.ManageSearch
         "Hop limit", "Time", "Time to live" -> Timer
         "Workgroup" -> AccountTree

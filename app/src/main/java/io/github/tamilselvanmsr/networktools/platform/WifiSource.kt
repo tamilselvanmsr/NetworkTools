@@ -11,6 +11,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconDetails
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconElement
@@ -55,7 +56,7 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
             val connected = wifi.connectionInfoCompat()
             val results = runCatching { wifi.scanResults }.getOrNull().orEmpty()
             for (result in results) {
-                val network = convert(result, database, connected, now)
+                val network = attempt { convert(result, database, connected, now) } ?: continue
                 val previous = seen[network.bssid]
                 val fresh = previous == null || seenAt[network.bssid] != result.timestamp
                 seenAt[network.bssid] = result.timestamp
@@ -82,7 +83,7 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
                 delay(if (throttled) (if (aggressive) 10_000 else 30_000) else if (aggressive) 3_500 else 10_000)
             }
         }
-        awaitClose { context.unregisterReceiver(receiver) }
+        awaitClose { runCatching { context.unregisterReceiver(receiver) } }
     }.conflate()
 
     @Suppress("DEPRECATION")
@@ -99,7 +100,7 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
             else -> 20
         }
         val elements = if (Build.VERSION.SDK_INT >= 30) {
-            result.informationElements.map { element ->
+            result.informationElements.orEmpty().filterNotNull().map { element ->
                 val buffer = element.bytes
                 BeaconElement(element.id, element.idExt, ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) })
             }

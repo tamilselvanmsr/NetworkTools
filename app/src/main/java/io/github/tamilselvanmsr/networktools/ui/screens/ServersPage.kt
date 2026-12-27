@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.DownloadPlace
 import io.github.tamilselvanmsr.networktools.platform.RemoteHub
 import io.github.tamilselvanmsr.networktools.platform.TerminalSession
@@ -107,7 +108,7 @@ fun ServersPage(open: Open, lan: LanModel, model: RemotesModel = viewModel(), ne
             }
             if (sessions.isNotEmpty()) {
                 item(key = "open") { SectionTitle("Open terminals") }
-                itemsIndexed(sessions, key = { _, session -> "session-${session.id}" }) { index, session -> ListRow(index == 0, index == sessions.lastIndex) { SessionRow(session, { model.hub.closeTerminal(session) }) { openShell(session) } } }
+                itemsIndexed(sessions, key = uniqueKeys(sessions) { session -> "session-${session.id}" }) { index, session -> ListRow(index == 0, index == sessions.lastIndex) { SessionRow(session, { model.hub.closeTerminal(session) }) { openShell(session) } } }
             }
             if (transfers.isNotEmpty()) {
                 item(key = "transfers") {
@@ -123,7 +124,7 @@ fun ServersPage(open: Open, lan: LanModel, model: RemotesModel = viewModel(), ne
                 item(key = "none") { EmptyState(Icons.Rounded.Storage, "Your other machines", "Browse shared folders and file servers (SMB, FTP, SFTP, WebDAV), or log in to a command line (SSH, Telnet).") }
             } else {
                 item(key = "saved") { SectionTitle("Saved servers") }
-                itemsIndexed(saved, key = { _, remote -> "saved-${remote.id}" }) { index, remote ->
+                itemsIndexed(saved, key = uniqueKeys(saved) { remote -> "saved-${remote.id}" }) { index, remote ->
                     val more = when (remote.kind) {
                         RemoteKind.SFTP -> listOf("Open terminal" to { connect(model.turnInto(remote, RemoteKind.SSH)) })
                         RemoteKind.SSH -> listOf("Browse its files" to { connect(model.turnInto(remote, RemoteKind.SFTP)) })
@@ -135,7 +136,7 @@ fun ServersPage(open: Open, lan: LanModel, model: RemotesModel = viewModel(), ne
             val fresh = nearby.servers.filter { saved.matching(it.kind, it.host, it.port) == null }
             if (fresh.isNotEmpty()) {
                 item(key = "found") { SectionTitle("Found on this network") }
-                itemsIndexed(fresh, key = { _, server -> "found-${server.key}" }) { index, server -> ListRow(index == 0, index == fresh.lastIndex) { NearbyRow(server, server.name.ifEmpty { lan.find(server.host)?.device?.name ?: server.host }, "Add") { open(Tool.SERVER, "new ${server.toRemote().address}") } } }
+                itemsIndexed(fresh, key = uniqueKeys(fresh) { server -> "found-${server.key}" }) { index, server -> ListRow(index == 0, index == fresh.lastIndex) { NearbyRow(server, server.name.ifEmpty { lan.find(server.host)?.device?.name ?: server.host }, "Add") { open(Tool.SERVER, "new ${server.toRemote().address}") } } }
             }
             item(key = "phone") { SectionTitle("This phone") }
             item(key = "phone-1") {

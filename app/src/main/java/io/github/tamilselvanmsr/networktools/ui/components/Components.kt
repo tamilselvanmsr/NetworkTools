@@ -79,7 +79,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
@@ -99,6 +102,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -180,35 +184,41 @@ fun Context.copyText(label: String, value: String) {
 
 fun Context.shareText(subject: String, text: String) {
     val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, text)
-    startActivity(Intent.createChooser(intent, "Share $subject"))
+    // Very long texts do not fit through Android's hands.
+    runCatching { startActivity(Intent.createChooser(intent, "Share $subject")) }.onFailure { Toast.makeText(this, "This is too long to share", Toast.LENGTH_SHORT).show() }
 }
 
 /** The picture of a fact. Facts without one keep the space, so that a panel's labels line up. */
 @Composable
 fun FactIcon(label: String) {
     val icon = factIcon(label)
-    Box(Modifier.size(20.dp)) { if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxSize()) }
+    Box(Modifier.size(20.dp)) { if (icon != null) Icon(icon, contentDescription = null, tint = icon.tint.picture, modifier = Modifier.fillMaxSize()) }
 }
 
 /** Press and hold copies [value]. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Modifier.copies(label: String, value: String): Modifier {
+fun Modifier.copies(label: String, value: String, onClick: (() -> Unit)? = null): Modifier {
     val context = LocalContext.current
-    return fillMaxWidth().clip(RoundedCornerShape(6.dp)).combinedClickable(onClickLabel = null, onLongClickLabel = "Copy $label", onLongClick = { context.copyText(label.ifEmpty { "Value" }, value) }, onClick = {})
+    return fillMaxWidth().clip(RoundedCornerShape(6.dp)).combinedClickable(onClickLabel = if (onClick == null) null else "What it means", onLongClickLabel = "Copy $label", onLongClick = { context.copyText(label.ifEmpty { "Value" }, value) }, onClick = onClick ?: {})
 }
 
 /**
  * One fact. Press and hold copies it. Draws nothing when there is no value, so callers can list everything.
  *
  * @param pictured whether the panel's facts have icons
+ * @param onClick explains the fact. A line under its name says that there is something to read
  */
 @Composable
-fun Fact(label: String, value: String?, mono: Boolean = false, pictured: Boolean = true, content: (@Composable () -> Unit)? = null) {
+fun Fact(label: String, value: String?, mono: Boolean = false, pictured: Boolean = true, onClick: (() -> Unit)? = null, content: (@Composable () -> Unit)? = null) {
     if (value.isNullOrBlank()) return
-    Row(Modifier.copies(label, value).padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val line = MaterialTheme.colorScheme.outline
+    Row(Modifier.copies(label, value, onClick).padding(vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (pictured) FactIcon(label)
-        Text(label, Modifier.widthIn(min = 84.dp, max = 124.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            label, Modifier.widthIn(min = 84.dp, max = 124.dp).then(if (onClick == null) Modifier else Modifier.drawBehind { drawLine(line, Offset(0f, size.height), Offset(size.width.coerceAtMost(34.dp.toPx()), size.height), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))) }),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (content != null) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { content() }
         } else {
@@ -429,13 +439,18 @@ fun EmptyState(icon: ImageVector, title: String, text: String) {
     }
 }
 
+/**
+ * A picture on a tile of its own colour.
+ *
+ * @param active fills the tile, for the one that is in use or marked
+ * @param dimmed takes the colour away, for what is not there at the moment
+ */
 @Composable
-fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, active: Boolean = false, size: Dp = 40.dp, dimmed: Boolean = false) {
-    Box(
-        modifier.size(size).background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = if (dimmed) MaterialTheme.colorScheme.outline else if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(size * 0.55f))
+fun IconTile(icon: ImageVector, modifier: Modifier = Modifier, active: Boolean = false, size: Dp = 40.dp, dimmed: Boolean = false, tint: Tint = icon.tint) {
+    val paper = if (dimmed) MaterialTheme.colorScheme.surfaceContainerHigh else if (active) tint.picture else tint.background
+    val ink = if (dimmed) MaterialTheme.colorScheme.outline else if (active) tint.onPicture else tint.picture
+    Box(modifier.size(size).background(paper, RoundedCornerShape(size * 0.27f)), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(size * 0.55f))
     }
 }
 
@@ -471,7 +486,8 @@ fun Hairline() = HorizontalDivider(thickness = 1.dp, color = AppTheme.signals.ha
 /** A row reports itself shorter by the gap that [ToolScreen] adds below it, so the next row touches it. */
 private fun Modifier.joinedToNext() = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
-    layout(placeable.width, placeable.height - itemGap.roundToPx()) { placeable.place(0, 0) }
+    // Something that has just appeared may still be flat.
+    layout(placeable.width, (placeable.height - itemGap.roundToPx()).coerceAtLeast(0)) { placeable.place(0, 0) }
 }
 
 /**

@@ -1,5 +1,7 @@
 package io.github.tamilselvanmsr.networktools
 
+import io.github.tamilselvanmsr.networktools.core.Problems
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceClassifier
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
@@ -15,7 +17,9 @@ import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.Protocol
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceInfo
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceLinks
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import java.io.File
+import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -27,11 +31,14 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -141,6 +148,52 @@ class DeviceTest {
         assertNull(book.find("192.168.1.3", "98:77:D5:00:00:00"))
         assertEquals(1, book.without("192.168.1.3", "98:77:D5:01:02:03").devices.size)
         assertEquals(0, DeviceBook.parse("not json").devices.size)
+    }
+
+    @Test
+    fun theBookNeverHoldsADeviceTwice() {
+        // Android 11 and later tell the MAC address one time and keep it back another time.
+        var book = DeviceBook().record(listOf(LanDevice("192.168.1.9", "8E:2B:4D:01:02:03")), 1000)
+        book = book.record(listOf(LanDevice("192.168.1.9")), 2000).record(listOf(LanDevice("192.168.1.9", "8E:2B:4D:01:02:03")), 3000)
+        assertEquals(listOf("192.168.1.9" to "8E:2B:4D:01:02:03"), book.devices.map { it.ip to it.mac })
+        assertEquals(1000L, book.devices.single().firstSeen)
+
+        // Behind a Wi-Fi extender, everybody has the extender's MAC address.
+        val shared = listOf("192.168.1.20", "192.168.1.21", "192.168.1.22").map { LanDevice(it, "02:00:00:00:00:01") }
+        repeat(3) { round -> book = book.record(if (round == 1) shared.reversed() else shared, 4000L + round) }
+        assertEquals(shared.map { it.ip }, book.devices.filter { it.mac == "02:00:00:00:00:01" }.map { it.ip }.sorted())
+        assertEquals(book.devices.size, book.devices.distinctBy { it.ip to it.mac }.size)
+
+        // What an older version has saved twice is put right as it is read.
+        val twice = JSONArray(book.toJson()).let { array -> array.put(array.getJSONObject(0)).toString() }
+        assertEquals(book.devices.size, DeviceBook.parse(twice).devices.size)
+        assertEquals("The same answer twice in one scan", 1, DeviceBook().record(listOf(shared[0], shared[0].copy(mac = null)), 1).devices.size)
+    }
+
+    @Test
+    fun aListNeverHasAKeyTwice() {
+        val items = listOf("a", "b", "a", "a")
+        val key = uniqueKeys(items) { it }
+        assertEquals(listOf("a", "b", "a #2", "a #3"), items.mapIndexed { index, item -> key(index, item) })
+        assertEquals("One that came after the keys were made", "c", key(9, "c"))
+    }
+
+    @Test
+    fun workInTheBackgroundDoesNotEndTheApp() {
+        val noted = mutableListOf<Throwable>()
+        val before = Problems.onProblem
+        Problems.onProblem = { noted += it }
+        try {
+            assertNull(attempt { throw IOException("The network went away") })
+            assertEquals(5, attempt { 5 })
+            assertEquals(listOf("The network went away"), noted.map { it.message })
+            assertThrows("Being stopped is no failure", CancellationException::class.java) { attempt { throw CancellationException() } }
+            assertEquals(1, noted.size)
+            Problems.onProblem = { error("Even the book of problems can fail") }
+            assertNull(attempt { throw IOException() })
+        } finally {
+            Problems.onProblem = before
+        }
     }
 
     @Test

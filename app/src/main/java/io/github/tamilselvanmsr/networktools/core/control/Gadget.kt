@@ -90,7 +90,10 @@ data class Appliance(val id: String, val ways: List<Gadget>, val name: String = 
 
     /** The same device, seen again: it may have moved to another address, or offer more than before. */
     fun meets(other: Appliance): Boolean = ways.any { way -> other.ways.any { it.key == way.key } }
-    fun updated(seen: Appliance): Appliance = copy(ways = (seen.ways + ways.filter { old -> seen.ways.none { it.way == old.way } }.map { if (it.way.isNear || seen.best.way.isNear) it else it.copy(address = seen.address) }).sortedBy { it.way })
+    fun updated(seen: Appliance): Appliance {
+        val all = (seen.ways + ways.filter { old -> seen.ways.none { it.way == old.way } }.map { if (it.way.isNear || seen.best.way.isNear) it else it.copy(address = seen.address) }).sortedBy { it.way }
+        return copy(ways = all, kind = if (kind == kindOf(ways)) kindOf(all) else kind)
+    }
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("kind", kind.name).put("ways", org.json.JSONArray(ways.map { it.toJson() }))
 

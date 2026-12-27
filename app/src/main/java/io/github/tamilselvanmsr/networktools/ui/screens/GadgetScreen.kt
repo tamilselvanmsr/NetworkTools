@@ -103,6 +103,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.copyText
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.fact
 import io.github.tamilselvanmsr.networktools.ui.components.path
+import io.github.tamilselvanmsr.networktools.ui.components.rememberNotifications
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.io.File
@@ -135,8 +136,18 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     val problem by control.problem.collectAsState()
     val context = LocalContext.current
     val isHub = gadget.way == Way.BROADLINK && gadget.kind == GadgetKind.HUB
-    // What has worked once is worth keeping.
-    LaunchedEffect(state, skills) { if (state == ControlState.Ready && (skills != Skills() || isHub) && mine == null) model.hub.book.save(appliance) }
+    // What has worked once is worth keeping. Headphones have a place of their own on the front page, as Android keeps them already.
+    LaunchedEffect(state, skills) { if (state == ControlState.Ready && (skills != Skills() || isHub) && mine == null && gadget.way != Way.SOUND) model.hub.book.save(appliance) }
+    val notifications = rememberNotifications()
+    val held by model.hub.held.collectAsState()
+    val isHeld = held.any { it.appliance.id == id }
+    // Once the person has said "Disconnect", the page does not hold on to the device again by itself.
+    var hasLetGo by remember(control) { mutableStateOf(false) }
+    LaunchedEffect(state, appliance, hasLetGo, doing.on == true) {
+        if (state != ControlState.Ready || hasLetGo || isHub) return@LaunchedEffect
+        if (gadget.way != Way.INFRARED && gadget.way != Way.SOUND && model.hub.keepsConnected.value) notifications.askOnce()
+        model.hub.hold(appliance, control)
+    }
     if (problem != null) LaunchedEffect(problem) {
         delay(4000)
         control.problem.value = null
@@ -166,11 +177,16 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                     Entry("Add or change buttons") { open(Tool.LEARN, "edit $id ${own.id}") }
                     Entry("Share as a file") { context.shareRemote(own.remote) }
                 }
+                if (isHeld) Entry("Disconnect") {
+                    hasLetGo = true
+                    model.hub.letGo(id)
+                    onBack()
+                }
                 if (mine != null) Entry("Remove") { isRemoving = true }
             }
         }
     }) {
-        item(key = "head") { Head(appliance, gadget, state, remote) }
+        item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
         if (appliance.ways.size > 1) item(key = "ways") { Choices(appliance.ways, gadget, { way = it.key }) { it.way.label } }
         if (hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
         if (problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
@@ -182,6 +198,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         }
         if (skills != Skills()) item(key = "pad") { PadFor(Pad(control, appliance.kind, skills, doing, state == ControlState.Ready)) }
         else if (state == ControlState.Connecting && hint.isEmpty() && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
+        if (gadget.way == Way.SOUND) item(key = "sound") { SoundPanel(gadget.address, model, open) }
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
         remote?.takeIf { it.scheme == null }?.let { own -> item(key = "codes") { CodePanel(own.remote) } }
@@ -201,6 +218,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
             TextButton(onClick = {
                 isRemoving = false
                 onBack()
+                model.hub.letGo(id)
                 model.change { model.hub.book.forget(appliance) }
             }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
         },
@@ -209,7 +227,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
 }
 
 @Composable
-private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remote: SavedRemote?) {
+private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remote: SavedRemote?, isAway: Boolean) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         KindTile(appliance.kind, size = 46.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -222,7 +240,7 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
         }
         when (state) {
             ControlState.Connecting -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
-            ControlState.Ready -> Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
+            ControlState.Ready -> if (isAway) Label("Not connected", Tint.SLATE) else Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
             is ControlState.Failed -> Label("Not connected", Tint.RED)
         }
     }

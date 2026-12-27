@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.BroadlinkLine
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
@@ -144,7 +145,7 @@ class LearnModel(application: Application) : ToolModel(application) {
         val isEdit = argument.startsWith("edit ")
         owner = if (isEdit) argument.removePrefix("edit ").substringBeforeLast(' ') else ""
         remoteId = if (isEdit) argument.substringAfterLast(' ') else ""
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.book.load()
             if (hubs().none { it.key == recorder }) recorder = hubs().firstOrNull()?.key.orEmpty()
             if (!isEdit) return@launch
@@ -165,7 +166,7 @@ class LearnModel(application: Application) : ToolModel(application) {
         val gadget = gadget ?: return
         work?.cancel()
         listening = Listening(name, isRadio)
-        work = viewModelScope.launch {
+        work = viewModelScope.launch(Problems.handler) {
             try {
                 val caught = withContext(Dispatchers.IO) {
                     val line = line?.takeIf { it.gadget == gadget && it.isAlive } ?: BroadlinkLine(gadget, hub.binder()).also {
@@ -187,7 +188,7 @@ class LearnModel(application: Application) : ToolModel(application) {
 
     /** Sends what has just been recorded, to see whether the device takes it. */
     fun check(code: IrCode) {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 withContext(Dispatchers.IO) {
                     val line = line
@@ -206,7 +207,7 @@ class LearnModel(application: Application) : ToolModel(application) {
     fun quit() {
         work?.cancel()
         listening = null
-        line?.let { old -> viewModelScope.launch(Dispatchers.IO) { runCatching { old.close() } } }
+        line?.let { old -> viewModelScope.launch(Dispatchers.IO + Problems.handler) { runCatching { old.close() } } }
         line = null
     }
 
@@ -218,7 +219,7 @@ class LearnModel(application: Application) : ToolModel(application) {
 
     /** Takes over a file with codes. */
     fun read(source: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 val resolver = getApplication<Application>().contentResolver
                 val (title, text) = withContext(Dispatchers.IO) {
@@ -263,7 +264,7 @@ class LearnModel(application: Application) : ToolModel(application) {
         val remote = if (old != null && old.title == name.trim()) old.copy(kind = kind, buttons = buttons.toList()) else IrRemote(name.trim().ifEmpty { "Own ${kind.label}" }, "", kind, buttons.toList())
         // What the phone cannot send itself goes out through the hub.
         val needsHub = !hub.infrared.isThere || buttons.any { it.code is RadioCode }
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 if (remoteId.isNotEmpty()) {
                     withContext(Dispatchers.IO) { hub.book.remote(remoteId)?.let { hub.book.setRemote(it.copy(remote = remote)) } }
@@ -291,7 +292,7 @@ class LearnModel(application: Application) : ToolModel(application) {
 private fun usual(kind: GadgetKind): List<Key> = when (kind) {
     GadgetKind.FAN, GadgetKind.CLIMATE -> listOf(Key.POWER, Key.SPEED_UP, Key.SPEED_DOWN, Key.SPEED, Key.SWING, Key.TIMER, Key.MODE, Key.BOOST, Key.NATURAL, Key.NIGHT, Key.LIGHT, Key.REVERSE, Key.D1, Key.D2, Key.D3, Key.D4, Key.D5, Key.D6)
     GadgetKind.LIGHT -> listOf(Key.POWER_ON, Key.POWER_OFF, Key.BRIGHTER, Key.DIMMER, Key.WARMER, Key.COOLER, Key.RED, Key.GREEN, Key.BLUE, Key.YELLOW, Key.WHITE, Key.NIGHT, Key.MODE, Key.TIMER)
-    GadgetKind.SPEAKER -> listOf(Key.POWER, Key.VOLUME_UP, Key.VOLUME_DOWN, Key.MUTE, Key.PLAY_PAUSE, Key.NEXT, Key.PREVIOUS, Key.SOURCE, Key.BLUETOOTH, Key.HDMI, Key.OPTICAL, Key.AUX, Key.BASS_UP, Key.BASS_DOWN, Key.EQUALIZER)
+    GadgetKind.SPEAKER, GadgetKind.HEADSET -> listOf(Key.POWER, Key.VOLUME_UP, Key.VOLUME_DOWN, Key.MUTE, Key.PLAY_PAUSE, Key.NEXT, Key.PREVIOUS, Key.SOURCE, Key.BLUETOOTH, Key.HDMI, Key.OPTICAL, Key.AUX, Key.BASS_UP, Key.BASS_DOWN, Key.EQUALIZER)
     GadgetKind.AIR -> listOf(Key.POWER_ON, Key.POWER_OFF, Key.TEMPERATURE_UP, Key.TEMPERATURE_DOWN, Key.MODE, Key.SPEED, Key.SWING, Key.TIMER)
     else -> listOf(Key.POWER, Key.SOURCE, Key.MUTE, Key.VOLUME_UP, Key.VOLUME_DOWN, Key.HOME, Key.CHANNEL_UP, Key.CHANNEL_DOWN, Key.MENU, Key.UP, Key.DOWN, Key.OK, Key.LEFT, Key.RIGHT, Key.BACK, Key.PLAY, Key.PAUSE, Key.INFO, Key.D1, Key.D2, Key.D3, Key.D4, Key.D5, Key.D6, Key.D7, Key.D8, Key.D9, Key.D0)
 }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconContent
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconPart
 import io.github.tamilselvanmsr.networktools.core.wifi.ChannelAdvisor
@@ -174,6 +176,18 @@ fun WifiScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel =
         actions = { if (networks.isNotEmpty()) IconButton(onClick = { context.shareText("Wi-Fi networks", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the list") } },
     ) {
         connections(model.connections, networks, lan, open)
+        item(key = "saved") {
+            ListRow(first = true, last = true) {
+                Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { open(Tool.SAVED_WIFI, "") }.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(Tool.SAVED_WIFI.icon)
+                    Column(Modifier.weight(1f)) {
+                        Text(Tool.SAVED_WIFI.title, style = MaterialTheme.typography.titleSmall)
+                        Text("Networks you have used, their passwords, and when you were last on them", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
         if (!permissions.granted) {
             item {
                 Notice(
@@ -226,7 +240,7 @@ fun WifiScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel =
             val ratings = ChannelAdvisor.rate(networks, current)
             item { SectionTitle("Quietest channels for a 20 MHz network") }
             val best = ratings.take(8)
-            itemsIndexed(best, key = { _, rating -> rating.channel }) { index, rating ->
+            itemsIndexed(best, key = uniqueKeys(best) { rating -> rating.channel }) { index, rating ->
                 ListRow(index == 0, index == best.lastIndex) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Channel ${rating.channel}", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
@@ -244,7 +258,7 @@ private fun LazyListScope.connections(links: List<Connection>, networks: List<Wi
     val hotspots = lan.options.filter { it.kind == InterfaceKind.HOTSPOT }
     if (links.isEmpty() && hotspots.isEmpty()) return
     item(key = "connections") { SectionTitle(if (links.size + hotspots.size > 1) "Your Wi-Fi connections" else "Your Wi-Fi connection") }
-    itemsIndexed(links, key = { _, link -> "link ${link.interfaceName}" }) { _, link ->
+    itemsIndexed(links, key = uniqueKeys(links) { link -> "link ${link.interfaceName}" }) { _, link ->
         val bssid = link.wifi?.bssid.orEmpty()
         // Without location permission, Android does not say which access point it is.
         ConnectionPanel(
@@ -259,7 +273,7 @@ private fun LazyListScope.connections(links: List<Connection>, networks: List<Wi
             },
         ) { if (bssid.isEmpty()) open(Tool.INFO, "") else open(Tool.ACCESS_POINT, bssid) }
     }
-    itemsIndexed(hotspots, key = { _, option -> "hotspot ${option.id}" }) { _, option ->
+    itemsIndexed(hotspots, key = uniqueKeys(hotspots) { option -> "hotspot ${option.id}" }) { _, option ->
         ListRow(first = true, last = true) {
             LinkRow("Hotspot of this phone", "${option.range} · See who is on it", Icons.Rounded.WifiTethering) {
                 lan.choose(option)
@@ -275,7 +289,7 @@ private fun ConnectionPanel(link: Connection, network: WifiNetwork?, devices: Li
     val wifi = link.wifi
     Column(Modifier.clickable(onClickLabel = "Show everything about it", onClick = onClick).padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTile(Icons.Rounded.Wifi, active = true)
+            IconTile(Icons.Rounded.Wifi, active = true, tint = Tint.GREEN)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(link.title.ifEmpty { network?.ssid.orEmpty() }.ifEmpty { "Wi-Fi" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 AddressText(link.ipv4, subnet = link.subnet)
@@ -308,7 +322,7 @@ private fun ConnectionPanel(link: Connection, network: WifiNetwork?, devices: Li
 @Composable
 internal fun LinkRow(title: String, text: String, icon: ImageVector? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) IconTile(icon, active = true)
+        if (icon != null) IconTile(icon)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -325,7 +339,7 @@ private fun LazyListScope.group(group: WifiGroup, isFirst: Boolean, isLast: Bool
         return
     }
     item(key = "name ${group.ssid}") { ListRow(isFirst, isLast && !isOpen) { GroupRow(group, isOpen, onToggle) } }
-    if (isOpen) itemsIndexed(group.networks, key = { _, network -> network.bssid }) { index, network ->
+    if (isOpen) itemsIndexed(group.networks, key = uniqueKeys(group.networks) { network -> network.bssid }) { index, network ->
         ListRow(first = false, last = isLast && index == group.networks.lastIndex) { NetworkRow(network, isPart = true) { open(Tool.ACCESS_POINT, network.bssid) } }
     }
 }

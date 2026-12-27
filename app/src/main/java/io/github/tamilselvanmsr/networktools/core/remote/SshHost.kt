@@ -198,7 +198,7 @@ class SshHost(
             fun columns() = number(Environment.ENV_COLUMNS, 80)
             fun rows() = number(Environment.ENV_LINES, 24)
             val shell = shells.open(command, columns(), rows())
-            val listener = SignalListener { _, _ -> shell.resize(columns(), rows()) }
+            val listener = SignalListener { _, _ -> runCatching { shell.resize(columns(), rows()) } }
             environment.addSignalListener(listener, Signal.WINCH)
             stop = {
                 environment.removeSignalListener(listener)
@@ -207,7 +207,7 @@ class SshHost(
             pump(input, "ssh-in", {}) { bytes, count -> shell.send(bytes.copyOf(count)) }
             thread(name = "ssh-out", isDaemon = true) {
                 copy(shell.input) { bytes, count -> give(output, bytes, count) }
-                exit.onExit(shell.await())
+                runCatching { exit.onExit(shell.await()) }
             }
         }
 
@@ -219,7 +219,7 @@ class SshHost(
             thread(name = "ssh-out", isDaemon = true) {
                 copy(process.inputStream) { bytes, count -> give(output, bytes, count) }
                 complaints.join()
-                exit.onExit(process.waitFor())
+                runCatching { exit.onExit(process.waitFor()) }
             }
         }
 
@@ -236,7 +236,7 @@ class SshHost(
                     if (count < 0) break
                     take(buffer, count)
                 }
-            } catch (_: IOException) {
+            } catch (_: Exception) {
                 // One of the two sides has gone.
             }
         }

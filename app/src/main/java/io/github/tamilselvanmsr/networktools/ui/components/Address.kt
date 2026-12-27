@@ -40,6 +40,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceService
 import io.github.tamilselvanmsr.networktools.core.net.AddressRange
 import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
@@ -206,7 +207,7 @@ fun rememberServiceOpener(open: Open): (ServiceLink) -> Unit {
     var missing by remember { mutableStateOf<ServiceLink?>(null) }
     var choice by remember { mutableStateOf<Triple<ServiceLink, Remote, String>?>(null) }
     fun openHere(remote: Remote) {
-        scope.launch {
+        scope.launch(Problems.handler) {
             val known = services.remotes.book.load().firstOrNull { it.kind == remote.kind && it.host.equals(remote.host, ignoreCase = true) && it.port == remote.port }
             when {
                 known == null -> open(Tool.SERVER, "new ${remote.address}")

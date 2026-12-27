@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.platform.Connection
 import io.github.tamilselvanmsr.networktools.platform.InterfaceInfo
@@ -84,7 +85,7 @@ fun InfoScreen(onBack: () -> Unit, open: Open, overview: OverviewModel) {
     val permissions = rememberPermissions(listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
     val interfaces = remember(connections) { overview.monitor.interfaces() }
     val subnet = connection.subnet
-    val refresh: () -> Unit = { scope.launch { overview.examine() } }
+    val refresh: () -> Unit = { scope.launch(Problems.handler) { overview.examine() } }
     ToolScreen(
         Tool.INFO.title, onBack, onRefresh = refresh, refreshing = overview.looking,
         actions = { IconButton(onClick = refresh, enabled = !overview.looking) { Icon(Icons.Rounded.Refresh, contentDescription = "Refresh") } },

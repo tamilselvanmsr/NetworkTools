@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
 import io.github.tamilselvanmsr.networktools.core.remote.UntrustedServer
@@ -83,13 +84,13 @@ fun LinkDialogs(state: LinkState, remote: Remote, book: RemoteBook, onRetry: () 
     when (state) {
         is LinkState.Asking -> QuestionDialog(state.question, onCancel)
         is LinkState.Unknown -> TrustDialog(state.server, onCancel) {
-            scope.launch {
+            scope.launch(Problems.handler) {
                 book.update(remote.id) { it.copy(trusted = state.server.fingerprint) }
                 onRetry()
             }
         }
         is LinkState.Refused -> LoginDialog(state.message, remote, book.isSaved(remote.id), onCancel) { next, isRemembered ->
-            scope.launch {
+            scope.launch(Problems.handler) {
                 if (isRemembered) book.update(remote.id) { it.copy(user = next.user, password = next.password, passphrase = next.passphrase) } else book.lend(next)
                 onRetry()
             }

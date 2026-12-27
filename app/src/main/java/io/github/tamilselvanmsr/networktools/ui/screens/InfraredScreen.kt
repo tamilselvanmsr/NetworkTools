@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.AcScheme
 import io.github.tamilselvanmsr.networktools.core.control.AcState
 import io.github.tamilselvanmsr.networktools.core.control.Beam
@@ -73,6 +74,7 @@ import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.RadioCode
 import io.github.tamilselvanmsr.networktools.core.control.Way
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.Quiet
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
@@ -161,7 +163,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
     val current: Candidate? get() = candidates.getOrNull(at)
 
     init {
-        viewModelScope.launch { library = hub.library() }
+        viewModelScope.launch(Problems.handler) { library = hub.library() }
     }
 
     /** @param argument "for" a device that gets a remote, or "via" a hub that sends */
@@ -169,7 +171,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
         reset()
         if (argument.startsWith("via ")) chooseSender(argument.removePrefix("via "))
         target = argument.removePrefix("for ").takeIf { argument.startsWith("for ") }.orEmpty()
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.book.load()
             val hubs = hubs()
             if (!hub.infrared.isThere && sender.isEmpty()) hubs.firstOrNull()?.let { chooseSender(it.first) }
@@ -183,7 +185,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
 
     override fun welcome() {
         reset()
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.book.load()
             if (!hub.infrared.isThere && sender.isEmpty()) hubs().firstOrNull()?.let { chooseSender(it.first) }
         }
@@ -248,7 +250,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
         if (isLoading) return
         isLoading = true
         error = null
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 online = hub.online()
                 brand?.let { choose(it) }
@@ -288,7 +290,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
     fun send() {
         work?.cancel()
         error = null
-        work = viewModelScope.launch {
+        work = viewModelScope.launch(Problems.handler) {
             try {
                 while (true) {
                     transmit(current ?: break)
@@ -326,7 +328,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
 
     fun close() {
         halt()
-        beam?.let { old -> viewModelScope.launch(Dispatchers.IO) { runCatching { old.close() } } }
+        beam?.let { old -> viewModelScope.launch(Dispatchers.IO + Problems.handler) { runCatching { old.close() } } }
         beam = null
     }
 
@@ -334,7 +336,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
     fun keep(entry: IrLibrary.Entry?, then: (String) -> Unit) {
         val candidate = current ?: return
         val to = target
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 val id = when (candidate) {
                     is Candidate.Known -> hub.book.add((entry ?: candidate.guess.entries.first()).remote, sender, to)
@@ -451,7 +453,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.brands(model: Infrare
             }
         }
     }
-    itemsIndexed(brands, key = { _, brand -> "brand-${brand.first}" }) { index, (name, count) ->
+    itemsIndexed(brands, key = uniqueKeys(brands) { brand -> "brand-${brand.first}" }) { index, (name, count) ->
         ListRow(index == 0, index == brands.lastIndex) {
             Row(Modifier.fillMaxWidth().clickable { model.choose(name) }.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
@@ -487,7 +489,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trial(model: Infrared
         val entries = (candidate as? Candidate.Known)?.guess?.entries.orEmpty()
         if (entries.size > 1) {
             item(key = "which") { SectionTitle("These remotes have it. Choose one", trailing = count(entries.size, "remote")) }
-            itemsIndexed(entries, key = { _, entry -> "entry-${entry.index}" }) { index, entry ->
+            itemsIndexed(entries, key = uniqueKeys(entries) { entry -> "entry-${entry.index}" }) { index, entry ->
                 ListRow(index == 0, index == entries.lastIndex) {
                     Row(Modifier.fillMaxWidth().clickable { onChosen(entry) }.padding(horizontal = 14.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         KindTile(entry.kind)

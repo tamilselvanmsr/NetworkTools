@@ -22,23 +22,34 @@ data class KnownDevice(
  * Remembers who has been on a network, and when. A device is recognised by its MAC address, or by its IP address
  * where Android keeps the MAC address to itself.
  */
-class DeviceBook(val devices: List<KnownDevice> = emptyList()) {
-    fun find(ip: String, mac: String?): KnownDevice? =
-        devices.firstOrNull { mac != null && it.mac == mac } ?: devices.firstOrNull { it.ip == ip && (it.mac == null || mac == null) }
+class DeviceBook(devices: List<KnownDevice> = emptyList()) {
+    /** Never the same address and MAC address twice. */
+    val devices: List<KnownDevice> = devices.distinctBy { it.ip to it.mac }
+
+    fun find(ip: String, mac: String?): KnownDevice? = find(devices, ip, mac)
+
+    /** Behind a Wi-Fi extender many devices share one MAC address, so the one with the same IP address comes first. */
+    private fun find(among: List<KnownDevice>, ip: String, mac: String?): KnownDevice? =
+        among.firstOrNull { it.ip == ip && it.mac == mac } ?: among.firstOrNull { mac != null && it.mac == mac } ?: among.firstOrNull { it.ip == ip && (it.mac == null || mac == null) }
 
     /** @param checked the ports a scan has looked at, empty for a mere sign of life */
     fun record(present: List<LanDevice>, now: Long, checked: Set<Int> = emptySet()): DeviceBook {
         if (present.isEmpty()) return this
+        val here = present.distinctBy { it.ip }
         val left = devices.toMutableList()
-        val updated = present.map { device ->
-            val before = find(device.ip, device.mac)
-            if (before != null) left -= before
+        // Those that are where they were keep their entries. Only then may somebody who has moved claim one of the others.
+        val same = here.associateWith { device -> left.firstOrNull { it.ip == device.ip && it.mac == device.mac }?.also { left -= it } }
+        val updated = here.map { device ->
+            val before = same[device] ?: find(left, device.ip, device.mac)?.also { left -= it }
             KnownDevice(
                 device.ip, device.mac ?: before?.mac, device.vendor ?: before?.vendor, (device.ipv6 + before?.ipv6.orEmpty()).distinct().sortedBy { it.startsWith("fe80") }.take(8),
                 device.isGateway, device.remember(checked), before?.firstSeen ?: now, now,
             )
         }
-        // An address now used by someone else says nothing about where its former owner went, so that entry stays.
+        // An address now used by someone else says nothing about where its former owner went, so that entry stays. One without a MAC address,
+        // however, was known by nothing but this address.
+        val addresses = updated.mapTo(HashSet()) { it.ip }
+        left.removeAll { it.mac == null && it.ip in addresses }
         return DeviceBook((updated + left).sortedByDescending { it.lastSeen }.take(MAX_DEVICES))
     }
 

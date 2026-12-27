@@ -45,27 +45,39 @@ class Advert(val name: String, val services: Set<Int>, val longServices: Set<UUI
 /**
  * Something that is around and sends over Bluetooth.
  *
- * @param signal in dBm. Null for one that the phone only knows from earlier
+ * @param signal in dBm. Null for one that is not in the air, but that the phone knows
  * @param hint what one can do about it if this app cannot control it
+ * @param isClassic whether it speaks the Bluetooth of old, which carries music and calls
+ * @param links what it is connected for, such as "Music" and "Calls"
+ * @param battery in percent, where the phone has been told
+ * @param offers the services that it announces
+ * @param twin the address under which it also speaks the new kind of Bluetooth
  */
 data class Beacon(
     val address: String, val name: String, val maker: String, val kind: GadgetKind, val signal: Int?, val canConnect: Boolean, val obeys: Boolean, val isPaired: Boolean = false, val isConnected: Boolean = false,
     val readings: List<Pair<String, String>> = emptyList(), val hint: String = "", val details: Map<String, String> = emptyMap(), val seen: Long = 0,
+    val isClassic: Boolean = false, val links: Set<String> = emptySet(), val battery: Int? = null, val offers: Set<String> = emptySet(), val twin: String = "",
 ) {
+    /** Whether it has been heard lately, or is connected. */
+    val isHere: Boolean get() = isConnected || signal != null
+
     val title: String get() = name.ifEmpty { if (maker.isEmpty()) "Without a name" else "$maker device" }
 
     /** Phones, watches and trackers change their address every few minutes, so that nobody can follow them. */
-    fun toGadget(): Gadget = Gadget("ble:$address", Way.BLUETOOTH, kind, address, 0, maker, "", name, details)
+    fun toGadget(): Gadget = twin.ifEmpty { address }.let { Gadget("ble:$it", Way.BLUETOOTH, kind, it, 0, maker, "", name, details) }
+
+    /** The page for what this phone plays through it. */
+    fun toSound(): Gadget = Gadget("sound:$address", Way.SOUND, if (kind.isSound) kind else GadgetKind.SPEAKER, address, 0, maker, "", name)
 }
 
 object Beacons {
     private val companies = mapOf(
-        0x0001 to "Nokia", 0x0006 to "Microsoft", 0x004C to "Apple", 0x0059 to "Nordic", 0x0075 to "Samsung", 0x0087 to "Garmin", 0x008A to "Jawbone", 0x009E to "Bose", 0x00C4 to "LG", 0x00CD to "Microchip", 0x00D2 to "AMS", 0x00E0 to "Google", 0x0100 to "TomTom", 0x0103 to "Bang & Olufsen",
+        0x0001 to "Nokia", 0x0055 to "Poly", 0x0067 to "Jabra", 0x0076 to "Creative", 0x0089 to "GN", 0x00CC to "Beats", 0x0114 to "Xiaomi", 0x01FC to "Wahoo", 0x022B to "Tesla", 0x0618 to "Audio-Technica", 0x0006 to "Microsoft", 0x004C to "Apple", 0x0059 to "Nordic", 0x0075 to "Samsung", 0x0087 to "Garmin", 0x008A to "Jawbone", 0x009E to "Bose", 0x00C4 to "LG", 0x00CD to "Microchip", 0x00D2 to "AMS", 0x00E0 to "Google", 0x0100 to "TomTom", 0x0103 to "Bang & Olufsen",
         0x012D to "Sony", 0x0157 to "Huami", 0x0171 to "Amazon", 0x01A9 to "Canon", 0x01AB to "Meta", 0x01D1 to "Polar", 0x01DA to "Logitech", 0x01DD to "Philips", 0x027D to "Huawei", 0x02E5 to "Espressif", 0x02FF to "Silicon Labs", 0x038F to "Xiaomi", 0x03C1 to "Ember", 0x0494 to "Sennheiser", 0x0499 to "Ruuvi",
         0x04D8 to "Harman", 0x0553 to "Nintendo", 0x0583 to "Oppo", 0x05A7 to "Sonos", 0x060F to "Signify", 0x067C to "Tile", 0x072F to "OnePlus", 0x0757 to "Vivo", 0x07D0 to "Tuya", 0x08A4 to "Realme", 0x0969 to "SwitchBot", 0x0A78 to "Tuya", 0x8801 to "Govee", 0x8802 to "Govee", 0xEC88 to "Govee", 0x0057 to "Harman", 0x0310 to "SGL",
     )
     private val members = mapOf(
-        0xFE2C to "Google", 0xFEAA to "Google", 0xFEF3 to "Google", 0xFCF1 to "Google", 0xFD6F to "Exposure notification", 0xFE95 to "Xiaomi", 0xFDAA to "Xiaomi", 0xFD5A to "Samsung", 0xFD69 to "Samsung", 0xFEED to "Tile", 0xFEEC to "Tile", 0xFE0F to "Signify", 0xFE9F to "Google", 0xFEB8 to "Meta", 0xFD3D to "SwitchBot", 0xFD50 to "Tuya", 0xFE07 to "Sonos",
+        0xFEFF to "Jabra", 0xFEFE to "GN", 0xFE2C to "Google", 0xFEAA to "Google", 0xFEF3 to "Google", 0xFCF1 to "Google", 0xFD6F to "Exposure notification", 0xFE95 to "Xiaomi", 0xFDAA to "Xiaomi", 0xFD5A to "Samsung", 0xFD69 to "Samsung", 0xFEED to "Tile", 0xFEEC to "Tile", 0xFE0F to "Signify", 0xFE9F to "Google", 0xFEB8 to "Meta", 0xFD3D to "SwitchBot", 0xFD50 to "Tuya", 0xFE07 to "Sonos",
         0xFEBE to "Bose", 0xFDD2 to "Bose", 0xFE59 to "Nordic", 0xFE00 to "Amazon", 0xFE03 to "Amazon", 0xFE15 to "Amazon", 0xFFF6 to "Matter", 0xFCB2 to "Apple",
     )
 
@@ -73,27 +85,114 @@ object Beacons {
     fun kindOf(deviceClass: Int): GadgetKind = when (deviceClass and 0x1FFC) {
         0x043C, 0x0438, 0x0444 -> GadgetKind.TV
         0x0424, 0x042C, 0x0430 -> GadgetKind.BOX
+        // Worn on the head, or for free hands.
+        0x0404, 0x0408, 0x0418 -> GadgetKind.HEADSET
         else -> when (deviceClass and 0x1F00) {
             0x0100 -> GadgetKind.COMPUTER
+            0x0200 -> GadgetKind.PHONE
             0x0400 -> GadgetKind.SPEAKER
+            0x0500 -> GadgetKind.INPUT
+            0x0700 -> GadgetKind.WATCH
             else -> GadgetKind.OTHER
         }
     }
 
-    private fun kindOf(name: String, advert: Advert): GadgetKind = when {
-        BleTongue.isLight(name) || advert.appearance shr 6 in listOf(0x15, 0x16, 0x1F) -> GadgetKind.LIGHT
-        Regex("""\b(tv|bravia|viera)\b|\[TV]""", RegexOption.IGNORE_CASE).containsMatchIn(name) || advert.appearance shr 6 == 5 -> GadgetKind.TV
-        advert.appearance shr 6 in listOf(0x21, 0x25) || Regex("speaker|soundbar|buds|headphone|earphone|airpods|jbl|bose|boat |soundcore|\\bWH-|\\bWF-", RegexOption.IGNORE_CASE).containsMatchIn(name) -> GadgetKind.SPEAKER
-        advert.appearance shr 6 == 2 -> GadgetKind.COMPUTER
+    private val tvNames = Regex("""\b(tv|bravia|viera)\b|\[TV]""", RegexOption.IGNORE_CASE)
+    private val speakerNames = Regex("""speaker|sound ?bar|\bspeak\d* ?\d+|jbl (flip|charge|go|xtreme|boombox|partybox|clip|pulse|bar)|boombox|megaboom|wonderboom|stone \d|echo (dot|show|studio)|homepod|soundlink|\bsrs-|\bht-|car ?(kit|play|audio)""", RegexOption.IGNORE_CASE)
+    private val headsetNames = Regex("""head ?set|head ?phone|ear ?phone|earbud|\bbuds?\b|buds ?\d|airpods|jabra|\bevolve|plantronics|\bpoly\b|voyager|blackwire|sennheiser|momentum|\bepos\b|\bWH-|\bWF-|\bWI-|quiet ?comfort|\bQC ?\d|\bbose\b|soundcore|airdopes|rockerz|\bboat\b|\bbeats\b|freebuds|\benco\b|\bear ?\(|jbl|skullcandy|shokz|aftershokz|hyperx|\btws\b|noise-cancel|\bpods?\b""", RegexOption.IGNORE_CASE)
+    private val watchNames = Regex("""watch|\bband\b|\bband ?\d|fitbit|amazfit|garmin|forerunner|\bfenix|whoop|\bfit ?\d""", RegexOption.IGNORE_CASE)
+    private val phoneNames = Regex("""phone|\bipad\b|galaxy (s|a|m|f|z|note|tab)|\bpixel|redmi|\bpoco\b|oneplus|realme|\bvivo\b|\boppo\b|\bmoto\b|\bSM-[A-Z]\d""", RegexOption.IGNORE_CASE)
+    private val inputNames = Regex("""keyboard|\bmouse\b|\bmx (keys|master|anywhere)|keychron|game ?pad|controller|dualsense|dualshock|joy-con|\bpen\b""", RegexOption.IGNORE_CASE)
+    private val computerNames = Regex("""macbook|\bimac\b|laptop|desktop-|thinkpad|\bpc\b|surface""", RegexOption.IGNORE_CASE)
+
+    /** What a device is, going by what it calls itself. */
+    fun kindOf(name: String): GadgetKind = when {
+        name.isEmpty() -> GadgetKind.OTHER
+        BleTongue.isLight(name) -> GadgetKind.LIGHT
+        tvNames.containsMatchIn(name) -> GadgetKind.TV
+        speakerNames.containsMatchIn(name) -> GadgetKind.SPEAKER
+        headsetNames.containsMatchIn(name) -> GadgetKind.HEADSET
+        watchNames.containsMatchIn(name) -> GadgetKind.WATCH
+        inputNames.containsMatchIn(name) -> GadgetKind.INPUT
+        phoneNames.containsMatchIn(name) -> GadgetKind.PHONE
+        computerNames.containsMatchIn(name) -> GadgetKind.COMPUTER
         Regex("plug|socket|switch", RegexOption.IGNORE_CASE).containsMatchIn(name) -> GadgetKind.PLUG
         Regex("\\bfan\\b", RegexOption.IGNORE_CASE).containsMatchIn(name) -> GadgetKind.FAN
         Regex("vacuum|roborock", RegexOption.IGNORE_CASE).containsMatchIn(name) -> GadgetKind.VACUUM
         else -> GadgetKind.OTHER
     }
 
+    private val brands = listOf(
+        "jabra" to "Jabra", "evolve" to "Jabra", "plantronics" to "Poly", "poly " to "Poly", "voyager" to "Poly", "bose" to "Bose", "sony" to "Sony", "wh-" to "Sony", "wf-" to "Sony", "srs-" to "Sony", "jbl" to "JBL", "sennheiser" to "Sennheiser", "momentum" to "Sennheiser", "epos" to "EPOS", "airpods" to "Apple",
+        "iphone" to "Apple", "ipad" to "Apple", "macbook" to "Apple", "homepod" to "Apple", "galaxy" to "Samsung", "samsung" to "Samsung", "boat" to "boAt", "airdopes" to "boAt", "rockerz" to "boAt", "beats" to "Beats", "soundcore" to "Anker", "realme" to "realme", "oneplus" to "OnePlus", "redmi" to "Xiaomi", "mi " to "Xiaomi",
+        "xiaomi" to "Xiaomi", "pixel" to "Google", "echo" to "Amazon", "fitbit" to "Fitbit", "amazfit" to "Amazfit", "garmin" to "Garmin", "logitech" to "Logitech", "mx " to "Logitech", "marshall" to "Marshall", "nothing" to "Nothing", "oppo" to "OPPO", "vivo" to "vivo", "motorola" to "Motorola", "moto " to "Motorola", "lg " to "LG",
+        "[tv] " to "Samsung", "bravia" to "Sony", "philips" to "Philips", "noise" to "Noise", "skullcandy" to "Skullcandy",
+    )
+
+    /** Who made it, going by what it calls itself. "" if that does not tell. */
+    fun makerOf(name: String): String = name.lowercase().let { small -> brands.firstOrNull { (start) -> small.startsWith(start) || " $start" in small }?.second.orEmpty() }
+
+    private val services = mapOf(
+        0x1805 to "Time", 0x1809 to "Thermometer", 0x180A to "Device information", 0x180D to "Heart rate", 0x180F to "Battery", 0x1810 to "Blood pressure", 0x1812 to "Keyboard and mouse", 0x1816 to "Cycling", 0x1818 to "Cycling power", 0x181A to "Environment", 0x181C to "User data", 0x1826 to "Fitness machine",
+        0x1844 to "Volume control", 0x184E to "LE Audio", 0x184F to "LE Audio broadcast", 0x1853 to "LE Audio", 0x1854 to "Hearing aid", 0xFDF0 to "Hearing aid", 0xFE2C to "Fast Pair", 0xFE95 to "Mi Home", 0xFEAA to "Eddystone", 0xFD6F to "Exposure notification", 0xFEED to "Tile", 0xFFF6 to "Matter", 0xFEF3 to "Nearby Share",
+        0xFE59 to "Firmware update", 0xFCD2 to "BTHome sensor", 0xFD5A to "SmartTag",
+    )
+
+    /** Whom to listen for while Android wants to know names: the makers and services with something to say at home. Pairs of a maker and a service, one of them null. */
+    val wanted: List<Pair<Int?, Int?>> = listOf(0x0067, 0x0055, 0x009E, 0x012D, 0x0075, 0x00C4, 0x0494, 0x01DA, 0x038F, 0x0157, 0x0969, 0xEC88, 0x07D0).map { it to null } + listOf(0xFE2C, 0xFE95, 0xFE0F, 0xFFF6, 0xFD3D).map { null to it }
+
+    /** How far away something is, roughly: walls and pockets weaken a signal as much as metres do. */
+    fun distance(signal: Int): String {
+        val metres = Math.pow(10.0, (-59 - signal) / 24.0)
+        return if (metres < 1) "right here" else if (metres < 10) "about ${Math.round(metres)}\u00A0m" else "10\u00A0m or more"
+    }
+
+    /**
+     * Phones, watches and others give themselves a new address every few minutes. The first two bits tell which kind of address it is.
+     *
+     * @param isClassic addresses of the old kind are always the maker's own
+     */
+    fun changesAddress(address: String, isClassic: Boolean): Boolean = !isClassic && address.take(2).toIntOrNull(16)?.let { it shr 6 == 1 } == true
+
+    private fun plain(name: String) = name.lowercase().removePrefix("le-").removePrefix("le_").removePrefix("le ").removeSuffix("-le").removeSuffix("_le").removeSuffix(" le").removeSuffix("(ble)").removeSuffix("-ble").trim()
+
+    /**
+     * A headset speaks the old and the new kind of Bluetooth at once, each under an address of its own, and would be listed twice. This puts both together.
+     */
+    fun merge(all: Collection<Beacon>): List<Beacon> {
+        val owners = all.filter { it.isClassic && it.name.isNotEmpty() }
+        if (owners.isEmpty()) return all.toList()
+        val twins = HashMap<String, MutableList<Beacon>>()
+        val rest = all.filter { beacon ->
+            val owner = if (beacon.isClassic || beacon.isPaired) null else if (beacon.name.isNotEmpty()) owners.firstOrNull { plain(it.name) == plain(beacon.name) } else owners.filter { it.isConnected && beacon.maker.isNotEmpty() && beacon.maker == it.maker && it.kind.isSound }.singleOrNull()
+            if (owner != null) twins.getOrPut(owner.address) { mutableListOf() } += beacon
+            owner == null
+        }
+        return rest.map { beacon ->
+            twins[beacon.address].orEmpty().fold(beacon) { whole, twin ->
+                whole.copy(
+                    maker = whole.maker.ifEmpty { twin.maker }, kind = if (whole.kind == GadgetKind.OTHER) twin.kind else whole.kind, signal = listOfNotNull(whole.signal, twin.signal).maxOrNull(), canConnect = whole.canConnect || twin.canConnect, obeys = whole.obeys || twin.obeys,
+                    readings = whole.readings.ifEmpty { twin.readings }, hint = whole.hint.ifEmpty { twin.hint }, details = whole.details + twin.details, seen = maxOf(whole.seen, twin.seen), offers = whole.offers + twin.offers, twin = if (twin.canConnect) twin.address else whole.twin,
+                )
+            }
+        }
+    }
+
+    private fun kindOf(name: String, advert: Advert): GadgetKind = kindOf(name).takeIf { it != GadgetKind.OTHER } ?: when (advert.appearance shr 6) {
+        0x01 -> GadgetKind.PHONE
+        0x02 -> GadgetKind.COMPUTER
+        0x03 -> GadgetKind.WATCH
+        0x05 -> GadgetKind.TV
+        0x0F -> GadgetKind.INPUT
+        0x15, 0x16, 0x1F -> GadgetKind.LIGHT
+        0x21 -> GadgetKind.SPEAKER
+        0x25, 0x29 -> GadgetKind.HEADSET
+        else -> if (0xFEFF in advert.services || advert.makers.containsKey(0x0067) || advert.makers.containsKey(0x0055)) GadgetKind.HEADSET else GadgetKind.OTHER
+    }
+
     fun read(address: String, name: String, advert: Advert, signal: Int, canConnect: Boolean, seen: Long): Beacon {
         val called = name.ifEmpty { advert.name }
-        val maker = advert.makers.keys.firstNotNullOfOrNull(companies::get) ?: (advert.services + advert.data.keys).firstNotNullOfOrNull(members::get).orEmpty()
+        val maker = advert.makers.keys.firstNotNullOfOrNull(companies::get) ?: (advert.services + advert.data.keys).firstNotNullOfOrNull(members::get) ?: makerOf(called)
         val bot = (advert.data[0xFD3D] ?: advert.data[0x0D00])?.firstOrNull()?.toInt()?.and(0x7F)?.toChar()?.takeIf { maker == "SwitchBot" || advert.data.containsKey(0x0D00) }
         val kind = when (bot) {
             'g', 'j' -> GadgetKind.PLUG
@@ -110,7 +209,7 @@ object Beacons {
             maker == "Matter" || 0xFFF6 in advert.data -> "It waits to be set up, for instance with Google Home."
             else -> ""
         }
-        return Beacon(address, called, maker, kind, signal, canConnect, obeys, readings = readings(advert), hint = hint, details = if (bot == null) emptyMap() else mapOf("bot" to "$bot"), seen = seen)
+        return Beacon(address, called, maker, kind, signal, canConnect, obeys, readings = readings(advert), hint = hint, details = if (bot == null) emptyMap() else mapOf("bot" to "$bot"), seen = seen, offers = (advert.services + advert.data.keys).mapNotNullTo(LinkedHashSet(), services::get))
     }
 
     /** Many thermometers tell everybody what they measure. */

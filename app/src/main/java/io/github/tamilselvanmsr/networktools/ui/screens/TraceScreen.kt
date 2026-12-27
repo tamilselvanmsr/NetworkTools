@@ -37,6 +37,7 @@ import io.github.tamilselvanmsr.networktools.core.net.TargetParser
 import io.github.tamilselvanmsr.networktools.core.trace.AsnLookup
 import io.github.tamilselvanmsr.networktools.core.trace.Hop
 import io.github.tamilselvanmsr.networktools.core.trace.Traceroute
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.TraceMethod
 import io.github.tamilselvanmsr.networktools.platform.traceEngine
 import io.github.tamilselvanmsr.networktools.ui.Arrive
@@ -180,7 +181,7 @@ fun TraceScreen(entry: Entry, onBack: () -> Unit, open: Open, model: TraceModel 
             }
             if (!model.exact) item { Notice("Before Android 12, times include starting the ping command, so they read a little high.") }
             val scale = hops.mapNotNull { it.worst }.maxOrNull() ?: 1.0
-            itemsIndexed(hops, key = { _, hop -> hop.ttl }) { index, hop ->
+            itemsIndexed(hops, key = uniqueKeys(hops) { hop -> hop.ttl }) { index, hop ->
                 ListRow(index == 0, index == hops.lastIndex) { HopRow(hop, scale) { hop.address?.let { open(Tool.WHOIS, it) } } }
             }
         }

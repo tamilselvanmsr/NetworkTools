@@ -58,6 +58,7 @@ import io.github.tamilselvanmsr.networktools.core.capture.Proto
 import io.github.tamilselvanmsr.networktools.core.scan.Protocol
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceFamily
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.ui.components.AppIcon
 import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
@@ -217,7 +218,7 @@ fun FilterBar(filter: FlowFilter, onChange: (FlowFilter) -> Unit, apps: List<Flo
 }
 
 fun LazyListScope.flowItems(lines: List<FlowLine>, isLive: Boolean, onOpen: (FlowLine) -> Unit) =
-    itemsIndexed(lines, key = { _, line -> "connection ${line.id}" }, contentType = { _, _ -> "connection" }) { index, line -> ListRow(index == 0, index == lines.lastIndex) { FlowItem(line, isLive) { onOpen(line) } } }
+    itemsIndexed(lines, key = uniqueKeys(lines) { line -> "connection ${line.id}" }, contentType = { _, _ -> "connection" }) { index, line -> ListRow(index == 0, index == lines.lastIndex) { FlowItem(line, isLive) { onOpen(line) } } }
 
 /** What became of a connection. Nothing for one that ended as it should. */
 @Composable

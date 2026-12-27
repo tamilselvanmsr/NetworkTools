@@ -86,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.remote.AskPerson
 import io.github.tamilselvanmsr.networktools.core.remote.FileSpace
 import io.github.tamilselvanmsr.networktools.core.remote.Paths
@@ -93,6 +94,7 @@ import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteFile
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
 import io.github.tamilselvanmsr.networktools.core.remote.SharesHidden
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.FileLink
 import io.github.tamilselvanmsr.networktools.platform.LinkState
 import io.github.tamilselvanmsr.networktools.platform.Question
@@ -225,7 +227,7 @@ class FilesModel(application: Application) : ToolModel(application) {
     fun connect() {
         connecting?.cancel()
         state.value = LinkState.Connecting
-        connecting = viewModelScope.launch {
+        connecting = viewModelScope.launch(Problems.handler) {
             val server = hub.book.find(id)
             if (server == null) {
                 state.value = LinkState.Failed("This server was not saved, so the app no longer knows how to reach it.")
@@ -302,7 +304,7 @@ class FilesModel(application: Application) : ToolModel(application) {
         hidesShares = false
         isLoading = true
         loading?.cancel()
-        loading = viewModelScope.launch {
+        loading = viewModelScope.launch(Problems.handler) {
             try {
                 val found = turn.withLock { look(folder) }
                 if (path == folder) content = found
@@ -351,7 +353,7 @@ class FilesModel(application: Application) : ToolModel(application) {
         if (work.isNotEmpty()) return
         val folder = path
         work = label
-        action = viewModelScope.launch {
+        action = viewModelScope.launch(Problems.handler) {
             try {
                 turn.withLock {
                     // Looking first makes sure that the connection works and that names are up to date.
@@ -412,7 +414,7 @@ class FilesModel(application: Application) : ToolModel(application) {
     fun offer(sources: List<Uri>) {
         if (sources.isEmpty()) return
         val folder = path
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 val outgoing = withContext(Dispatchers.IO) { sources.map { source -> hub.storage.describe(source).let { Outgoing(source, it.first, it.second) } } }
                 val there = turn.withLock { look(folder) }.map { it.name.lowercase() }.toSet()
@@ -567,7 +569,7 @@ fun FilesScreen(entry: Entry, onBack: () -> Unit, open: Open, /** Opens a page i
             Text(parts.filter { it.isNotEmpty() }.joinToString("  ·  "), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (files.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.FolderOff, "Nothing here", if (model.hiddenCount > 0) "Only hidden files, which the menu can show." else "This folder is empty.") }
-        itemsIndexed(files, key = { _, file -> file.path }) { index, file ->
+        itemsIndexed(files, key = uniqueKeys(files) { file -> file.path }) { index, file ->
             ListRow(index == 0, index == files.lastIndex) {
                 FileRow(file, file.path in marked, onMark = { model.mark(file) }, onMore = { shown = file }.takeIf { marked.isEmpty() }) { if (marked.isNotEmpty()) model.mark(file) else if (file.isFolder) model.go(file.path) else shown = file }
             }
@@ -661,7 +663,7 @@ private fun FileRow(file: RemoteFile, isMarked: Boolean, onMark: () -> Unit, /**
         Modifier.fillMaxWidth().combinedClickable(onLongClickLabel = "Select", onLongClick = onMark, onClick = onClick).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconTile(if (isMarked) Icons.Rounded.CheckCircle else iconOf(file), active = isMarked || file.isFolder, dimmed = file.isHidden && !isMarked)
+        IconTile(if (isMarked) Icons.Rounded.CheckCircle else iconOf(file), active = isMarked, dimmed = file.isHidden && !isMarked)
         Column(Modifier.weight(1f)) {
             Text(file.name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val detail = listOfNotNull(file.size?.takeIf { !file.isFolder }?.let(::bytesText), file.modified?.let(::dateTime), if (file.isLink) "Link" else null, file.note.takeIf { file.isFolder && file.modified == null && it.isNotEmpty() }).joinToString("  ·  ")
@@ -677,7 +679,7 @@ private fun FileSheet(file: RemoteFile, canChange: Boolean, onClose: () -> Unit,
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(bottom = 20.dp)) {
             Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconTile(iconOf(file), active = file.isFolder)
+                IconTile(iconOf(file))
                 Text(file.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             }
             Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
@@ -790,7 +792,7 @@ private fun TransferBar(transfers: List<Transfer>, hub: RemoteHub) {
                 if (active.isEmpty()) isOpen = false
             }) { Text("Clear finished") }
         }
-        LazyColumn(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { itemsIndexed(transfers, key = { _, transfer -> transfer.id }) { index, transfer -> Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(bottom = if (index == transfers.lastIndex) 24.dp else 6.dp)) { TransferRow(transfer, hub) } } }
+        LazyColumn(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { itemsIndexed(transfers, key = uniqueKeys(transfers) { transfer -> transfer.id }) { index, transfer -> Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(bottom = if (index == transfers.lastIndex) 24.dp else 6.dp)) { TransferRow(transfer, hub) } } }
     }
 }
 
@@ -800,7 +802,7 @@ private fun Progress(part: Float?) {
     if (part != null) LinearProgressIndicator(progress = { part }, modifier = Modifier.fillMaxWidth(), drawStopIndicator = {}) else LinearProgressIndicator(Modifier.fillMaxWidth())
 }
 
-fun LazyListScope.transferItems(transfers: List<Transfer>, hub: RemoteHub) = itemsIndexed(transfers, key = { _, transfer -> "transfer-${transfer.id}" }) { index, transfer -> ListRow(index == 0, index == transfers.lastIndex) { TransferRow(transfer, hub) } }
+fun LazyListScope.transferItems(transfers: List<Transfer>, hub: RemoteHub) = itemsIndexed(transfers, key = uniqueKeys(transfers) { transfer -> "transfer-${transfer.id}" }) { index, transfer -> ListRow(index == 0, index == transfers.lastIndex) { TransferRow(transfer, hub) } }
 
 /** What has become of it. */
 private fun Transfer.outcome(): String = when (state) {

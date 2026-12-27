@@ -125,7 +125,7 @@ fun PadFor(pad: Pad) {
         pad.kind == GadgetKind.FAN || skills.speeds > 0 -> FanPad(pad)
         Key.UP in skills.keys && Key.OK in skills.keys || skills.pointer -> ScreenPad(pad)
         skills.brightness || skills.color || pad.kind == GadgetKind.LIGHT -> LightPad(pad)
-        skills.volume || skills.position && Key.PLAY_PAUSE in skills.keys || pad.kind == GadgetKind.SPEAKER || Key.PLAY_PAUSE in skills.keys -> SoundPad(pad)
+        skills.volume || skills.position && Key.PLAY_PAUSE in skills.keys || pad.kind.isSound || Key.PLAY_PAUSE in skills.keys -> SoundPad(pad)
         skills.keys.isNotEmpty() || skills.parts.isNotEmpty() || skills.choices.isNotEmpty() || skills.position -> SwitchPad(pad)
     }
 }
@@ -182,7 +182,7 @@ private fun ScreenPad(pad: Pad) {
     val others = pad.skills.choices.filter { it.group != "Apps" && it.group != IrLine.BUTTONS }
     val faces = buildList {
         // A receiver has menus as well, but people turn it up and down far more often.
-        if (pad.kind == GadgetKind.SPEAKER && pad.skills.volume) add(Face.SOUND)
+        if (pad.kind.isSound && pad.skills.volume) add(Face.SOUND)
         if (Key.UP in pad) add(Face.REMOTE)
         if (pad.skills.pointer) add(Face.TOUCH)
         if (Key.D1 in pad) add(Face.NUMBERS)

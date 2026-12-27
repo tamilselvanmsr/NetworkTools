@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.net.DnsClient
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.IpInfoClient
@@ -110,7 +111,7 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
                 looking = key.first != LinkKind.NONE
                 // Settings arrive one after another when a network comes up.
                 delay(300)
-                examine()
+                attempt { examine() }
                 examined = key
             }
         }
@@ -138,10 +139,10 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
         if (now.kind == LinkKind.NONE) return@coroutineScope
         looking = true
         try {
-            val wan = async(Dispatchers.IO) { now.gateway.takeIf { it.isNotEmpty() && now.kind != LinkKind.MOBILE && now.kind != LinkKind.VPN }?.let { RouterWan.find(it) } }
-            val route = async(Dispatchers.IO) { route(now) }
-            val ipv6 = async(Dispatchers.IO) { if (now.ipv6.any { Ip.isPublic(it) }) PublicAddressClient.ipv6() else "" }
-            val ipv4 = withContext(Dispatchers.IO) { PublicAddressClient.ipv4() }
+            val wan = async(Dispatchers.IO) { now.gateway.takeIf { it.isNotEmpty() && now.kind != LinkKind.MOBILE && now.kind != LinkKind.VPN }?.let { attempt { RouterWan.find(it) } } }
+            val route = async(Dispatchers.IO) { attempt { route(now) }.orEmpty() }
+            val ipv6 = async(Dispatchers.IO) { if (now.ipv6.any { Ip.isPublic(it) }) attempt { PublicAddressClient.ipv6() }.orEmpty() else "" }
+            val ipv4 = withContext(Dispatchers.IO) { attempt { PublicAddressClient.ipv4() }.orEmpty() }
             var found = PublicAddress(ipv4, ipv6.await())
             if (found.any.isNotEmpty()) {
                 public = found
@@ -161,7 +162,7 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
         val routers = firstRouters(engine).filter { it.address != now.gateway }
         val server = monitor.dnsServer()
         routers.map { reply ->
-            async { PathHop(reply.address!!, reply.rttMs.takeIf { engine.exactTiming }, runCatching { DnsClient.reverse(server, InetAddress.getByName(reply.address), 1200) }.getOrNull().orEmpty()) }
+            async { PathHop(reply.address.orEmpty(), reply.rttMs.takeIf { engine.exactTiming }, runCatching { DnsClient.reverse(server, InetAddress.getByName(reply.address), 1200) }.getOrNull().orEmpty()) }
         }.awaitAll()
     }
 
@@ -216,7 +217,7 @@ class OverviewModel(application: Application) : AndroidViewModel(application) {
         if (health.isEmpty()) health = WebService.entries.associateWith { ServiceHealth(ServiceHealth.State.CHECKING) }
         WebService.entries.forEach { service ->
             launch {
-                val result = withContext(Dispatchers.IO) { WebServiceCheck.check(service.url) }
+                val result = withContext(Dispatchers.IO) { attempt { WebServiceCheck.check(service.url) } } ?: return@launch
                 health = health + (service to result)
             }
         }

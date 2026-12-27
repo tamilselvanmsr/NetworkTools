@@ -29,6 +29,7 @@ import android.telephony.TelephonyDisplayInfo
 import android.telephony.TelephonyManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.cell.CellRole
 import io.github.tamilselvanmsr.networktools.core.cell.FactGroup
 import io.github.tamilselvanmsr.networktools.core.cell.MobileCountries
@@ -102,10 +103,10 @@ class CellSource(private val context: Context) {
             val remembered = LinkedHashMap<String, Pair<Tower, Long>>()
             while (true) {
                 val now = System.currentTimeMillis()
-                val sims = managers.map { (slot, manager) -> status(slot, manager, overrides[slot], barring[slot].takeIf { Build.VERSION.SDK_INT >= 31 }) }
+                val sims = managers.mapNotNull { (slot, manager) -> attempt { status(slot, manager, overrides[slot], barring[slot].takeIf { Build.VERSION.SDK_INT >= 31 }) } }
                 for ((slot, manager) in managers) {
                     remembered.replaceAll { _, value -> value.copy(first = value.first.copy(serving = value.first.serving && value.first.sim != slot)) }
-                    for (info in cells(manager)) convert(info, slot)?.let { remembered[it.key] = it to now }
+                    for (info in cells(manager)) attempt { convert(info, slot) }?.let { remembered[it.key] = it to now }
                 }
                 // Neighbours come and go between readings, so keep them on screen for a while.
                 remembered.values.removeAll { now - it.second > if (aggressive) 60_000 else 15_000 }

@@ -38,11 +38,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Way
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.Bluetooth
 import io.github.tamilselvanmsr.networktools.platform.BluetoothState
 import io.github.tamilselvanmsr.networktools.ui.KeepAwake
@@ -81,7 +83,7 @@ class KeyboardModel(application: Application) : ToolModel(application) {
     fun look() {
         bluetooth = hub.bluetooth.state
         // Headphones have no use for a keyboard.
-        viewModelScope.launch { paired = hub.bluetooth.paired().filter { it.kind != GadgetKind.SPEAKER }.sortedBy { if (it.kind == GadgetKind.TV || it.kind == GadgetKind.BOX || it.kind == GadgetKind.COMPUTER) 0 else 1 } }
+        viewModelScope.launch(Problems.handler) { paired = hub.bluetooth.paired().filter { !it.kind.isSound }.sortedBy { if (it.kind == GadgetKind.TV || it.kind == GadgetKind.BOX || it.kind == GadgetKind.COMPUTER) 0 else 1 } }
     }
 
     private fun gadget(address: String, name: String, maker: String, kind: GadgetKind) = Gadget("keyboard:$address", Way.KEYBOARD, kind, address, 0, maker, "", name)
@@ -96,7 +98,7 @@ class KeyboardModel(application: Application) : ToolModel(application) {
     /** Becomes a keyboard, and waits for somebody who wants one. Android has to know that before the other side looks. */
     fun prepare(then: () -> Unit) {
         error = null
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 if (Build.VERSION.SDK_INT >= 28) hub.bluetooth.keyboard()
                 then()
@@ -112,7 +114,7 @@ class KeyboardModel(application: Application) : ToolModel(application) {
         waiting?.cancel()
         if (Build.VERSION.SDK_INT < 28) return
         isWaiting = true
-        waiting = viewModelScope.launch {
+        waiting = viewModelScope.launch(Problems.handler) {
             val clock = launch {
                 delay(seconds * 1000L)
                 isWaiting = false
@@ -192,7 +194,7 @@ fun KeyboardScreen(onBack: () -> Unit, open: Open, model: KeyboardModel = viewMo
         }
         if (model.paired.isNotEmpty()) {
             item(key = "paired") { SectionTitle("Paired with this phone") }
-            itemsIndexed(model.paired, key = { _, beacon -> beacon.address }) { index, beacon ->
+            itemsIndexed(model.paired, key = uniqueKeys(model.paired) { beacon -> beacon.address }) { index, beacon ->
                 ListRow(index == 0, index == model.paired.lastIndex) {
                     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Control") { open(Tool.GADGET, model.choose(beacon)) }.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         KindTile(beacon.kind)

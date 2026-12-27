@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.DataUsage
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NetworkPing
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Route
@@ -40,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,15 +53,18 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.screens.AccessPointScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.BluetoothScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CaptureScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CellScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ConnectionScreen
@@ -82,6 +89,8 @@ import io.github.tamilselvanmsr.networktools.ui.screens.NearbyScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PacketScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PingScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PortsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.ProblemsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.SavedWifiScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ServerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SimScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SpeedScreen
@@ -111,6 +120,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     LAN("Local network", "Every device, by name and address", Icons.Rounded.Lan, ToolGroup.DISCOVER),
     PORTS("Port scanner", "Open ports and what runs on them", Icons.Rounded.Radar, ToolGroup.DISCOVER),
     WIFI("Wi-Fi scanner", "Your connection and all networks in reach", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
+    SAVED_WIFI("Saved networks", "Wi-Fi you have used, with passwords", Icons.Rounded.Password, ToolGroup.DISCOVER),
     CELLS("Cell towers", "Base stations, bands and signal", Icons.Rounded.CellTower, ToolGroup.DISCOVER),
     CAPTURE("Packet capture", "Every connection and packet of your apps", Icons.Rounded.Sensors, ToolGroup.PROTECT),
     USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
@@ -126,8 +136,10 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     WEB("Web inspector", "Headers, certificate, TLS", Icons.Rounded.TravelExplore, ToolGroup.LOOK_UP),
     SUBNET("Subnet calculator", "Ranges, masks and splits", Icons.Rounded.Calculate, ToolGroup.LOOK_UP),
     WAKE("Wake-on-LAN", "Switch on a sleeping computer", Icons.Rounded.PowerSettingsNew, ToolGroup.LOOK_UP),
+    PROBLEMS("Problem reports", "Why the app has stopped or stumbled", Icons.Rounded.BugReport, ToolGroup.LOOK_UP),
     INFRARED("Infrared remotes", "Find the remote for a device by its brand", Icons.Rounded.SettingsRemote, null),
     LEARN("Own remote", "Teach the app a remote control", Icons.Rounded.Sensors, null),
+    BLUETOOTH("Bluetooth device", "", Icons.Rounded.Bluetooth, null),
     KEYBOARD("Phone as keyboard", "Keyboard, mouse and remote over Bluetooth", Icons.Rounded.Keyboard, null),
     GADGET("Device", "", Icons.Rounded.SettingsRemote, null),
     NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, null),
@@ -154,12 +166,16 @@ typealias Open = (tool: Tool, argument: String) -> Unit
 
 private val stackSaver = listSaver<List<Entry>, String>(
     save = { stack -> stack.map { "${it.id}|${it.tool.name}|${it.argument}" } },
-    restore = { saved -> saved.map { text -> text.split('|', limit = 3).let { Entry(it[0].toInt(), Tool.valueOf(it[1]), it[2]) } } },
+    // After an update there may be a page less.
+    restore = { saved -> saved.mapNotNull { text -> text.split('|', limit = 3).let { (id, name, argument) -> Tool.entries.firstOrNull { it.name == name }?.let { Entry(id.toInt(), it, argument) } } }.ifEmpty { listOf(Entry(0, Tool.HOME, "")) } },
 )
 
-/** @param asked the name of a page that a notification leads to, until [onShown] */
+/** Where a notification leads to: the name of a page, or of a tab of the front page, and what to show there. */
+data class Destination(val page: String, val argument: String = "")
+
+/** @param asked where to go first, until [onShown] */
 @Composable
-fun App(asked: String? = null, onShown: () -> Unit = {}) {
+fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
     var stack by rememberSaveable(stateSaver = stackSaver) { mutableStateOf(listOf(Entry(0, Tool.HOME, ""))) }
     // Every visit has a number of its own, also after going back. Pages tell by it whether they have been given something new.
     var visits by rememberSaveable { mutableIntStateOf(0) }
@@ -181,9 +197,13 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
     BackHandler(enabled = stack.size > 1 && stack.last().tool != Tool.FILES, onBack = goBack)
     LaunchedEffect(asked) {
         if (asked == null) return@LaunchedEffect
-        val page = Tool.entries.firstOrNull { it.name == asked }
+        val page = Tool.entries.firstOrNull { it.name == asked.page }
         if (page != null) {
-            if (stack.last().tool != page) open(page, "")
+            if (stack.last().tool != page || stack.last().argument != asked.argument && asked.argument.isNotEmpty()) open(page, asked.argument)
+        } else if (asked.page == HomeTab.CONTROL.name) {
+            stack.drop(1).forEach { holder.removeState(it.id) }
+            stack = stack.take(1)
+            tab = HomeTab.CONTROL
         } else if (stack.none { it.tool == Tool.FILES || it.tool == Tool.SHELL }) {
             // Whoever has files or a terminal open is where the notification leads to anyway.
             stack.drop(1).forEach { holder.removeState(it.id) }
@@ -195,14 +215,16 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
     val overview: OverviewModel = viewModel()
     val lan: LanModel = viewModel()
     val shown = stack.last().tool
+    val problems = (LocalContext.current.applicationContext as NetworkToolsApp).problems
+    SideEffect { problems.page = if (shown == Tool.HOME) "HOME ${tab.name}" else shown.name }
     // Both only work while a page that shows them is in front, and stop with the app.
     LifecycleStartEffect(shown, overview) {
-        val job = if (shown == Tool.HOME || shown == Tool.DEVICE || shown == Tool.INFO) lifecycleScope.launch { overview.watch(dashboard = shown == Tool.HOME) } else null
+        val job = if (shown == Tool.HOME || shown == Tool.DEVICE || shown == Tool.INFO) lifecycleScope.launch(Problems.handler) { overview.watch(dashboard = shown == Tool.HOME) } else null
         onStopOrDispose { job?.cancel() }
     }
     val local = shown == Tool.HOME || shown == Tool.LAN || shown == Tool.DEVICE || shown == Tool.NEARBY || shown == Tool.SERVER || shown == Tool.WIFI || shown == Tool.ACCESS_POINT
     LifecycleStartEffect(local, lan) {
-        val job = if (local) lifecycleScope.launch { lan.watch() } else null
+        val job = if (local) lifecycleScope.launch(Problems.handler) { lan.watch() } else null
         onStopOrDispose { job?.cancel() }
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -226,12 +248,15 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
                     Tool.WIFI -> WifiScreen(back, open, lan)
                     Tool.ACCESS_POINT -> AccessPointScreen(entry.argument, back, open, lan)
                     Tool.CELLS -> CellScreen(back, open)
+                    Tool.PROBLEMS -> ProblemsScreen(back)
+                    Tool.SAVED_WIFI -> SavedWifiScreen(entry.argument, back, open)
                     Tool.TOWER -> TowerScreen(entry.argument, back)
                     Tool.SIM -> SimScreen(entry.argument.toInt(), back, open)
                     Tool.INFRARED -> InfraredScreen(entry, back, swap)
                     Tool.LEARN -> LearnScreen(entry, back, swap)
                     Tool.KEYBOARD -> KeyboardScreen(back, open)
                     Tool.GADGET -> GadgetScreen(entry.argument, back, open)
+                    Tool.BLUETOOTH -> BluetoothScreen(entry.argument, back, open)
                     Tool.NEARBY -> NearbyScreen(back, open, lan)
                     Tool.FTP_SERVER -> FtpServerScreen(back)
                     Tool.SSH_SERVER -> SshServerScreen(back, open)
@@ -290,7 +315,7 @@ abstract class ToolModel(application: Application) : AndroidViewModel(applicatio
         job?.cancel()
         error = null
         running = true
-        job = viewModelScope.launch {
+        job = viewModelScope.launch(Problems.handler) {
             val current = coroutineContext.job
             try {
                 block()

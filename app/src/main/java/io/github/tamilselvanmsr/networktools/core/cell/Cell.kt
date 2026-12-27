@@ -117,13 +117,7 @@ data class Tower(
     val signalLabel: String
         get() {
             val value = dbm ?: return "No signal reading"
-            val limits = if (radio == Radio.LTE || radio == Radio.NR) listOf(-85, -100, -110) else listOf(-75, -90, -100)
-            return when {
-                value >= limits[0] -> "Strong"
-                value >= limits[1] -> "Good"
-                value >= limits[2] -> "Fair"
-                else -> "Weak"
-            }
+            return Terms.strengthOf(radio).gradeOf(value.toDouble()).label
         }
 }
 

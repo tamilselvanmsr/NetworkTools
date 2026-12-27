@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.platform.PhoneServer
 import io.github.tamilselvanmsr.networktools.platform.ServerSettings
 import io.github.tamilselvanmsr.networktools.platform.adoptFolder
@@ -85,7 +86,7 @@ class FtpServerModel(application: Application) : ToolModel(application) {
     private val drafts = Channel<ServerSettings>(Channel.CONFLATED)
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             settings = withContext(Dispatchers.IO) { server.settings() }
             for (draft in drafts) withContext(Dispatchers.IO) { server.save(draft) }
         }
@@ -105,11 +106,11 @@ class FtpServerModel(application: Application) : ToolModel(application) {
 
     fun start() {
         val chosen = settings ?: return
-        viewModelScope.launch(Dispatchers.IO) { server.start(chosen) }
+        viewModelScope.launch(Dispatchers.IO + Problems.handler) { server.start(chosen) }
     }
 
     fun halt() {
-        viewModelScope.launch(Dispatchers.IO) { server.stop() }
+        viewModelScope.launch(Dispatchers.IO + Problems.handler) { server.stop() }
     }
 
     suspend fun watch() {
@@ -173,7 +174,7 @@ fun FtpServerScreen(onBack: () -> Unit, model: FtpServerModel = viewModel()) {
         item(key = "folder") {
             Panel {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconTile(Icons.Rounded.Folder, active = settings.folder.isNotEmpty())
+                    IconTile(Icons.Rounded.Folder)
                     Column(Modifier.weight(1f)) {
                         Text("What to share", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(model.server.nameOf(settings.folder).ifEmpty { "Choose a folder first" }, style = MaterialTheme.typography.titleSmall)

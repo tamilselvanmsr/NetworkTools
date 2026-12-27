@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.net.closeQuietly
 import io.github.tamilselvanmsr.networktools.core.remote.AskPerson
 import io.github.tamilselvanmsr.networktools.core.remote.Connector
@@ -204,7 +205,7 @@ data class DownloadPlace(/** A folder that somebody has picked, "" for the usual
 
 /** What of the remote servers goes on in the background: terminals, transfers and this phone's own server. */
 class RemoteHub(private val context: Context, private val store: Store) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + Problems.handler)
     val storage = PhoneStorage(context)
     val book = RemoteBook(store)
     val keys = KeyBook(store)

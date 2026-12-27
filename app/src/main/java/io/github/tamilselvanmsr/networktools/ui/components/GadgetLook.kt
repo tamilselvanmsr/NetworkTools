@@ -32,10 +32,12 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FiberManualRecord
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Input
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subtitles
@@ -67,6 +70,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewList
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -112,6 +116,7 @@ val GadgetKind.icon: ImageVector
         GadgetKind.TV -> Icons.Rounded.Tv
         GadgetKind.BOX -> Icons.Rounded.LiveTv
         GadgetKind.SPEAKER -> Icons.Rounded.Speaker
+        GadgetKind.HEADSET -> Icons.Rounded.Headphones
         GadgetKind.LIGHT -> Icons.Rounded.EmojiObjects
         GadgetKind.PLUG -> Icons.Rounded.Power
         GadgetKind.FAN -> FanIcon
@@ -122,6 +127,9 @@ val GadgetKind.icon: ImageVector
         GadgetKind.CAMERA -> Icons.Rounded.Videocam
         GadgetKind.VACUUM -> Icons.Rounded.CleaningServices
         GadgetKind.COMPUTER -> Icons.Rounded.Computer
+        GadgetKind.PHONE -> Icons.Rounded.Smartphone
+        GadgetKind.WATCH -> Icons.Rounded.Watch
+        GadgetKind.INPUT -> Icons.Rounded.Keyboard
         GadgetKind.HUB -> Icons.Rounded.Hub
         GadgetKind.OTHER -> Icons.Rounded.DevicesOther
     }
@@ -131,7 +139,11 @@ val GadgetKind.tint: Tint
     get() = when (this) {
         GadgetKind.TV -> Tint.BLUE
         GadgetKind.BOX -> Tint.INDIGO
-        GadgetKind.SPEAKER -> Tint.VIOLET
+        GadgetKind.SPEAKER, GadgetKind.HEADSET -> Tint.VIOLET
+        GadgetKind.PHONE -> Tint.GREEN
+        GadgetKind.WATCH -> Tint.PINK
+        GadgetKind.COMPUTER -> Tint.INDIGO
+        GadgetKind.INPUT -> Tint.TEAL
         GadgetKind.LIGHT -> Tint.YELLOW
         GadgetKind.PLUG -> Tint.GREEN
         GadgetKind.FAN -> Tint.TEAL
@@ -139,7 +151,9 @@ val GadgetKind.tint: Tint
         GadgetKind.PROJECTOR, GadgetKind.PLAYER -> Tint.PINK
         GadgetKind.CLIMATE -> Tint.ORANGE
         GadgetKind.HUB -> Tint.LIME
-        GadgetKind.CAMERA, GadgetKind.VACUUM, GadgetKind.COMPUTER, GadgetKind.OTHER -> Tint.SLATE
+        GadgetKind.CAMERA -> Tint.RED
+        GadgetKind.VACUUM -> Tint.OLIVE
+        GadgetKind.OTHER -> Tint.SLATE
     }
 
 /** How the phone reaches a device. */
@@ -152,10 +166,7 @@ val Way.path: Pair<String, Tint>
 
 @Composable
 fun KindTile(kind: GadgetKind, modifier: Modifier = Modifier, size: Dp = 40.dp, dimmed: Boolean = false) {
-    val tint = if (dimmed) Tint.SLATE else kind.tint
-    Box(modifier.size(size).background(tint.background, RoundedCornerShape(size * 0.28f)), contentAlignment = Alignment.Center) {
-        Icon(kind.icon, contentDescription = null, tint = tint.content, modifier = Modifier.size(size * 0.56f))
-    }
+    IconTile(kind.icon, modifier, size = size, dimmed = dimmed, tint = kind.tint)
 }
 
 val AcMode.icon: ImageVector

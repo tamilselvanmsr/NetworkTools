@@ -32,10 +32,22 @@ jobs:
         run: mkdir -p ~/.gradle && echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
 
       # "full" is the build to install; "play" is the one a store would accept (see app/build.gradle.kts).
+      # A plugin or dependency now and then fails to download on the runner; retry that, but let a real
+      # build error fail at once.
       - name: Build with Gradle
         run: |
           set -o pipefail
-          ./gradlew assembleFullRelease assemblePlayRelease --no-configuration-cache 2>&1 | tee build.log
+          build() { ./gradlew assembleFullRelease assemblePlayRelease --no-configuration-cache 2>&1 | tee build.log; }
+          for attempt in 1 2 3; do
+            if build; then exit 0; fi
+            if ! grep -qiE "could not (resolve|download|get)|was not found in any of the following sources|read timed out|connection (reset|timed out)|premature end of|could not (read|write)" build.log; then
+              echo "Not a download problem; not retrying."
+              exit 1
+            fi
+            echo "Attempt $attempt failed while fetching dependencies; retrying in 20s."
+            sleep 20
+          done
+          exit 1
 
       # The reason of a failed build then stands on the page of the run, not only in its log.
       - name: Report why the build failed

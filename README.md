@@ -33,6 +33,14 @@ The third page makes the phone a remote control. **Scan everything nearby** look
 time. Tap a device to get the buttons, sliders, colour wheel or touchpad that fit it. The volume keys of the phone work there,
 too. Devices that you have used stay on the page, with a power button each.
 
+**Look around in the background** does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
+closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
+or on the page ends it. The first look at a network only takes stock and reports nobody. While the screen is off, the phone looks
+at most every 5 minutes, which spares the battery.
+
+A device that is connected has a notification of its own, with its battery level, buttons for the volume or the power, and
+*Disconnect*. Tap it to get to the device's page.
+
 | Way | Devices | The first time |
 |---|---|---|
 | **Wi-Fi** | *TVs and boxes:* Android TV and Google TV, Samsung, LG, Sony, Philips, Panasonic, Vizio, Roku, Fire TV, Chromecast, Kodi | Some TVs ask on the screen, or show a code to type in |
@@ -48,6 +56,11 @@ too. Devices that you have used stay on the page, with a power button each.
   send infrared, not receive it, so a Broadlink hub has to listen. Its larger models record radio remotes of 315 and 433 MHz, too.
 - **Import a remote** reads the `.ir` files of the Flipper Zero, Pronto codes and Broadlink codes. Every remote can be shared as
   such a file.
+- **Others around with Bluetooth** counts the devices in range that this phone does not know yet. Those that are paired with it,
+  and those that were here earlier, are listed below them. Each has a page with its signal, distance, battery, services and
+  history, and with *Connect*, *Pair* or *Forget*.
+- **Headsets and speakers** get a page with volume, playback and battery. Both addresses of a headset that speaks the old and the new
+  kind of Bluetooth, such as those by Jabra, appear as one device.
 - Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.
   Thermometers and sensors show what they measure without a connection.
 
@@ -62,7 +75,8 @@ confirmation or a login gets one from you.
 | **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it, in this app or in the right one. Pick the network to look at: Wi-Fi, Ethernet, your hotspot, mobile data, a VPN and what lies behind it, the provider's network after your router, or one that you type in. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
 | **Port scanner** | TCP and UDP, for a name, an address, a range (`192.168.1.1-50`) or a block (`192.168.1.0/24`). Identifies services by their banner, web title, certificate and version. |
 | **Wi-Fi scanner** | Your own Wi-Fi connection with its speed, addresses and the devices on it. All networks in reach by name, with their access points, channel, width, Wi-Fi generation, security, maker and signal history. A page for each access point puts everything it announces into words and shows the bytes. Also a channel graph, and the quietest channels. |
-| **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Tap a cell or a SIM for everything the phone knows. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
+| **Saved networks** | The Wi-Fi networks that you have used or added: password, security, last connection, how often and how long, access points, best speed and addresses. Shares each one as a QR code, and reads such codes from pictures. See [below](#saved-networks). |
+| **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Says how good each value is, how busy the cell seems and what speed to expect. Tap a cell or a SIM for everything the phone knows, and any value to read what it means. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
@@ -73,6 +87,9 @@ confirmation or a login gets one from you.
 | **Firewall** | Keeps apps offline on Wi-Fi or mobile data, and blocks hosts, addresses and ports. *Has to be unlocked.* |
 | **Malware detection** | Warns when an app contacts a host known for malware, phishing or crime, and blocks it. *Has to be unlocked.* |
 | **More** | DNS lookup (also over HTTPS), Whois, web and TLS inspector, subnet calculator, Wake-on-LAN. |
+| **Problem reports** | If something goes wrong inside the app, it writes down what and where. You can read the report, share it or delete it. Nothing is sent by itself. |
+
+The colours follow the phone's light or dark theme. The dark one is truly black, so an OLED screen leaves those pixels off.
 
 ### How devices are recognised
 
@@ -90,6 +107,18 @@ The app remembers the devices of each network on the phone, so it can say when e
 - **Provider's network** appears when there are private or CGNAT addresses between your router and the internet.
 - **VPN** covers the VPN's own block, and each private network that it leads to.
 - While the page is open, the app keeps mobile data awake next to Wi-Fi, if it is turned on.
+
+### Saved networks
+
+Android shows its own list of saved networks, and their passwords, to no other app. So this app keeps a list of its own:
+
+- **Networks you use** are added while the app is running, with the time, the access point, the speed and the addresses.
+- **Passwords** come in by a QR code. In Android's Wi-Fi settings, open a network, tap *Share*, take a screenshot, and share the picture with
+  Network Tools. Or type the password in.
+- **With root**, the app can read Android's list as a whole, if you ask it to.
+- **Android's saved networks** opens the original list in the settings.
+
+Passwords are encrypted like those of servers, and are only shown after the screen lock.
 
 ### Port scanner options
 
@@ -177,17 +206,17 @@ app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY
 
 | Permission | Why |
 |---|---|
-| Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools and *Connection info* (for the name of your Wi-Fi) ask for it. Up to Android 11, looking for Bluetooth devices needs it, too. |
+| Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools, *Connection info* and *Saved networks* (for the name of your Wi-Fi) ask for it. Up to Android 11, looking for Bluetooth devices needs it, too. |
 | Bluetooth, nearby devices | Optional. Finds and controls devices over Bluetooth, and makes the phone a keyboard. |
 | Infrared | Not asked for. Sends the codes of remote controls. |
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
 | VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
 | Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |
-| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or one of the servers is running, how far a transfer is, and warns of harmful hosts. |
+| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or one of the servers is running, how far a transfer is, which new devices are around and which are connected, and warns of harmful hosts. |
 | Storage | Android 8 and 9 only, for downloads from servers. |
 | All files | Optional, and only in the first of the two builds. Lets the FTP server offer the whole storage instead of one folder, and the shell read it. |
 | List of apps | Not asked for. Names and icons for the traffic tools. |
-| Start with the phone | Not asked for. Brings the firewall and the malware detection back. |
+| Start with the phone | Not asked for. Brings the firewall, the malware detection and the search for new devices back. |
 
 ## What leaves the phone
 
@@ -227,6 +256,11 @@ whole and compared there. A capture leaves the app only when you share or save i
   network, and the app remembers it.
 - Infrared is a one-way street: no device answers, so the app cannot tell whether a command has arrived, and it cannot search for
   devices that way.
+- On Android 10 and 11, the search for new devices finds those with Bluetooth only while the app is open.
+- Android has no official way for an app to connect or disconnect a headset. The app tries the unofficial one. Where the phone does not
+  allow it, the app says so and opens Android's Bluetooth settings.
+- Many Bluetooth devices change their address every few minutes. Without a name, nobody can tell whether such a device is a new one, so the app
+  reports only those with a name.
 - The malware detection finds apps by the hosts they contact. It does not examine the apps themselves.
 
 ## Building

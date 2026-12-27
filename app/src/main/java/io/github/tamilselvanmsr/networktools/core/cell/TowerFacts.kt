@@ -1,6 +1,7 @@
 package io.github.tamilselvanmsr.networktools.core.cell
 
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Facts that belong together, as label and value. */
 data class FactGroup(val title: String, val facts: List<Pair<String, String>>)
@@ -13,13 +14,14 @@ object TowerFacts {
 
     private fun group(title: String, vararg facts: Pair<String, Any?>) = FactGroup(title, facts.mapNotNull { (label, value) -> value?.toString()?.takeIf { it.isNotBlank() }?.let { label to it } })
 
-    fun of(tower: Tower): List<FactGroup> = listOf(identity(tower), frequency(tower), signal(tower), distance(tower)).filter { it.facts.isNotEmpty() }
+    fun of(tower: Tower): List<FactGroup> = listOf(signal(tower), speed(tower), distance(tower), frequency(tower), identity(tower)).filter { it.facts.isNotEmpty() }
 
     private fun identity(tower: Tower): FactGroup {
         val id = tower.cellId
         val country = MobileCountries.nameOf(tower.mcc)
         val facts = mutableListOf<Pair<String, Any?>>(
             "Operator" to tower.operator,
+            "Technology" to "${tower.radio.generation} ${tower.radio.label}",
             "Use" to (tower.role?.label ?: if (tower.serving) CellRole.PRIMARY.label else CellRole.NONE.label),
             "Network code (PLMN)" to listOf(tower.mcc, tower.mnc).filter { it.isNotEmpty() }.joinToString("-") + if (country.isEmpty()) "" else " · $country",
         )
@@ -79,11 +81,12 @@ object TowerFacts {
             "Frequency",
             "Band" to if (band == null) tower.bandName else if (tower.radio == Radio.GSM) band.name else "${band.code} · ${band.name}",
             "Also in bands" to tower.bands.drop(1).joinToString { if (tower.radio == Radio.NR) "n$it" else "B$it" },
+            "Good at" to down?.let(Terms::goodAt),
             "Duplex" to band?.duplex?.label,
             "Download frequency" to down?.let(::mhz),
             "Upload frequency" to tower.uplinkMhz?.takeIf { band?.duplex == Duplex.FDD }?.let(::mhz),
             "Channel number ($channel)" to tower.arfcn,
-            "Bandwidth" to tower.bandwidthKhz?.let { "${it / 1000.0} MHz" + (CellBands.lteBlocks(it)?.takeIf { tower.radio == Radio.LTE }?.let { blocks -> " · $blocks resource blocks" }.orEmpty()) },
+            "Bandwidth" to tower.bandwidthKhz?.let { "${it / 1000.0} MHz".replace(".0 ", " ") + (if (tower.radio == Radio.LTE) " of at most 20 MHz" else "") + (CellBands.lteBlocks(it)?.takeIf { tower.radio == Radio.LTE }?.let { blocks -> " · $blocks resource blocks" }.orEmpty()) },
             "Band covers, download" to band?.down?.let(::range),
             "Band covers, upload" to band?.up?.takeIf { band.duplex == Duplex.FDD }?.let(::range),
             "Frequency range" to down?.takeIf { tower.radio == Radio.NR }?.let { if (it < 7125) "FR1, below 7 GHz" else "FR2, millimetre waves" },
@@ -95,18 +98,26 @@ object TowerFacts {
         val isNr = tower.radio == Radio.NR
         return group(
             "Signal",
-            "Strength" to tower.dbm?.let { "$it dBm · ${tower.signalLabel.lowercase()}" },
-            (if (isNr) "SS-RSRP" else "RSRP") to tower.rsrp?.let { "$it dBm" },
-            (if (isNr) "SS-RSRQ" else "RSRQ") to tower.rsrq?.let { "$it dB" },
-            (if (isNr) "SS-SINR" else "SINR (RSSNR)") to tower.sinr?.let { "$it dB" },
-            "CSI-RSRP" to tower.csiRsrp?.let { "$it dBm" }, "CSI-RSRQ" to tower.csiRsrq?.let { "$it dB" }, "CSI-SINR" to tower.csiSinr?.let { "$it dB" },
-            "RSSI" to tower.rssi?.let { "$it dBm" },
-            "Ec/No" to tower.ecNo?.let { "$it dB" },
+            "Strength" to Terms.graded("Strength", tower.dbm, Terms.strengthOf(tower.radio)),
+            "Signal in percent" to Terms.percent(tower)?.let { "$it%" },
+            "Received power" to tower.dbm?.let(Terms::watts),
+            (if (isNr) "SS-RSRP" else "RSRP").let { it to Terms.graded(it, tower.rsrp) },
+            (if (isNr) "SS-RSRQ" else "RSRQ").let { it to Terms.graded(it, tower.rsrq) },
+            (if (isNr) "SS-SINR" else "SINR (RSSNR)").let { it to Terms.graded(it, tower.sinr) },
+            "CSI-RSRP" to Terms.graded("CSI-RSRP", tower.csiRsrp), "CSI-RSRQ" to Terms.graded("CSI-RSRQ", tower.csiRsrq), "CSI-SINR" to Terms.graded("CSI-SINR", tower.csiSinr),
+            "RSSI" to Terms.graded("RSSI", tower.rssi),
+            "Ec/No" to Terms.graded("Ec/No", tower.ecNo),
+            "Noise and interference" to tower.rsrp?.let { strength -> tower.sinr?.let { "${strength - it} dBm" } },
             "Channel quality (CQI)" to tower.cqi?.let { cqi -> "$cqi of 15" + modulation(cqi).let { if (it.isEmpty()) "" else " · $it" } },
             "Bit error class" to tower.bitErrors?.let { "$it of 7" },
-            "ASU" to tower.asu,
+            "ASU" to tower.asu?.let { if (tower.radio == Radio.LTE || isNr) "$it of 97" else if (tower.radio == Radio.GSM) "$it of 31" else "$it" },
+            "Cell is busy" to tower.rsrq?.takeIf { tower.radio == Radio.LTE }?.let { "About ${Terms.load(it)}%" },
         )
     }
+
+    private fun mbps(value: Double) = if (value >= 10) "About ${(value / 5).roundToInt() * 5} Mbps" else String.format(Locale.US, "About %.1f Mbps", value)
+
+    private fun speed(tower: Tower) = group("Speed", "Fastest this cell can do" to Terms.fastest(tower)?.let(::mbps), "Likely with this signal" to Terms.likely(tower)?.let(::mbps))
 
     /** What the reported quality allows, by 3GPP TS 36.213 table 7.2.3-1. */
     private fun modulation(cqi: Int): String = when (cqi) {

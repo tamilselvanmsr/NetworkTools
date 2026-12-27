@@ -41,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +57,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.ServiceHealth
 import io.github.tamilselvanmsr.networktools.core.net.WebService
@@ -69,11 +72,13 @@ import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.Legend
 import io.github.tamilselvanmsr.networktools.ui.components.Line
 import io.github.tamilselvanmsr.networktools.ui.components.LineChart
+import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PathView
 import io.github.tamilselvanmsr.networktools.ui.components.Refreshable
 import io.github.tamilselvanmsr.networktools.ui.components.Sparkline
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
+import io.github.tamilselvanmsr.networktools.ui.components.ago
 import io.github.tamilselvanmsr.networktools.ui.components.byteRateText
 import io.github.tamilselvanmsr.networktools.ui.components.color
 import io.github.tamilselvanmsr.networktools.ui.components.millisText
@@ -113,14 +118,23 @@ private fun OverviewPage(open: Open, overview: OverviewModel, lan: LanModel) {
     val scope = rememberCoroutineScope()
     Refreshable({
         lan.lookAgain()
-        scope.launch { overview.examine() }
-        scope.launch { overview.checkServices() }
+        scope.launch(Problems.handler) { overview.examine() }
+        scope.launch(Problems.handler) { overview.checkServices() }
     }, Modifier.fillMaxSize(), overview.looking) { OverviewList(open, overview, lan) }
 }
 
 @Composable
-private fun OverviewList(open: Open, overview: OverviewModel, lan: LanModel) {
+private fun OverviewList(open: Open, overview: OverviewModel, lan: LanModel, problems: ProblemsModel = viewModel()) {
+    LaunchedEffect(Unit) { problems.look(isPage = false) }
     LazyColumn(Modifier.fillMaxSize().widthIn(max = 640.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        problems.fresh?.let { problem ->
+            item(key = "problem") {
+                Notice("${problem.kind.title} ${ago(problem.time)}. A report says what happened, so that it can be fixed.", Tone.WARNING, action = "Look at the report") {
+                    problems.dismiss()
+                    open(Tool.PROBLEMS, "")
+                }
+            }
+        }
         item {
             val path = internetPath(overview, lan.entries.firstOrNull { it.device.isGateway || it.device.ip == overview.connection.gateway }, open)
             Panel { PathView(path.nodes, path.links) }

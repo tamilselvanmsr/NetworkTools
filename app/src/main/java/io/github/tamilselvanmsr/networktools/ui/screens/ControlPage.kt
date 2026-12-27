@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -78,16 +79,22 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
+import io.github.tamilselvanmsr.networktools.core.control.Beacons
 import io.github.tamilselvanmsr.networktools.core.control.Finder
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.Pace
+import io.github.tamilselvanmsr.networktools.core.control.SeenDevice
+import io.github.tamilselvanmsr.networktools.core.control.Sighting
 import io.github.tamilselvanmsr.networktools.core.control.Stranger
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.Bluetooth
 import io.github.tamilselvanmsr.networktools.platform.BluetoothState
 import io.github.tamilselvanmsr.networktools.platform.Control
@@ -95,22 +102,32 @@ import io.github.tamilselvanmsr.networktools.platform.ControlState
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
+import io.github.tamilselvanmsr.networktools.ui.components.Choices
+import io.github.tamilselvanmsr.networktools.ui.components.Hairline
+import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.PermissionState
 import io.github.tamilselvanmsr.networktools.ui.components.Refreshable
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
+import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
+import io.github.tamilselvanmsr.networktools.ui.components.ago
+import io.github.tamilselvanmsr.networktools.ui.components.clock
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
+import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.itemGap
 import io.github.tamilselvanmsr.networktools.ui.components.path
+import io.github.tamilselvanmsr.networktools.ui.components.rememberNotifications
 import io.github.tamilselvanmsr.networktools.ui.components.rememberPermissions
+import io.github.tamilselvanmsr.networktools.ui.components.tint
 import io.github.tamilselvanmsr.networktools.ui.components.wifiLevel
-import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -138,9 +155,49 @@ class ControlModel(application: Application) : ToolModel(application) {
         private set
     private var place: String? = null
     private var searchedAt = 0L
+    val watch = services.nearby
+
+    /** The address of the headphones that are being connected or disconnected now. */
+    var busyWith by mutableStateOf<String?>(null)
+        private set
+
+    /** Why that did not work, or "". */
+    var outcome by mutableStateOf("")
+        private set
 
     init {
-        viewModelScope.launch { hub.book.load() }
+        viewModelScope.launch(Problems.handler) { hub.book.load() }
+        viewModelScope.launch(Problems.handler) { hub.bluetooth.readBook() }
+    }
+
+    fun connect(address: String) = ask(address) { if (hub.bluetooth.connect(address)) "" else "Android did not connect it for this app. Its own Bluetooth settings can. The device has to be on, and not busy with another phone or computer." }
+    fun disconnect(address: String) = ask(address) { if (hub.bluetooth.disconnect(address)) "" else "This version of Android does not let other apps disconnect it. Its own Bluetooth settings can." }
+
+    private fun ask(address: String, work: suspend () -> String) {
+        if (busyWith != null) return
+        busyWith = address
+        outcome = ""
+        viewModelScope.launch(Problems.handler) {
+            try {
+                outcome = work()
+                if (outcome.isEmpty()) hub.control(soundOf(address)).run { it.refresh() }
+            } finally {
+                busyWith = null
+            }
+        }
+    }
+
+    private fun soundOf(address: String): Gadget = (hub.bluetooth.beacons.value.firstOrNull { it.address == address } ?: Beacon(address, "", "", GadgetKind.SPEAKER, null, canConnect = false, obeys = false)).toSound()
+
+    fun pair(address: String) {
+        outcome = if (hub.bluetooth.pair(address)) "" else "Android did not start the pairing. Some devices have to be put into pairing mode first, mostly by holding a button."
+    }
+
+    /** @return where the page for headphones and speakers finds them */
+    fun soundPage(beacon: Beacon): String {
+        val gadget = beacon.toSound()
+        hub.book.keepForNow(Appliance(gadget.key, listOf(gadget)))
+        return gadget.key
     }
 
     fun lookAtBluetooth() {
@@ -179,10 +236,10 @@ class ControlModel(application: Application) : ToolModel(application) {
             Finder.search(
                 listOf(InetAddress.getByName("255.255.255.255"), Ip.toInet(network.target.subnet.broadcast)), all.map(Ip::toInet), network.binder,
                 onChecked = { checked.incrementAndGet().let { if (it % 32 == 0) progress = it.toFloat() / (all.size * Finder.portCount) } },
-                onStranger = { stranger -> viewModelScope.launch { if (strangers.none { it.address == stranger.address && it.reason == stranger.reason }) strangers = (strangers + stranger).sortedBy { it.name.lowercase() } } },
+                onStranger = { stranger -> viewModelScope.launch(Problems.handler) { if (strangers.none { it.address == stranger.address && it.reason == stranger.reason }) strangers = (strangers + stranger).sortedBy { it.name.lowercase() } } },
             ) { gadget ->
                 if (gadget.address == own) return@search
-                viewModelScope.launch {
+                viewModelScope.launch(Problems.handler) {
                     val device = lan.find(gadget.address)?.device
                     // The address of its network card wakes it later, when it answers nothing else.
                     val mac = gadget.details["mac"] ?: device?.mac?.let(Mac::normalize)
@@ -204,11 +261,9 @@ class ControlModel(application: Application) : ToolModel(application) {
     }
 
     fun change(work: suspend () -> Unit) {
-        viewModelScope.launch { work() }
+        viewModelScope.launch(Problems.handler) { work() }
     }
 }
-
-private fun Beacon.toSpeaker() = Appliance("sound:$address", listOf(Gadget("sound:$address", Way.SOUND, GadgetKind.SPEAKER, address, 0, maker, "", name)))
 
 /** Everything that this phone can be a remote control for. */
 @Composable
@@ -227,9 +282,14 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
         onPauseOrDispose { }
     }
     LaunchedEffect(online, lan.chosen?.id) { model.refresh(lan) }
-    val mine = saved.orEmpty()
-    val near = (model.found + beacons.filter { it.obeys }.map { Appliance.of(listOf(it.toGadget())).first() } + beacons.filter { it.isConnected && it.kind == GadgetKind.SPEAKER }.map { it.toSpeaker() }).filter { seen -> mine.none { it.meets(seen) } }
-    val around = beacons.filter { beacon -> !beacon.obeys && !(beacon.isConnected && beacon.kind == GadgetKind.SPEAKER) }
+    FollowBluetooth(model.hub.bluetooth, access.granted)
+    val book by model.hub.bluetooth.book.collectAsState()
+    val log by model.watch.log.collectAsState()
+    // Headphones and speakers that Android looks after have a part of their own below.
+    val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
+    val near = (model.found + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } }
+    val connected = beacons.filter { it.isConnected && !it.obeys }
+    val around = remember(beacons, book) { Around.of(beacons, book?.devices.orEmpty()) }
     var showsAround by rememberSaveable { mutableStateOf(false) }
     var showsStrangers by rememberSaveable { mutableStateOf(false) }
     fun show(appliance: Appliance) {
@@ -238,8 +298,27 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     }
     Refreshable({ if (!model.running) model.search(lan, everyone = false) }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().widthIn(max = 720.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(itemGap)) {
-            item(key = "scan") { ScanPanel(model, model.found.sumOf { it.ways.size }, beacons.size, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, { open(Tool.INFRARED, "") }) { model.search(lan, everyone = true) } }
+            item(key = "scan") { ScanPanel(model, model.found.size, beacons.count { it.isHere && !it.isPaired }, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, { open(Tool.INFRARED, "") }) { model.search(lan, everyone = true) } }
             model.error?.let { item(key = "error") { Notice(it, Tone.WARNING) } }
+            item(key = "watch") { WatchPanel(model, access) }
+            if (connected.isNotEmpty()) {
+                item(key = "connected") { SectionTitle("Connected now") }
+                itemsIndexed(connected, key = uniqueKeys(connected) { beacon -> "connected-${beacon.address}" }) { index, beacon -> ListRow(index == 0, index == connected.lastIndex) { ConnectedRow(beacon) { if (beacon.kind.isSound) open(Tool.GADGET, model.soundPage(beacon)) else open(Tool.BLUETOOTH, beacon.address) } } }
+            }
+            if (log.all.isNotEmpty()) {
+                item(key = "log") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("New lately", Modifier.weight(1f))
+                        TextButton(onClick = model.watch::clearLog, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Clear") }
+                    }
+                }
+                val latest = log.all.take(5)
+                itemsIndexed(latest, key = uniqueKeys(latest) { sighting -> "new-${sighting.key}" }) { index, sighting ->
+                    ListRow(index == 0, index == latest.lastIndex) {
+                        SightingRow(sighting) { sighting.appliance?.let { open(Tool.GADGET, it.id) } ?: open(if (sighting.isBluetooth) Tool.BLUETOOTH else Tool.DEVICE, sighting.address) }
+                    }
+                }
+            }
             if (mine.isNotEmpty()) {
                 item(key = "mine") { SectionTitle("My devices") }
                 items(mine.chunked(2), key = { row -> "row-" + row.joinToString { it.id } }) { row ->
@@ -251,7 +330,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
             }
             if (near.isNotEmpty()) {
                 item(key = "near") { SectionTitle("Found nearby", trailing = count(near.size, "device")) }
-                itemsIndexed(near, key = { _, appliance -> "near-${appliance.id}" }) { index, appliance -> ListRow(index == 0, index == near.lastIndex) { FoundRow(appliance) { show(appliance) } } }
+                itemsIndexed(near, key = uniqueKeys(near) { appliance -> "near-${appliance.id}" }) { index, appliance -> ListRow(index == 0, index == near.lastIndex) { FoundRow(appliance) { show(appliance) } } }
             } else if (mine.isEmpty() && model.hasSearched && !model.running) item(key = "nothing") {
                 Notice(model.note.ifEmpty { "Nothing that takes orders has answered. Turn the TV or light on, and make sure that it is on the same Wi-Fi. With infrared, no network is needed at all." })
             }
@@ -272,9 +351,20 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                 item(key = "strangers") { Fold("Seen, but only obeys its maker's app", model.strangers.size, showsStrangers) { showsStrangers = !showsStrangers } }
                 if (showsStrangers) itemsIndexed(model.strangers, key = { index, _ -> "stranger-$index" }) { index, stranger -> ListRow(index == 0, index == model.strangers.lastIndex) { StrangerRow(stranger) } }
             }
-            if (around.isNotEmpty()) {
+            if (around.size > 0) {
                 item(key = "around") { Fold("Others around with Bluetooth", around.size, showsAround) { showsAround = !showsAround } }
-                if (showsAround) itemsIndexed(around.take(80), key = { _, beacon -> "ble-${beacon.address}" }) { index, beacon -> ListRow(index == 0, index == minOf(around.size, 80) - 1) { BeaconRow(beacon) { show(Appliance.of(listOf(beacon.toGadget())).first()) } } }
+                if (showsAround) {
+                    fun part(name: String, title: String, beacons: List<Beacon>, isQuiet: Boolean) {
+                        if (beacons.isEmpty()) return
+                        item(key = "around-$name") { SectionTitle(title, trailing = "${beacons.size}") }
+                        itemsIndexed(beacons, key = uniqueKeys(beacons) { beacon -> "$name-${beacon.address}" }) { index, beacon ->
+                            ListRow(index == 0, index == beacons.lastIndex) { BeaconRow(beacon, isQuiet, if (name == "earlier") book?.find(beacon.address) else null, isNew = book?.find(beacon.address)?.first?.let { it > around.newSince } == true) { open(Tool.BLUETOOTH, beacon.address) } }
+                        }
+                    }
+                    part("here", "In range", around.here, isQuiet = false)
+                    part("paired", "Paired with this phone", around.paired, isQuiet = true)
+                    part("earlier", "Seen earlier", around.earlier, isQuiet = true)
+                }
             }
         }
     }
@@ -320,7 +410,7 @@ private fun ScanPanel(model: ControlModel, onNetwork: Int, onBluetooth: Int, isA
 private fun Sense(icon: ImageVector, name: String, state: String, isOn: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     Column(modifier.clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHigh).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, contentDescription = null, tint = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = if (isOn) icon.tint.picture else MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp))
             Text(name, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false)
         }
         Text(state, style = MaterialTheme.typography.titleSmall, color = if (!isOn && onClick != null && (state == "Allow" || state == "Turn on")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -431,13 +521,102 @@ private fun StrangerRow(stranger: Stranger) {
     }
 }
 
+/** Everybody with Bluetooth who is not connected and takes no orders: those in the air, the phone's own that are away or silent, and those from earlier. */
+class Around(val here: List<Beacon>, val paired: List<Beacon>, val earlier: List<Beacon>, /** Whoever has first been seen after this counts as new, in milliseconds since 1970. */ val newSince: Long) {
+    val size: Int get() = here.size + paired.size + earlier.size
+
+    companion object {
+        fun of(beacons: List<Beacon>, book: List<SeenDevice>): Around {
+            val others = beacons.filter { !it.isConnected && !(it.obeys && it.isHere) }
+            val (paired, strangers) = others.partition { it.isPaired }
+            val present = beacons.flatMapTo(HashSet()) { listOf(it.address, it.twin) }
+            // Somebody without a name says little, so those come last.
+            val here = strangers.filter { it.isHere }.sortedBy { it.name.isEmpty() }.take(80)
+            val earlier = book.filter { it.address !in present }.take(80).map { it.toBeacon() }
+            // On the very first look, everybody is new, which tells nobody anything.
+            val oldest = book.minOfOrNull { it.first } ?: Long.MAX_VALUE
+            return Around(here, paired, earlier, maxOf(oldest + 60_000, System.currentTimeMillis() - 3_600_000))
+        }
+    }
+}
+
+/** The search in the background: whether it is on, how often it looks, and what the last look has brought. */
 @Composable
-private fun BeaconRow(beacon: Beacon, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(enabled = beacon.canConnect, onClickLabel = "Look inside", onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        KindTile(beacon.kind, dimmed = beacon.name.isEmpty())
+private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
+    val watch = model.watch
+    val isOn by watch.isOn.collectAsState()
+    val pace by watch.pace.collectAsState()
+    val look by watch.look.collectAsState()
+    val keeps by model.hub.keepsConnected.collectAsState()
+    val notifications = rememberNotifications()
+    Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Toggle("Look around in the background", if (isOn) "A notification tells you when somebody new turns up." else "Tells you when a new device turns up on the Wi-Fi or over Bluetooth, also while you use other apps.", isOn) { on ->
+            if (on && !notifications.isAllowed) notifications.ask() else if (on && !bluetooth.granted) bluetooth.request()
+            watch.turn(on)
+        }
+        AnimatedVisibility(isOn) {
+            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Choices(Pace.entries, pace, { watch.choose(it) }, title = "One look every") { it.label }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val counts = listOfNotNull(if (look.onNetwork > 0) "${look.onNetwork} on ${look.network}" else null, if (look.onBluetooth > 0) "${look.onBluetooth} over Bluetooth" else null).joinToString(", ")
+                    Column(Modifier.weight(1f)) {
+                        Text(if (look.isGoing) "Looking around now…" else if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}", style = MaterialTheme.typography.bodyMedium)
+                        if (counts.isNotEmpty()) Text(counts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = watch::lookNow, enabled = !look.isGoing) { Text("Look now") }
+                }
+                if (look.note.isNotEmpty()) Text(look.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!notifications.isAllowed) Notice("Notifications are off for this app, so it cannot tell you about anybody.", Tone.WARNING, action = "Turn them on") { notifications.ask() }
+                Text("With the screen off, it looks every 5 minutes at most, to spare the battery. “Stop” in its notification ends it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Hairline()
+        Toggle("Keep devices connected", "After you leave its page, a device stays connected, and a notification leads back to it.", keeps) { model.hub.chooseKeeping(it) }
+    }
+}
+
+/** Something that is connected to this phone over Bluetooth right now. */
+@Composable
+private fun ConnectedRow(beacon: Beacon, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(beacon.kind.icon, active = true, size = 46.dp, tint = beacon.kind.tint)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(beacon.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val purpose = beacon.links.filter { it != "Data" }.joinToString(" and ") { it.lowercase() }
+            Text(if (purpose.isEmpty()) "Connected" else "Connected for $purpose", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            beacon.battery?.let { Battery(it) }
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SightingRow(sighting: Sighting, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        KindTile(sighting.kind)
         Column(Modifier.weight(1f)) {
-            Text(beacon.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOf(beacon.maker.takeIf { it !in beacon.title }.orEmpty(), beacon.address, if (beacon.isPaired) "paired" else "").filter { it.isNotEmpty() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sighting.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sighting.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(ago(sighting.time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** @param isQuiet for those that are away or belong to the phone anyway, and so need no attention */
+@Composable
+private fun BeaconRow(beacon: Beacon, isQuiet: Boolean, seen: SeenDevice?, isNew: Boolean, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Details", onClick = onOpen).padding(horizontal = 14.dp, vertical = if (isQuiet) 7.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        KindTile(beacon.kind, size = if (isQuiet) 32.dp else 40.dp, dimmed = isQuiet || beacon.name.isEmpty())
+        Column(Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(beacon.title, Modifier.weight(1f, fill = false), style = if (isQuiet) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleSmall, color = if (isQuiet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (isNew && !isQuiet) Label("New", Tint.ORANGE)
+            }
+            val what = listOf(beacon.kind.label.takeIf { beacon.kind != GadgetKind.OTHER }.orEmpty(), beacon.maker.takeIf { !beacon.title.contains(it, ignoreCase = true) }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" by ")
+            Text(
+                listOf(what, if (seen != null) "last seen ${ago(seen.last)}" else if (isQuiet && beacon.signal == null) "not in range" else beacon.signal?.let(Beacons::distance).orEmpty(), beacon.address.takeIf { what.isEmpty() }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ").replaceFirstChar(Char::uppercase),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             if (beacon.readings.isNotEmpty()) Text(beacon.readings.joinToString("  ·  ") { it.second }, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
             if (beacon.hint.isNotEmpty()) Text(beacon.hint, style = MaterialTheme.typography.bodySmall)
         }

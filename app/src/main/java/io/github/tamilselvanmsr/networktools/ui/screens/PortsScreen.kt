@@ -39,6 +39,7 @@ import io.github.tamilselvanmsr.networktools.core.scan.Protocol
 import io.github.tamilselvanmsr.networktools.core.scan.ScanSpeed
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceLinks
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.AndroidLinkLayer
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
@@ -272,10 +273,10 @@ fun PortsScreen(entry: Entry, onBack: () -> Unit, open: Open, model: PortsModel 
         // With many targets, the ones with something to show come first and the silent ones are only counted.
         val shown = if (model.hosts.size == 1) model.hosts else model.hosts.filter { it.open.isNotEmpty() }
         if (model.hosts.size > 1) item { SectionTitle("${count(shown.size, "host")} with open ports", trailing = "of ${model.hosts.size}") }
-        for (host in shown) {
-            item(key = "head-${host.target}") { HostHeader(host, model.seconds) }
+        for ((at, host) in shown.withIndex()) {
+            item(key = "head-$at-${host.target}") { HostHeader(host, model.seconds) }
             val results = host.open + host.results.filter { it.state == PortState.OPEN_OR_FILTERED }.take(40)
-            itemsIndexed(results, key = { _, result -> "${host.target}-${result.protocol}-${result.port}" }) { index, result -> ListRow(index == 0, index == results.lastIndex) { ServiceRow(host.address.ifEmpty { host.target }, result.toService(host.target), openService) } }
+            itemsIndexed(results, key = uniqueKeys(results) { result -> "$at-${host.target}-${result.protocol}-${result.port}" }) { index, result -> ListRow(index == 0, index == results.lastIndex) { ServiceRow(host.address.ifEmpty { host.target }, result.toService(host.target), openService) } }
         }
     }
 }

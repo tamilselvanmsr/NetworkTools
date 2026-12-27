@@ -71,6 +71,7 @@ import io.github.tamilselvanmsr.networktools.core.capture.CaptureFile
 import io.github.tamilselvanmsr.networktools.core.capture.CaptureFormat
 import io.github.tamilselvanmsr.networktools.core.capture.Flow
 import io.github.tamilselvanmsr.networktools.core.capture.FlowApp
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.CaptureOrder
 import io.github.tamilselvanmsr.networktools.platform.Captures
 import io.github.tamilselvanmsr.networktools.platform.Guard
@@ -346,7 +347,7 @@ private fun Progress(model: CaptureModel, recording: Recording) {
     val log = model.guard.session?.log ?: return
     val now = ticking(recording) { recording.writer.let { Tally(log.receivedBytes, log.sentBytes, it.size, it.packets.size, it.isFull, it.failure, System.currentTimeMillis() - recording.started) } }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconTile(Icons.Rounded.Sensors, active = true, size = 44.dp)
+        IconTile(Icons.Rounded.Sensors, size = 44.dp)
         Column(Modifier.weight(1f)) {
             Text("Capturing for ${stopwatch(now.lasted)}", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
             Text("%,d %s".format(now.packets, if (now.packets == 1) "packet" else "packets"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -371,7 +372,7 @@ private fun Options(model: CaptureModel, open: Open) {
     val app = model.app
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClickLabel = "Choose an app") { choosing = true }) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (app == null) IconTile(Icons.Rounded.Apps, active = true, size = 36.dp) else AppIcon(app.packageName, size = 36.dp)
+            if (app == null) IconTile(Icons.Rounded.Apps, size = 36.dp) else AppIcon(app.packageName, size = 36.dp)
             Column(Modifier.weight(1f)) {
                 Text(app?.label ?: "All apps", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(app?.packageName ?: "Tap to capture a single app", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -422,7 +423,7 @@ private fun AppSheet(model: CaptureModel, onClose: () -> Unit, onChoose: (Instal
 @Composable
 private fun AppChoice(app: InstalledApp?, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(vertical = 9.dp, horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (app == null) IconTile(Icons.Rounded.Apps, active = true) else AppIcon(app.packageName)
+        if (app == null) IconTile(Icons.Rounded.Apps) else AppIcon(app.packageName)
         Column(Modifier.weight(1f)) {
             Text(app?.label ?: "All apps", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(app?.packageName ?: "Everything on this phone", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -538,7 +539,7 @@ private fun LazyListScope.files(model: CaptureModel, open: Open) {
     model.error?.let { item(key = "error") { Notice(it, Tone.CRITICAL) } }
     if (files == null) return
     if (files.isEmpty()) return item { EmptyState(Icons.Rounded.Description, "No stored captures", "Every capture is kept here, to look at again, share or save.") }
-    itemsIndexed(files, key = { _, file -> file.name }) { index, file -> ListRow(index == 0, index == files.lastIndex) { FileRow(file, model, open) } }
+    itemsIndexed(files, key = uniqueKeys(files) { file -> file.name }) { index, file -> ListRow(index == 0, index == files.lastIndex) { FileRow(file, model, open) } }
 }
 
 @Composable

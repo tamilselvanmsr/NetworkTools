@@ -14,6 +14,7 @@ import android.os.PowerManager
 import androidx.core.app.ServiceCompat
 import io.github.tamilselvanmsr.networktools.MainActivity
 import io.github.tamilselvanmsr.networktools.R
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.ui.components.partOf
 import io.github.tamilselvanmsr.networktools.ui.components.progressText
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +29,7 @@ import kotlinx.coroutines.launch
 /** Keeps terminals, transfers and this phone's own servers going while the app is not in front. */
 class RemoteService : Service() {
     private val hub by lazy { (application as NetworkToolsApp).services.remotes }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + Problems.handler)
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
 
     /** Terminals can sleep between two lines, but files cannot. */

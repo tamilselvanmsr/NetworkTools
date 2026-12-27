@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.capture.Rule
 import io.github.tamilselvanmsr.networktools.core.capture.RuleKind
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.Guard
 import io.github.tamilselvanmsr.networktools.platform.InstalledApp
 import io.github.tamilselvanmsr.networktools.ui.Open
@@ -184,7 +185,7 @@ fun PrivateDnsNotice(provider: String) {
 fun LockedPanel(icon: ImageVector, title: String, text: String, open: Open) {
     Panel {
         Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconTile(icon, active = true, size = 64.dp)
+            IconTile(icon, size = 64.dp)
             Text(title, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Button(onClick = { open(Tool.UNLOCK, "") }, shape = MaterialTheme.shapes.medium) {
@@ -208,7 +209,7 @@ private fun LazyListScope.appRules(apps: List<InstalledApp>, guard: Guard, searc
     }
     if (fitting.isEmpty()) return item { EmptyState(Icons.Rounded.Apps, if (group == AppGroup.BLOCKED && wanted.isEmpty()) "No app is blocked" else "Nothing fits", if (group == AppGroup.BLOCKED && wanted.isEmpty()) "Tap the Wi-Fi or mobile sign beside an app to keep it offline there." else "No app matches this search.") }
     item(key = "count") { SectionTitle(count(fitting.size, "app"), trailing = "Tap a sign to block") }
-    itemsIndexed(fitting, key = { _, app -> app.packageName }, contentType = { _, _ -> "app" }) { index, app ->
+    itemsIndexed(fitting, key = uniqueKeys(fitting) { app -> app.packageName }, contentType = { _, _ -> "app" }) { index, app ->
         val rule = rules[app.packageName]
         ListRow(index == 0, index == fitting.lastIndex) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -255,7 +256,7 @@ private fun LazyListScope.otherRules(guard: Guard, onAdd: () -> Unit) {
         }
     }
     if (rules.isEmpty()) return item { EmptyState(Icons.Rounded.Language, "No rules yet", "Add a host such as ads.example.com, an address block or a port. A connection in the packet capture can be blocked from its page, too.") }
-    itemsIndexed(rules, key = { _, rule -> rule.toLine() }) { index, rule ->
+    itemsIndexed(rules, key = uniqueKeys(rules) { rule -> rule.toLine() }) { index, rule ->
         ListRow(index == 0, index == rules.lastIndex) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconTile(rule.kind.icon)

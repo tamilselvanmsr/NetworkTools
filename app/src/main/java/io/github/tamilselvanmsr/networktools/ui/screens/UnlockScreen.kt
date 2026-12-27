@@ -123,7 +123,7 @@ fun UnlockScreen(onBack: () -> Unit, model: UnlockModel = viewModel()) {
 @Composable
 private fun Feature(icon: ImageVector, title: String, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconTile(icon, active = true)
+        IconTile(icon)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -70,6 +70,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.terminal.TerminalKey
 import io.github.tamilselvanmsr.networktools.platform.LinkState
@@ -315,7 +316,7 @@ private fun Key(label: String, modifier: Modifier, description: String = label, 
                     isDown = true
                     if (repeats) {
                         press()
-                        val job = scope.launch {
+                        val job = scope.launch(Problems.handler) {
                             delay(400)
                             while (true) {
                                 press()

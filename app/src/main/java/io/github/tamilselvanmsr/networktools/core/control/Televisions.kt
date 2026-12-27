@@ -35,8 +35,9 @@ abstract class SocketLine(gadget: Gadget, binder: NetBinder) : Line(gadget, bind
         this.link = link
         thread(name = "device", isDaemon = true) {
             try {
-                while (link.isOpen) link.receive(60_000)?.let { text -> runCatching { JSONObject(text) }.getOrNull()?.let(::hear) }
-            } catch (_: IOException) {
+                // What makes no sense to this app is left out.
+                while (link.isOpen) link.receive(60_000)?.let { text -> runCatching { hear(JSONObject(text)) } }
+            } catch (_: Exception) {
             } finally {
                 link.close()
                 val error = IOException("The device has closed the connection")
@@ -777,9 +778,10 @@ class CastLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
                     }
                     misses = 0
                     if (size !in 0..1_000_000) throw IOException("The device sent something that makes no sense")
-                    hear(ProtoReader(ByteArray(size).also(input::readFully)))
+                    val message = ByteArray(size).also(input::readFully)
+                    runCatching { hear(ProtoReader(message)) }
                 }
-            } catch (_: IOException) {
+            } catch (_: Exception) {
             } finally {
                 line.closeQuietly()
                 waiting.values.forEach { it.completeExceptionally(IOException("The device has closed the connection")) }

@@ -170,7 +170,7 @@ class IperfServer(
                 }
                 streams[packet.socketAddress]?.takeIf { !it.sending }?.received(buffer, packet.length)
             }
-        } catch (_: IOException) {
+        } catch (_: Exception) {
             // Closed when the test ends.
         }
     }

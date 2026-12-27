@@ -55,12 +55,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.remote.KeyKind
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
 import io.github.tamilselvanmsr.networktools.core.remote.SshKey
 import io.github.tamilselvanmsr.networktools.core.remote.SshLogin
 import io.github.tamilselvanmsr.networktools.core.remote.UntrustedServer
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
@@ -99,7 +101,7 @@ class KeysModel(application: Application) : ToolModel(application) {
     class Outcome(val title: String, val text: String, /** A server that could log in with this key from now on. */ val offer: Pair<Remote, SshKey>? = null)
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.keys.load()
             hub.book.load()
         }
@@ -108,7 +110,7 @@ class KeysModel(application: Application) : ToolModel(application) {
     private fun act(label: String, block: suspend () -> Unit) {
         if (work.isNotEmpty()) return
         work = label
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             try {
                 block()
             } catch (cancelled: CancellationException) {
@@ -173,7 +175,7 @@ fun KeysScreen(onBack: () -> Unit, model: KeysModel = viewModel()) {
         if (model.work.isNotEmpty()) item(key = "work") { Working(model.work) }
         val all = keys ?: return@ToolScreen
         if (all.isEmpty()) item(key = "none") { EmptyState(Icons.Rounded.Key, "Log in without a password", "A key has two halves. The public one goes to the server. The private one stays here and opens the door. Create a pair, or import the one you use on your computer.") }
-        itemsIndexed(all, key = { _, key -> key.id }) { index, key -> ListRow(index == 0, index == all.lastIndex) { KeyRow(key) { shown = key.id } } }
+        itemsIndexed(all, key = uniqueKeys(all) { key -> key.id }) { index, key -> ListRow(index == 0, index == all.lastIndex) { KeyRow(key) { shown = key.id } } }
         if (all.isNotEmpty()) item(key = "about") { Text("The private halves are encrypted with a key that never leaves this phone. Servers that you have set up with a key keep working when you delete it here.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     if (isMaking) NewKeyDialog(android.os.Build.MODEL.orEmpty(), { isMaking = false }) { kind, name, passphrase -> model.make(kind, name, passphrase) { shown = it.id } }
@@ -203,7 +205,7 @@ private fun Working(text: String) {
 @Composable
 private fun KeyRow(key: SshKey, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconTile(Icons.Rounded.Key, active = true)
+        IconTile(Icons.Rounded.Key)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(key.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -230,7 +232,7 @@ private fun KeySheet(key: SshKey, model: KeysModel, onClose: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 20.dp)) {
             Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconTile(Icons.Rounded.Key, active = true)
+                IconTile(Icons.Rounded.Key)
                 Column(Modifier.weight(1f)) {
                     Text(key.name, style = MaterialTheme.typography.titleMedium)
                     Text("${key.kind}, from ${dateTime(key.created)}" + if (key.isLocked) ", with passphrase" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

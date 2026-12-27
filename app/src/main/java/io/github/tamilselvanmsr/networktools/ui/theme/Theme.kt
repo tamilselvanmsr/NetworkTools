@@ -36,25 +36,33 @@ data class Signals(
  * A quiet background with writing of the same hue, for labels that stand for a kind of thing. The writing has a contrast of at
  * least 6.5 to 1 against its background in both themes, and the words always say what the colour does.
  */
-enum class Tint(private val light: Pair<Long, Long>, private val dark: Pair<Long, Long>) {
-    BLUE(0xFFE2EEFF to 0xFF024E9A, 0xFF173254 to 0xFFB8D7FE),
-    GREEN(0xFFD6F7DC to 0xFF016129, 0xFF113B1D to 0xFFA4E7B2),
-    VIOLET(0xFFF0E9FF to 0xFF5D3890, 0xFF372850 to 0xFFDBCAFE),
-    ORANGE(0xFFFEE8D8 to 0xFF783F02, 0xFF4B2705 to 0xFFFFC79E),
-    PINK(0xFFFFE4F2 to 0xFF812661, 0xFF4A213A to 0xFFFEBEE1),
-    TEAL(0xFFC7F8F7 to 0xFF055C5C, 0xFF033A3A to 0xFF7DE9E8),
-    RED(0xFFFEE7E4 to 0xFF8D2425, 0xFF4F211F to 0xFFFEC4BE),
-    OLIVE(0xFFF1EFC9 to 0xFF575203, 0xFF373301 to 0xFFDED88A),
-    INDIGO(0xFFE7ECFF to 0xFF3C449B, 0xFF282E55 to 0xFFC8D2FE),
-    LIME(0xFFE3F4D0 to 0xFF3E5A01, 0xFF27380C to 0xFFC1E19A),
-    YELLOW(0xFFFCEBC7 to 0xFF664B00, 0xFF402E01 to 0xFFF3D086),
-    SLATE(0xFFE7EEF5 to 0xFF48515B, 0xFF2C3239 to 0xFFCBD6E1),
+enum class Tint(private val light: Pair<Long, Long>, private val dark: Pair<Long, Long>, /** For pictures, in the light and in the dark theme. */ private val pictures: Pair<Long, Long>) {
+    BLUE(0xFFE2EEFF to 0xFF024E9A, 0xFF11294A to 0xFFB8D7FE, 0xFF1F6FD6 to 0xFF6FB1FF),
+    GREEN(0xFFD6F7DC to 0xFF016129, 0xFF0C3017 to 0xFFA4E7B2, 0xFF158A3A to 0xFF5BD778),
+    VIOLET(0xFFF0E9FF to 0xFF5D3890, 0xFF2D2044 to 0xFFDBCAFE, 0xFF7A4FC9 to 0xFFB79BFF),
+    ORANGE(0xFFFEE8D8 to 0xFF783F02, 0xFF3F2004 to 0xFFFFC79E, 0xFFC45A00 to 0xFFFF9D4D),
+    PINK(0xFFFFE4F2 to 0xFF812661, 0xFF3D1A30 to 0xFFFEBEE1, 0xFFC23A86 to 0xFFFF86C6),
+    TEAL(0xFFC7F8F7 to 0xFF055C5C, 0xFF023030 to 0xFF7DE9E8, 0xFF0A8585 to 0xFF3FD4D2),
+    RED(0xFFFEE7E4 to 0xFF8D2425, 0xFF421A18 to 0xFFFEC4BE, 0xFFCF3B3B to 0xFFFF8A80),
+    OLIVE(0xFFF1EFC9 to 0xFF575203, 0xFF2D2A01 to 0xFFDED88A, 0xFF7C7400 to 0xFFCFC54A),
+    INDIGO(0xFFE7ECFF to 0xFF3C449B, 0xFF202548 to 0xFFC8D2FE, 0xFF4F5BD5 to 0xFF9CA8FF),
+    LIME(0xFFE3F4D0 to 0xFF3E5A01, 0xFF1F2D09 to 0xFFC1E19A, 0xFF5B8200 to 0xFFA5D25C),
+    YELLOW(0xFFFCEBC7 to 0xFF664B00, 0xFF352601 to 0xFFF3D086, 0xFF9A7000 to 0xFFF2C14E),
+    SLATE(0xFFE7EEF5 to 0xFF48515B, 0xFF22272D to 0xFFCBD6E1, 0xFF5B6673 to 0xFFA7B4C2),
     ;
 
     val background: Color
         @Composable get() = Color(if (LocalDark.current) dark.first else light.first)
     val content: Color
         @Composable get() = Color(if (LocalDark.current) dark.second else light.second)
+
+    /** More vivid than [content], and still at least 3 to 1 against the page and against [background]. */
+    val picture: Color
+        @Composable get() = Color(if (LocalDark.current) pictures.second else pictures.first)
+
+    /** For a picture on top of [picture]. */
+    val onPicture: Color
+        @Composable get() = if (LocalDark.current) Color(dark.first) else Color.White
 }
 
 private val LocalDark = staticCompositionLocalOf { false }
@@ -66,7 +74,7 @@ private val lightSignals = Signals(
 
 private val darkSignals = Signals(
     series1 = Color(0xFF338CED), series2 = Color(0xFFE76624), series3 = Color(0xFF00A888), muted = Color(0xFF5C646E),
-    good = Color(0xFF0AAC23), warning = Color(0xFFFBB315), serious = Color(0xFFF18A59), critical = Color(0xFFDC3C3D), hairline = Color(0xFF2F3338),
+    good = Color(0xFF0AAC23), warning = Color(0xFFFBB315), serious = Color(0xFFF18A59), critical = Color(0xFFE5484D), hairline = Color(0xFF25282D),
 )
 
 private val lightColors = lightColorScheme(
@@ -79,13 +87,14 @@ private val lightColors = lightColorScheme(
     error = Color(0xFFB92526), onError = Color.White, errorContainer = Color(0xFFFCE3E3), onErrorContainer = Color(0xFF7A1415),
 )
 
+/** The page is truly black, so that OLED screens leave those pixels off. Panels are just light enough to stand out. */
 private val darkColors = darkColorScheme(
     primary = Color(0xFF6AABF1), onPrimary = Color(0xFF06264D), primaryContainer = Color(0xFF17375F), onPrimaryContainer = Color(0xFFCCE3FD),
     secondary = Color(0xFFB4BDC8), onSecondary = Color(0xFF1C2228), secondaryContainer = Color(0xFF17375F), onSecondaryContainer = Color(0xFFCCE3FD),
     tertiary = Color(0xFF6CD67A), onTertiary = Color(0xFF00390A),
-    background = Color(0xFF0E1013), onBackground = Color(0xFFECEEF1), surface = Color(0xFF0E1013), onSurface = Color(0xFFECEEF1),
-    surfaceVariant = Color(0xFF282C31), onSurfaceVariant = Color(0xFFA3ABB5), outline = Color(0xFF727A84), outlineVariant = Color(0xFF363B41),
-    surfaceContainerLowest = Color(0xFF0A0C0E), surfaceContainerLow = Color(0xFF191B1E), surfaceContainer = Color(0xFF191B1E), surfaceContainerHigh = Color(0xFF22252A), surfaceContainerHighest = Color(0xFF282C31),
+    background = Color.Black, onBackground = Color(0xFFECEEF1), surface = Color.Black, onSurface = Color(0xFFECEEF1),
+    surfaceVariant = Color(0xFF202327), onSurfaceVariant = Color(0xFFA3ABB5), outline = Color(0xFF727A84), outlineVariant = Color(0xFF30343A),
+    surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0F1113), surfaceContainer = Color(0xFF0F1113), surfaceContainerHigh = Color(0xFF1A1D21), surfaceContainerHighest = Color(0xFF23262B),
     error = Color(0xFFF08A8A), onError = Color(0xFF4A0A0B), errorContainer = Color(0xFF4A1819), onErrorContainer = Color(0xFFFCDADA),
 )
 

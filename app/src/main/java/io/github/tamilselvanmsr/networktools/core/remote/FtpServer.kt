@@ -84,7 +84,8 @@ class FtpServer(
                 thread(name = "ftp-client", isDaemon = true) {
                     try {
                         client.serve()
-                    } catch (_: IOException) {
+                    } catch (_: Exception) {
+                        // The client has gone, or sent something that is no FTP.
                     } finally {
                         client.close()
                         clients -= client

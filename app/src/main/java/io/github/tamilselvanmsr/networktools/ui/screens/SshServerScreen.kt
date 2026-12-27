@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.remote.ServerEvent
 import io.github.tamilselvanmsr.networktools.core.remote.SshKey
 import io.github.tamilselvanmsr.networktools.platform.SshSettings
@@ -92,7 +93,7 @@ class SshServerModel(application: Application) : ToolModel(application) {
     private val drafts = Channel<SshSettings>(Channel.CONFLATED)
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.keys.load()
             settings = withContext(Dispatchers.IO) { server.settings() }
             for (draft in drafts) withContext(Dispatchers.IO) { server.save(draft) }
@@ -107,7 +108,7 @@ class SshServerModel(application: Application) : ToolModel(application) {
 
     /** @param edit gets those who may log in at the moment */
     fun changeGuests(edit: (List<String>) -> List<String>) {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             guests = withContext(Dispatchers.IO) {
                 server.guests.set(edit(server.guests.list()).distinct())
                 server.guests.list()
@@ -117,16 +118,16 @@ class SshServerModel(application: Application) : ToolModel(application) {
 
     fun refresh() {
         mayUseEverything = hub.server.mayUseEverything
-        viewModelScope.launch { guests = withContext(Dispatchers.IO) { server.guests.list() } }
+        viewModelScope.launch(Problems.handler) { guests = withContext(Dispatchers.IO) { server.guests.list() } }
     }
 
     fun start() {
         val chosen = settings ?: return
-        viewModelScope.launch { server.start(chosen) }
+        viewModelScope.launch(Problems.handler) { server.start(chosen) }
     }
 
     fun halt() {
-        viewModelScope.launch(Dispatchers.IO) { server.stop() }
+        viewModelScope.launch(Dispatchers.IO + Problems.handler) { server.stop() }
     }
 
     suspend fun watch() {

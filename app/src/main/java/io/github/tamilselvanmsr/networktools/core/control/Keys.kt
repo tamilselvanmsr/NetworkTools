@@ -5,6 +5,7 @@ enum class GadgetKind(val label: String, val plural: String) {
     TV("TV", "TVs"),
     BOX("TV box", "TV boxes"),
     SPEAKER("Speaker", "Speakers and receivers"),
+    HEADSET("Headset", "Headphones and headsets"),
     LIGHT("Light", "Lights"),
     PLUG("Plug", "Plugs and switches"),
     FAN("Fan", "Fans"),
@@ -15,8 +16,15 @@ enum class GadgetKind(val label: String, val plural: String) {
     CAMERA("Camera", "Cameras"),
     VACUUM("Vacuum cleaner", "Vacuum cleaners"),
     COMPUTER("Computer", "Computers"),
+    PHONE("Phone", "Phones and tablets"),
+    WATCH("Watch or band", "Watches and bands"),
+    INPUT("Keyboard or mouse", "Keyboards, mice and gamepads"),
     HUB("Hub", "Hubs"),
     OTHER("Device", "Other devices"),
+    ;
+
+    /** Whether it is there to be listened to. */
+    val isSound: Boolean get() = this == SPEAKER || this == HEADSET
 }
 
 /** The buttons that this app knows how to arrange. Remote controls have others too, which it shows by their names. */

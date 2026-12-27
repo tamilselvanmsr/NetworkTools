@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.provider.Settings
 import android.telephony.TelephonyManager
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
 import io.github.tamilselvanmsr.networktools.core.lan.ScanBlock
 import io.github.tamilselvanmsr.networktools.core.lan.ScanPlan
@@ -32,6 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
@@ -106,6 +108,8 @@ data class Connection(
     val operator: String = "",
     /** Whether apps use it when they do not choose a network themselves. */
     val isActive: Boolean = false,
+    /** Android's number for this connection. It stays the same until the phone leaves the network. */
+    val handle: Long = 0,
 ) {
     /** The network's own name: the Wi-Fi network or the operator. */
     val title: String get() = wifi?.ssid?.takeIf { kind == LinkKind.WIFI }.orEmpty().ifEmpty { operator }
@@ -140,6 +144,22 @@ class Lan(val target: LanTarget, val network: Network?, val interfaceName: Strin
     val binder = AndroidBinder(network)
 
     operator fun contains(address: String): Boolean = Ip.parseV4(address)?.let { it in target } == true
+
+    /** What the list of this network's devices is kept under. The router's hardware address is the best way to tell one home network from another. */
+    val place: String
+        get() = when {
+            isCustom -> placeOf(target.subnet)
+            // Mobile networks hand out another address every time.
+            target.isShared -> "$PASSING$interfaceName ${target.subnet} ${target.selfIp}"
+            isNear -> target.gateway?.let { gateway -> link.neighbours().firstOrNull { it.ip == gateway }?.mac } ?: "${target.subnet}@${target.gateway.orEmpty()}"
+            else -> "${target.subnet}@$interfaceName"
+        }
+
+    companion object {
+        /** Begins the name of a place that nobody has to remember. */
+        const val PASSING = "passing "
+        fun placeOf(network: Subnet) = "added $network"
+    }
 }
 
 class NetworkMonitor(context: Context, private val store: Store) {
@@ -153,8 +173,9 @@ class NetworkMonitor(context: Context, private val store: Store) {
 
     /** Every connection of this phone, the active one first. Emits whenever one of them changes. */
     fun changes(): Flow<List<Connection>> = callbackFlow {
+        // A network may be gone again by the time Android tells of it.
         fun push() {
-            trySend(connections())
+            attempt { connections() }?.let(::trySend)
         }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -169,11 +190,20 @@ class NetworkMonitor(context: Context, private val store: Store) {
             override fun onLost(network: Network) = push()
         }
         launch { typed.collect { push() } }
-        connectivity.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), callback)
-        connectivity.registerDefaultNetworkCallback(switches)
+        // Some versions of Android turn this down for no good reason. Looking every few seconds then has to do.
+        val isTold = attempt {
+            connectivity.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), callback)
+            connectivity.registerDefaultNetworkCallback(switches)
+        } != null
+        if (!isTold) launch {
+            while (true) {
+                push()
+                delay(4_000)
+            }
+        }
         awaitClose {
-            connectivity.unregisterNetworkCallback(callback)
-            connectivity.unregisterNetworkCallback(switches)
+            runCatching { connectivity.unregisterNetworkCallback(callback) }
+            runCatching { connectivity.unregisterNetworkCallback(switches) }
         }
     }.conflate().distinctUntilChanged()
 
@@ -217,7 +247,7 @@ class NetworkMonitor(context: Context, private val store: Store) {
             val link = describe(network)
             if (link.kind == LinkKind.NONE || link.kind == LinkKind.VPN || link.ipv4.isEmpty() || hops.containsKey(pathKey(link))) return@launch
             val engine = if (Build.VERSION.SDK_INT >= 31) SocketTraceEngine(TraceMethod.ICMP, network) else if (network == connectivity.activeNetwork) traceEngine(TraceMethod.ICMP) else return@launch
-            val found = firstRouters(engine).mapNotNull { it.address }
+            val found = attempt { firstRouters(engine) }.orEmpty().mapNotNull { it.address }
             // A network that has only just come up may have answered nothing yet.
             if (found.isNotEmpty()) hops[pathKey(link)] = found
         }
@@ -333,7 +363,10 @@ class NetworkMonitor(context: Context, private val store: Store) {
 
     fun dnsServer(): String = active().dns.firstOrNull { Ip.parseV4(it) != null } ?: active().dns.firstOrNull() ?: "1.1.1.1"
 
-    private fun describe(network: Network): Connection {
+    /** Nothing at all for a network that has gone away in the meantime. */
+    private fun describe(network: Network): Connection = attempt { look(network) } ?: Connection()
+
+    private fun look(network: Network): Connection {
         val link = connectivity.getLinkProperties(network) ?: return Connection()
         val capabilities = connectivity.getNetworkCapabilities(network) ?: return Connection()
         fun has(transport: Int) = capabilities.hasTransport(transport)
@@ -374,6 +407,7 @@ class NetworkMonitor(context: Context, private val store: Store) {
             mac = if (kind == LinkKind.WIFI || kind == LinkKind.ETHERNET) macOf(runCatching { NetworkInterface.getByName(link.interfaceName) }.getOrNull(), ipv6) else null,
             operator = if (kind == LinkKind.MOBILE) runCatching { telephony?.networkOperatorName }.getOrNull().orEmpty() else "",
             isActive = network == connectivity.activeNetwork,
+            handle = network.networkHandle,
         ).let { if (it.isLocal && it.mac == null && hidesMac) it.copy(mac = store.text(macPlace(it)).ifEmpty { null }) else it }
     }
 

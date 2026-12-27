@@ -24,6 +24,8 @@ import android.util.Log
 import io.github.tamilselvanmsr.networktools.BuildConfig
 import io.github.tamilselvanmsr.networktools.MainActivity
 import io.github.tamilselvanmsr.networktools.R
+import io.github.tamilselvanmsr.networktools.core.Problems
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.capture.CaptureWriter
 import io.github.tamilselvanmsr.networktools.core.capture.Flow
 import io.github.tamilselvanmsr.networktools.core.capture.FlowApp
@@ -63,7 +65,7 @@ class CaptureService : VpnService(), TunnelHost {
 
     private val services by lazy { (application as NetworkToolsApp).services }
     private val guard get() = services.guard
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + Problems.handler)
     private val orders = Channel<Unit>(Channel.CONFLATED)
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
@@ -119,15 +121,15 @@ class CaptureService : VpnService(), TunnelHost {
         notifications.createNotificationChannel(NotificationChannel(MONITOR, "Traffic monitor", NotificationManager.IMPORTANCE_LOW).apply { description = "Shown while packets are captured or the firewall is on" })
         notifications.createNotificationChannel(NotificationChannel(WARNINGS, "Warnings", NotificationManager.IMPORTANCE_HIGH).apply { description = "Apps that contact harmful hosts, and a firewall that had to stop" })
         dnsServers = fallback
-        look()
-        connectivity.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), watchers[0])
-        connectivity.registerDefaultNetworkCallback(watchers[1])
+        attempt { look() }
+        attempt { connectivity.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(), watchers[0]) }
+        attempt { connectivity.registerDefaultNetworkCallback(watchers[1]) }
         scope.launch {
             for (change in changes) {
-                look()
+                attempt { look() }
                 // Android may still have been in the middle of it.
                 delay(1000)
-                look()
+                attempt { look() }
             }
         }
         scope.launch(Dispatchers.IO) {
@@ -145,14 +147,16 @@ class CaptureService : VpnService(), TunnelHost {
             var seconds = 0
             while (true) {
                 delay(1000)
-                guard.recording?.writer?.flush()
-                if (++seconds % 3 == 0) show()
+                attempt {
+                    guard.recording?.writer?.flush()
+                    if (++seconds % 3 == 0) show()
+                }
             }
         }
         scope.launch(Dispatchers.IO) {
             while (true) {
                 delay(30 * 60 * 1000L)
-                if (guard.detectionOn) refreshLists()
+                if (guard.detectionOn) attempt { refreshLists() }
             }
         }
     }
@@ -169,7 +173,11 @@ class CaptureService : VpnService(), TunnelHost {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStart = startId
         // Android wants to see the notification at once, whatever comes next.
-        startForeground(MONITOR_ID, notification())
+        // Without the permission for VPNs, which another VPN app may have taken, it may not come back in the background.
+        if (attempt { startForeground(MONITOR_ID, notification()) } == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             END_CAPTURE -> guard.endCapture()
             TURN_OFF -> guard.turnOff()
@@ -263,10 +271,10 @@ class CaptureService : VpnService(), TunnelHost {
     }
 
     override fun onDestroy() {
-        watchers.forEach(connectivity::unregisterNetworkCallback)
+        watchers.forEach { runCatching { connectivity.unregisterNetworkCallback(it) } }
         scope.cancel()
         // Android has ended the service without asking. What there is of the capture is worth keeping.
-        if (line != null) thread { finish() }
+        if (line != null) thread { attempt { finish() } }
         super.onDestroy()
     }
 
@@ -408,6 +416,9 @@ private class DescriptorTun(private val descriptor: ParcelFileDescriptor) : Tun 
 /** Android ends every app when the phone restarts or the app is updated. The firewall and the malware detection come back by themselves. */
 class RestartReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) (context.applicationContext as NetworkToolsApp).services.guard.resume()
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val services = (context.applicationContext as NetworkToolsApp).services
+        services.guard.resume()
+        services.nearby.resume()
     }
 }

@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.Amount
 import io.github.tamilselvanmsr.networktools.platform.AppUsage
 import io.github.tamilselvanmsr.networktools.ui.Tool
@@ -170,7 +171,7 @@ fun UsageScreen(onBack: () -> Unit, model: UsageModel = viewModel()) {
             SectionTitle(count(shown.size, "app"), trailing = order)
         }
         val largest = model.measure(shown.first().second).coerceAtLeast(1)
-        itemsIndexed(shown, key = { _, (app, _) -> app.uid }) { index, (app, amount) -> ListRow(index == 0, index == shown.lastIndex) { UsageRow(app, amount, model.direction, largest) { chosen = app } } }
+        itemsIndexed(shown, key = uniqueKeys(shown) { (app, _) -> app.uid }) { index, (app, amount) -> ListRow(index == 0, index == shown.lastIndex) { UsageRow(app, amount, model.direction, largest) { chosen = app } } }
         item(key = "note") { Text("From Android's own statistics, which cover whole blocks of two hours and may lag behind a little.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     chosen?.let { UsageSheet(it, model) { chosen = null } }

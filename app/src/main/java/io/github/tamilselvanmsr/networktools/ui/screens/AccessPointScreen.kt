@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.capture.hexRow
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconPart
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiGroup
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiNetwork
@@ -193,7 +194,7 @@ private fun LazyListScope.devices(link: Connection, lan: LanModel, open: Open) {
     }
     val online = devices.filter { it.online }
     item(key = "devices") { SectionTitle(if (online.isEmpty()) "Looking for devices…" else "${count(online.size, "device")} on it", trailing = (devices.size - online.size).let { if (it > 0) "$it offline" else "" }) }
-    itemsIndexed(online, key = { _, entry -> "device ${entry.key}" }) { index, entry -> ListRow(index == 0, false) { DeviceRow(entry, link.subnet, null) { open(Tool.DEVICE, entry.device.ip) } } }
+    itemsIndexed(online, key = uniqueKeys(online) { entry -> "device ${entry.key}" }) { index, entry -> ListRow(index == 0, false) { DeviceRow(entry, link.subnet, null) { open(Tool.DEVICE, entry.device.ip) } } }
     if (online.isNotEmpty()) item(key = "all devices") {
         ListRow(first = false, last = true) { LinkRow("Open the local network", "Scan for services, and see who was here before") { open(Tool.LAN, "") } }
     }
@@ -202,7 +203,7 @@ private fun LazyListScope.devices(link: Connection, lan: LanModel, open: Open) {
 private fun LazyListScope.others(kind: String, title: String, networks: List<WifiNetwork>, open: Open) {
     if (networks.isEmpty()) return
     item(key = kind) { SectionTitle(title) }
-    itemsIndexed(networks, key = { _, other -> "$kind ${other.bssid}" }) { index, other -> ListRow(index == 0, index == networks.lastIndex) { NetworkRow(other) { open(Tool.ACCESS_POINT, other.bssid) } } }
+    itemsIndexed(networks, key = uniqueKeys(networks) { other -> "$kind ${other.bssid}" }) { index, other -> ListRow(index == 0, index == networks.lastIndex) { NetworkRow(other) { open(Tool.ACCESS_POINT, other.bssid) } } }
 }
 
 private fun LazyListScope.content(parts: List<BeaconPart>, opened: Set<Int>, onToggle: (Int) -> Unit) {

@@ -6,10 +6,14 @@ import android.net.wifi.WifiManager
 import android.os.StrictMode
 import androidx.core.content.edit
 import io.github.tamilselvanmsr.networktools.BuildConfig
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
 import io.github.tamilselvanmsr.networktools.core.lan.ModelDatabase
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Everything the screens share. Created once with the process. */
-class Services(private val context: Context) {
+class Services(private val context: Context, val problems: ProblemBook) {
     val store = Store(context)
     val apps = Apps(context)
     val usage = UsageSource(context, apps)
@@ -27,8 +31,10 @@ class Services(private val context: Context) {
     val network = NetworkMonitor(context, store)
     val cells = CellSource(context)
     val wifi = WifiSource(context, ::vendors)
+    val networks = WifiMemory(context, store, network)
     val remotes = RemoteHub(context, store)
     val controls = ControlHub(context, store, network)
+    val nearby = NearbyWatch(context, this)
     val guard = Guard(context, store, unlocker, ThreatLists(context, store))
 
     private val lock = Mutex()
@@ -113,10 +119,16 @@ class Store(context: Context) {
 }
 
 class NetworkToolsApp : Application() {
-    val services: Services by lazy { Services(this) }
+    val problems: ProblemBook by lazy { ProblemBook(this) }
+    val services: Services by lazy { Services(this, problems) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + Problems.handler)
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything else can go wrong.
+        problems.watch()
+        val networks = services.networks
+        scope.launch { networks.follow() }
         // On top of Android's own rule, which refuses network calls on the main thread.
         if (BuildConfig.DEBUG) StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder(StrictMode.getThreadPolicy()).detectDiskReads().detectDiskWrites().detectCustomSlowCalls().penaltyLog().build())
     }

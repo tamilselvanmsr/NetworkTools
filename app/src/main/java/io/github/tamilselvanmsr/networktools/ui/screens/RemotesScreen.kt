@@ -39,12 +39,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.remote.Discovery
 import io.github.tamilselvanmsr.networktools.core.remote.NearbyServer
 import io.github.tamilselvanmsr.networktools.core.remote.Protection
 import io.github.tamilselvanmsr.networktools.core.remote.Remote
 import io.github.tamilselvanmsr.networktools.core.remote.RemoteKind
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.LinkState
 import io.github.tamilselvanmsr.networktools.platform.TerminalSession
 import io.github.tamilselvanmsr.networktools.ui.Open
@@ -83,7 +85,7 @@ class RemotesModel(application: Application) : ToolModel(application) {
         private set
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             hub.book.load()
             usual = hub.book.usualLogin()
         }
@@ -91,11 +93,11 @@ class RemotesModel(application: Application) : ToolModel(application) {
 
     fun setUsual(user: String, password: String) {
         usual = user to password
-        viewModelScope.launch { hub.book.setUsualLogin(user, password) }
+        viewModelScope.launch(Problems.handler) { hub.book.setUsualLogin(user, password) }
     }
 
     fun forget(remote: Remote) {
-        viewModelScope.launch { hub.book.forget(remote.id) }
+        viewModelScope.launch(Problems.handler) { hub.book.forget(remote.id) }
     }
 
     /** The same login for what else the server can do: files for a terminal, a terminal for files. */
@@ -129,7 +131,7 @@ class NearbyModel(application: Application) : ToolModel(application) {
         val checked = AtomicInteger()
         services.withMulticast {
             Discovery.search(all.map(Ip::toInet), network.binder, { checked.incrementAndGet().let { if (it % 32 == 0) progress = it.toFloat() / (all.size * Discovery.portCount) } }) { found ->
-                viewModelScope.launch { servers = (servers.filterNot { it.key == found.key } + found).sortedWith(compareBy(Ip.comparator) { server: NearbyServer -> server.host }.thenBy { it.kind }.thenBy { it.port }) }
+                viewModelScope.launch(Problems.handler) { servers = (servers.filterNot { it.key == found.key } + found).sortedWith(compareBy(Ip.comparator) { server: NearbyServer -> server.host }.thenBy { it.kind }.thenBy { it.port }) }
             }
         }
         searchedAt = System.currentTimeMillis()
@@ -264,7 +266,7 @@ fun NearbyScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: NearbyMod
         for ((host, servers) in model.servers.groupBy { it.host }) {
             val device = lan.find(host)?.device
             item(key = "host-$host") { SectionTitle(device?.name?.takeIf { it != host } ?: servers.firstNotNullOfOrNull { it.name.ifEmpty { null } } ?: host, trailing = host) }
-            itemsIndexed(servers, key = { _, server -> server.key }) { index, server ->
+            itemsIndexed(servers, key = uniqueKeys(servers) { server -> server.key }) { index, server ->
                 val known = saved.matching(server.kind, server.host, server.port)
                 ListRow(index == 0, index == servers.lastIndex) { NearbyRow(server, known?.title ?: server.kind.summary, if (known != null) "Open" else null) { connect(server) } }
             }

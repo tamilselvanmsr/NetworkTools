@@ -1,5 +1,5 @@
 <resources>
-    <color name="background">#0E1013</color>
+    <color name="background">#000000</color>
 
     <style name="Theme.NetworkTools" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>

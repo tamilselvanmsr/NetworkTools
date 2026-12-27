@@ -47,6 +47,7 @@ import io.github.tamilselvanmsr.networktools.core.net.Tls
 import io.github.tamilselvanmsr.networktools.core.net.WakeOnLan
 import io.github.tamilselvanmsr.networktools.core.net.Whois
 import io.github.tamilselvanmsr.networktools.core.net.commonNameOf
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
 import io.github.tamilselvanmsr.networktools.ui.Tool
@@ -366,7 +367,7 @@ fun SubnetScreen(onBack: () -> Unit) {
             item { Choices(options, chosen, { split = it }, title = "Split into blocks of") { "/$it" } }
             val parts = subnet.split(chosen).take(256).toList()
             item { SectionTitle(count(1 shl (chosen - subnet.prefix), "block"), trailing = "%,d hosts each".format(parts.first().hostCount)) }
-            itemsIndexed(parts, key = { _, part -> part.network }) { index, part ->
+            itemsIndexed(parts, key = uniqueKeys(parts) { part -> part.network }) { index, part ->
                 ListRow(index == 0, index == parts.lastIndex) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                         Text(part.toString(), style = AppTheme.mono)
@@ -383,7 +384,7 @@ fun SubnetScreen(onBack: () -> Unit) {
 private fun LazyListScope.ranges(onChoose: (String) -> Unit) {
     for ((title, list) in listOf("IPv4 ranges" to AddressRanges.v4, "IPv6 ranges" to AddressRanges.v6)) {
         item(key = title) { SectionTitle(title, trailing = if (title.startsWith("IPv4")) "All others are public" else "") }
-        itemsIndexed(list, key = { _, range -> range.block }) { index, range ->
+        itemsIndexed(list, key = uniqueKeys(list) { range -> range.block }) { index, range ->
             ListRow(index == 0, index == list.lastIndex) {
                 RangeRow(range, (if (range.isIpv4) Modifier.clickable(onClickLabel = "Open in the calculator") { onChoose(range.block) } else Modifier).padding(horizontal = 16.dp, vertical = 10.dp))
             }

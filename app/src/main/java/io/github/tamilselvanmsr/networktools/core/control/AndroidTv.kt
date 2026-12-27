@@ -88,7 +88,8 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 // It says something every five seconds.
                 secure.soTimeout = 20_000
                 while (!secure.isClosed) handle(ProtoReader(readMessage(input)))
-            } catch (_: IOException) {
+            } catch (_: Exception) {
+                // Closed, or it said something that makes no sense.
             } finally {
                 secure.closeQuietly()
                 started.countDown()

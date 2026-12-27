@@ -46,8 +46,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
+import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceClassifier
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
@@ -80,6 +83,8 @@ import io.github.tamilselvanmsr.networktools.core.scan.PortScanner
 import io.github.tamilselvanmsr.networktools.core.scan.PortState
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceDetector
 import io.github.tamilselvanmsr.networktools.core.scan.ServiceNames
+import io.github.tamilselvanmsr.networktools.core.uniqueKeys
+import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.platform.InterfaceKind
 import io.github.tamilselvanmsr.networktools.platform.Lan
 import io.github.tamilselvanmsr.networktools.platform.LanOption
@@ -200,7 +205,7 @@ class LanModel(application: Application) : ToolModel(application) {
             if (!running && fullScan == null) {
                 val everyone = lookAtEveryone || round % 8 == 0
                 lookAtEveryone = false
-                runCatching { lookAround(everyone) }.onFailure { if (it is CancellationException) throw it }
+                attempt { lookAround(everyone) }
                 round++
             }
             withTimeoutOrNull(if (round <= 1) 4_000 else 12_000) { nudge.receive() }
@@ -208,7 +213,7 @@ class LanModel(application: Application) : ToolModel(application) {
     }
 
     private suspend fun readOptions() {
-        options = withContext(Dispatchers.IO) { services.network.lanOptions() }
+        attempt { withContext(Dispatchers.IO) { services.network.lanOptions() } }?.let { options = it }
     }
 
     /** Runs while the page is open: brings up mobile data next to Wi-Fi, and finds the provider's routers behind each connection. */
@@ -218,7 +223,7 @@ class LanModel(application: Application) : ToolModel(application) {
             nudge.trySend(Unit)
             // The routes of a new connection arrive one after another.
             delay(500)
-            services.network.findRouters()
+            attempt { services.network.findRouters() }
             readOptions()
             nudge.trySend(Unit)
         }
@@ -252,16 +257,14 @@ class LanModel(application: Application) : ToolModel(application) {
 
     fun removeNetwork(option: LanOption) {
         services.store.setNetworks(services.store.networks().filterNot { it.first == option.subnet })
-        services.store.forget(placeOf(option.subnet))
+        services.store.forget(Lan.placeOf(option.subnet))
         val wasChosen = option.id == chosen?.id
         options = options - option
         if (wasChosen) options.firstOrNull { !it.isCustom }?.let(::choose) ?: run { choice = null }
     }
 
-    private fun placeOf(network: Subnet) = "added $network"
-
     /** Mobile networks hand out another address every time, and strangers are nobody to remember. */
-    private fun isKept(place: String) = !place.startsWith(PASSING)
+    private fun isKept(place: String) = !place.startsWith(Lan.PASSING)
 
     private suspend fun lookAround(everyone: Boolean) = withContext(Dispatchers.IO) {
         val lan = services.network.lanTarget(chosen?.id)
@@ -301,13 +304,7 @@ class LanModel(application: Application) : ToolModel(application) {
     /** Opens the right device book when the network has changed. */
     private suspend fun settle(lan: Lan) {
         val target = lan.target
-        val gatewayMac = target.gateway?.let { gateway -> lan.link.neighbours().firstOrNull { it.ip == gateway }?.mac }
-        val here = when {
-            lan.isCustom -> placeOf(target.subnet)
-            target.isShared -> "$PASSING${lan.interfaceName} ${target.subnet} ${target.selfIp}"
-            lan.isNear -> gatewayMac ?: "${target.subnet}@${target.gateway.orEmpty()}"
-            else -> "${target.subnet}@${lan.interfaceName}"
-        }
+        val here = lan.place
         val opened = if (here == place) null else if (isKept(here)) services.store.book(here) else DeviceBook()
         withContext(Dispatchers.Main) {
             subnet = target.subnet
@@ -337,8 +334,10 @@ class LanModel(application: Application) : ToolModel(application) {
     }
 
     private fun show() {
+        // Several may have been at an address one after the other, but only one of them is there now.
+        val holders = live.mapValues { (ip, device) -> book.find(ip, device.mac) }
         entries = book.devices.map { known ->
-            val device = live[known.ip]?.takeIf { it.mac == known.mac || it.mac == null || known.mac == null }
+            val device = live[known.ip]?.takeIf { holders[known.ip] == known }
             // Sleeping phones miss a few greetings, so one silence does not make anybody leave.
             val here = device != null && (missed[known.ip] ?: 0) < ABSENT_AFTER
             LanEntry(device ?: known.toDevice(), known.firstSeen, known.lastSeen, here, known.firstSeen >= newSince)
@@ -354,7 +353,7 @@ class LanModel(application: Application) : ToolModel(application) {
         withContext(Dispatchers.IO) { settle(lan) }
         val scanner = LanScanner(
             limited, lan.link, services.vendors(), services.models(), aggressive, book, lan.binder, { progress = it },
-            { found -> viewModelScope.launch { if (running) preview(found) } },
+            { found -> viewModelScope.launch(Problems.handler) { if (running) preview(found) } },
         )
         val result = services.withMulticast { scanner.run() }
         live = emptyMap()
@@ -366,7 +365,7 @@ class LanModel(application: Application) : ToolModel(application) {
     /** Devices as they turn up during a scan, ahead of the book. */
     private fun preview(found: List<LanDevice>) {
         val now = System.currentTimeMillis()
-        val current = found.map { device ->
+        val current = found.distinctBy { it.ip }.map { device ->
             val known = book.find(device.ip, device.mac)
             LanEntry(device, known?.firstSeen ?: now, now, true, newSince != Long.MAX_VALUE && (known == null || known.firstSeen >= newSince))
         }
@@ -380,7 +379,7 @@ class LanModel(application: Application) : ToolModel(application) {
     fun scanEveryPort(ip: String) {
         fullScanJob?.cancel()
         fullScan = ip to 0f
-        fullScanJob = viewModelScope.launch {
+        fullScanJob = viewModelScope.launch(Problems.handler) {
             try {
                 val lan = withContext(Dispatchers.IO) { services.network.lanTarget(chosen?.id) } ?: return@launch
                 val address = Ip.parseV4(ip)?.let(Ip::toInet) ?: return@launch
@@ -415,7 +414,7 @@ class LanModel(application: Application) : ToolModel(application) {
     /** Android keeps this phone's own MAC address to itself, but somebody has looked it up. */
     fun setOwnMac(mac: String) {
         val own = entries.firstOrNull { it.device.isSelf }?.device ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Problems.handler) {
             val vendor = withContext(Dispatchers.IO) {
                 services.network.rememberMac(macWanted, mac)
                 services.vendors().lookup(mac)
@@ -432,7 +431,7 @@ class LanModel(application: Application) : ToolModel(application) {
         live = live - entry.device.ip
         show()
         val (at, kept) = place to book
-        if (isKept(at)) viewModelScope.launch(Dispatchers.IO) { services.store.setBook(at, kept) }
+        if (isKept(at)) viewModelScope.launch(Dispatchers.IO + Problems.handler) { services.store.setBook(at, kept) }
     }
 
     fun report(): String = buildString {
@@ -453,7 +452,6 @@ class LanModel(application: Application) : ToolModel(application) {
     private companion object {
         /** Greetings in a row without an answer. */
         const val ABSENT_AFTER = 3
-        const val PASSING = "passing "
 
         /** The most strangers that a scan greets. */
         const val LARGEST_SHARED = 256L
@@ -485,7 +483,7 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
     val context = LocalContext.current
     KeepAwake(model.running)
     LifecycleStartEffect(model) {
-        val job = lifecycleScope.launch { model.lookFurther() }
+        val job = lifecycleScope.launch(Problems.handler) { model.lookFurther() }
         onStopOrDispose { job.cancel() }
     }
     val network = model.chosen
@@ -527,10 +525,10 @@ fun LanScreen(onBack: () -> Unit, open: Open, model: LanModel) {
         }
         val fresh = online.count { it.isNew }
         item(key = "online") { SectionTitle("${online.size} online", trailing = if (fresh == 0) "" else "$fresh new since last time") }
-        itemsIndexed(online, key = { _, entry -> entry.key }) { index, entry -> ListRow(index == 0, index == online.lastIndex) { DeviceRow(entry, model.subnet, onMac) { open(Tool.DEVICE, entry.device.ip) } } }
+        itemsIndexed(online, key = uniqueKeys(online) { entry -> entry.key }) { index, entry -> ListRow(index == 0, index == online.lastIndex) { DeviceRow(entry, model.subnet, onMac) { open(Tool.DEVICE, entry.device.ip) } } }
         if (offline.isNotEmpty()) {
             item(key = "offline") { SectionTitle("${offline.size} offline", trailing = "Seen here before") }
-            itemsIndexed(offline, key = { _, entry -> entry.key }) { index, entry -> ListRow(index == 0, index == offline.lastIndex) { DeviceRow(entry, model.subnet, onMac) { open(Tool.DEVICE, entry.device.ip) } } }
+            itemsIndexed(offline, key = uniqueKeys(offline) { entry -> "offline ${entry.key}" }) { index, entry -> ListRow(index == 0, index == offline.lastIndex) { DeviceRow(entry, model.subnet, onMac) { open(Tool.DEVICE, entry.device.ip) } } }
         }
     }
 }
@@ -589,7 +587,15 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
     val entry = model.find(ip)
     val openService = rememberServiceOpener(open)
     if (entry == null) {
-        ToolScreen(ip, onBack, onRefresh = model::lookAgain) { item { EmptyState(Icons.Rounded.DeviceUnknown, "No details for $ip", "Scan the network again to find it.") } }
+        // A notification may lead here before the app has had its first look at the network.
+        var isPatient by remember { mutableStateOf(true) }
+        LaunchedEffect(ip) {
+            delay(9_000)
+            isPatient = false
+        }
+        ToolScreen(ip, onBack, onRefresh = model::lookAgain) {
+            item { if (isPatient) EmptyState(Icons.Rounded.DeviceUnknown, "Looking for $ip…", "This takes a few seconds.") else EmptyState(Icons.Rounded.DeviceUnknown, "No details for $ip", "It does not answer now. Pull down to look again.") }
+        }
         return
     }
     val device = entry.device
@@ -634,7 +640,7 @@ fun DeviceScreen(ip: String, onBack: () -> Unit, open: Open, model: LanModel, ov
             }
         }
         item(key = "services") { SectionTitle(if (offers.isEmpty()) "Services" else count(offers.size, "service")) }
-        itemsIndexed(offers, key = { _, service -> "${service.protocol}-${service.port}" }) { index, service -> ListRow(index == 0, index == offers.lastIndex) { ServiceRow(device.ip, service, openService) } }
+        itemsIndexed(offers, key = uniqueKeys(offers) { service -> "${service.protocol}-${service.port}" }) { index, service -> ListRow(index == 0, index == offers.lastIndex) { ServiceRow(device.ip, service, openService) } }
         item(key = "every-port") {
             Panel {
                 if (checking == null) {

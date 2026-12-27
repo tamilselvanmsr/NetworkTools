@@ -4,18 +4,19 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothHidDevice
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.BroadcastReceiver
@@ -26,6 +27,8 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.ParcelUuid
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.annotation.RequiresApi
@@ -49,6 +52,9 @@ import io.github.tamilselvanmsr.networktools.core.control.NotAllowed
 import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
+import io.github.tamilselvanmsr.networktools.core.attempt
+import io.github.tamilselvanmsr.networktools.core.control.Doing
+import io.github.tamilselvanmsr.networktools.core.control.SeenBook
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
@@ -57,10 +63,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -70,13 +80,48 @@ enum class BluetoothState { READY, OFF, NOT_ALLOWED, NONE }
 
 /** The phone's Bluetooth: who is around, connections to small devices, and the phone in the part of a keyboard. The callers see to the permission. */
 @SuppressLint("MissingPermission")
-class Bluetooth(private val context: Context) {
-    private val adapter: BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
+class Bluetooth(private val context: Context, private val store: Store) {
+    private val manager: BluetoothManager? = context.getSystemService(BluetoothManager::class.java)
+    private val adapter: BluetoothAdapter? = manager?.adapter
+    private val audio: AudioManager? = context.getSystemService(AudioManager::class.java)
+    private val power: PowerManager? = context.getSystemService(PowerManager::class.java)
     private val found = MutableStateFlow<List<Beacon>>(emptyList())
 
-    /** The nearest first. */
+    /** Everybody who is around or paired: the connected ones first, then the nearest. */
     val beacons: StateFlow<List<Beacon>> = found
     private val seen = ConcurrentHashMap<String, Beacon>()
+
+    private val written = MutableStateFlow<SeenBook?>(null)
+
+    /** Everybody who has been around at some time. Null until it has been read. */
+    val book: StateFlow<SeenBook?> = written
+    private val writing = Mutex()
+    private var writtenAt = 0L
+    private val scanning = Mutex()
+    private var discoveredAt = Long.MIN_VALUE / 2
+
+    suspend fun readBook(): SeenBook = writing.withLock { opened() }
+
+    private suspend fun opened(): SeenBook = written.value ?: withContext(Dispatchers.IO) { SeenBook.parse(store.text(BOOK, "[]")) }.also { written.value = it }
+
+    /** @return those who have never been around before */
+    private suspend fun note(): List<Beacon> = writing.withLock {
+        val now = System.currentTimeMillis()
+        val (next, fresh) = opened().record(found.value, now)
+        // While the phone looks around every few seconds, the times alone are not worth writing down each time.
+        if (fresh.isNotEmpty() || now - writtenAt > 300_000) {
+            withContext(Dispatchers.IO) { store.setText(BOOK, next.toJson()) }
+            writtenAt = now
+        }
+        written.value = next
+        fresh
+    }
+
+    suspend fun forget(address: String) = writing.withLock {
+        val next = opened().without(address)
+        withContext(Dispatchers.IO) { store.setText(BOOK, next.toJson()) }
+        written.value = next
+    }
 
     private fun has(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
@@ -88,28 +133,120 @@ class Bluetooth(private val context: Context) {
             else -> BluetoothState.READY
         }
 
-    /** Devices that the phone is paired with, among them those that it plays its sound through. */
-    suspend fun paired(): List<Beacon> = withContext(Dispatchers.IO) {
-        if (state != BluetoothState.READY) return@withContext emptyList()
-        val playing = players().map { it.address }.toSet()
-        runCatching { adapter!!.bondedDevices.orEmpty().map { classic(it, null, it.address in playing) } }.getOrDefault(emptyList())
+    /** Devices that the phone is paired with. */
+    suspend fun paired(): List<Beacon> {
+        lookAtPaired()
+        return found.value.filter { it.isPaired }
     }
 
-    private fun classic(device: BluetoothDevice, signal: Int?, isConnected: Boolean): Beacon {
+    /** Everything that is paired or connected, as it is now. This only asks Android, and sends nothing. */
+    suspend fun lookAtPaired() = withContext(Dispatchers.IO) {
+        if (state != BluetoothState.READY) {
+            // Nobody is around for a phone that does not listen.
+            seen.clear()
+            found.value = emptyList()
+            return@withContext
+        }
+        val links = links()
+        val bonded = runCatching { adapter?.bondedDevices }.getOrNull().orEmpty().associateBy { it.address }
+        for ((address, device) in bonded) seen[address] = classic(device, seen[address]?.signal, links[address].orEmpty())
+        for ((address, beacon) in seen) if (address !in bonded) {
+            val isLinked = !links[address].isNullOrEmpty()
+            if (beacon.isPaired && beacon.signal == null && !isLinked) seen.remove(address) else if (beacon.isPaired || beacon.isConnected != isLinked) seen[address] = beacon.copy(isPaired = false, isConnected = isLinked, links = links[address].orEmpty())
+        }
+        show()
+    }
+
+    /** Android tells who connects and who leaves. This passes it on to [beacons] for as long as it runs. */
+    suspend fun follow() {
+        val news = Channel<Unit>(Channel.CONFLATED)
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                news.trySend(Unit)
+            }
+        }
+        val filter = IntentFilter()
+        for (action in listOf(
+            BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED, BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothAdapter.ACTION_STATE_CHANGED,
+            BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED, "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED",
+        )) filter.addAction(action)
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        try {
+            while (true) {
+                attempt { lookAtPaired() }
+                withTimeoutOrNull(60_000) { news.receive() }
+                // The news come in bunches: first the line, then music, then calls, then the battery.
+                delay(500)
+            }
+        } finally {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    /** @param links what the device is connected for */
+    private fun classic(device: BluetoothDevice, signal: Int?, links: Set<String>): Beacon {
         val old = seen[device.address]
         val name = runCatching { (if (Build.VERSION.SDK_INT >= 30) device.alias else null) ?: device.name }.getOrNull().orEmpty().ifEmpty { old?.name.orEmpty() }
-        val kind = device.bluetoothClass?.let { Beacons.kindOf(it.deviceClass or it.majorDeviceClass) } ?: GadgetKind.OTHER
-        val isPhone = device.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.PHONE
+        val byClass = runCatching { device.bluetoothClass }.getOrNull()?.let { Beacons.kindOf(it.deviceClass or it.majorDeviceClass) } ?: GadgetKind.OTHER
+        val kind = byClass.takeIf { it != GadgetKind.OTHER } ?: Beacons.kindOf(name).takeIf { it != GadgetKind.OTHER } ?: old?.kind ?: GadgetKind.OTHER
+        val isConnected = links.isNotEmpty() || isLinked(device)
         return Beacon(
-            device.address, name, old?.maker.orEmpty().ifEmpty { if (isPhone) "Phone" else "" }, if (kind == GadgetKind.OTHER) old?.kind ?: kind else kind, signal, old?.canConnect ?: false, old?.obeys ?: false, device.bondState == BluetoothDevice.BOND_BONDED, isConnected,
-            old?.readings.orEmpty(), old?.hint.orEmpty(), old?.details.orEmpty(), SystemClock.elapsedRealtime(),
+            device.address, name, old?.maker.orEmpty().ifEmpty { Beacons.makerOf(name) }, kind, signal, old?.canConnect ?: false, old?.obeys ?: false, runCatching { device.bondState }.getOrNull() == BluetoothDevice.BOND_BONDED, isConnected,
+            old?.readings.orEmpty(), old?.hint.orEmpty(), old?.details.orEmpty(), old?.seen ?: 0, runCatching { device.type }.getOrNull() != BluetoothDevice.DEVICE_TYPE_LE, links, if (isConnected) battery(device) else null, old?.offers.orEmpty(), old?.twin.orEmpty(),
         )
     }
 
-    /** Whatever takes the phone's sound over Bluetooth right now. */
-    private suspend fun players(): List<BluetoothDevice> = (profile(BluetoothProfile.A2DP) as? BluetoothA2dp)?.let { proxy ->
-        runCatching { proxy.connectedDevices }.getOrNull().orEmpty().also { adapter?.closeProfileProxy(BluetoothProfile.A2DP, proxy) }
-    }.orEmpty()
+    /** Android knows whether a device is connected, but officially only tells for one purpose at a time. */
+    private fun isLinked(device: BluetoothDevice): Boolean = runCatching { BluetoothDevice::class.java.getMethod("isConnected").invoke(device) as Boolean }.getOrDefault(false)
+
+    /** Headsets tell Android how full their battery is. The way to ask for it is not official either. */
+    private fun battery(device: BluetoothDevice): Int? = runCatching { BluetoothDevice::class.java.getMethod("getBatteryLevel").invoke(device) as Int }.getOrNull()?.takeIf { it in 0..100 }
+
+    private val purposes = listOfNotNull(BluetoothProfile.A2DP to "Music", BluetoothProfile.HEADSET to "Calls", if (Build.VERSION.SDK_INT >= 29) BluetoothProfile.HEARING_AID to "Hearing aid" else null, if (Build.VERSION.SDK_INT >= 33) BluetoothProfile.LE_AUDIO to "LE Audio" else null)
+    private val proxies = ConcurrentHashMap<Int, BluetoothProfile>()
+
+    /** When each of those that have not answered was asked. Many phones lack some, but one that Bluetooth has only just started may still come. */
+    private val missing = ConcurrentHashMap<Int, Long>()
+
+    /** Opening one takes a moment, so they stay open. */
+    private suspend fun proxy(purpose: Int): BluetoothProfile? {
+        proxies[purpose]?.let { return it }
+        val now = SystemClock.elapsedRealtime()
+        if (now - (missing[purpose] ?: (now - RETRY)) < RETRY) return null
+        return profile(purpose).also { if (it == null) missing[purpose] = now else proxies[purpose] = it }
+    }
+
+    /** What each device is connected for. A headset may be connected for calls only, for instance while a computer has its music. */
+    private suspend fun links(): Map<String, Set<String>> {
+        val all = HashMap<String, MutableSet<String>>()
+        for ((purpose, label) in purposes) for (device in runCatching { proxy(purpose)?.connectedDevices }.getOrNull().orEmpty()) all.getOrPut(device.address) { linkedSetOf() } += label
+        for (device in runCatching { manager?.getConnectedDevices(BluetoothProfile.GATT) }.getOrNull().orEmpty()) all.getOrPut(device.address) { linkedSetOf() } += "Data"
+        return all
+    }
+
+    /** @return whether it has worked. Android leaves this to its own settings, and only some versions let other apps ask for it. */
+    suspend fun connect(address: String): Boolean = demand(address, "connect", true)
+    suspend fun disconnect(address: String): Boolean = demand(address, "disconnect", false)
+
+    private suspend fun demand(address: String, what: String, wanted: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val device = device(address)?.takeIf { state == BluetoothState.READY } ?: return@withContext false
+        val isTaken = purposes.count { (purpose) -> proxy(purpose)?.let { proxy -> runCatching { proxy.javaClass.getMethod(what, BluetoothDevice::class.java).invoke(proxy, device) as Boolean }.getOrDefault(false) } == true } > 0
+        if (!isTaken) return@withContext false
+        repeat(if (wanted) 20 else 8) {
+            delay(500)
+            if (address in links() == wanted) {
+                lookAtPaired()
+                return@withContext true
+            }
+        }
+        false
+    }
+
+    /** Android asks the person, and then tells through [follow]. */
+    fun pair(address: String): Boolean = runCatching {
+        adapter?.cancelDiscovery()
+        device(address)?.createBond() == true
+    }.getOrDefault(false)
 
     private suspend fun profile(kind: Int): BluetoothProfile? = withTimeoutOrNull(3000) {
         suspendCancellableCoroutine { waiting ->
@@ -118,16 +255,29 @@ class Bluetooth(private val context: Context) {
                     if (waiting.isActive) waiting.resume(proxy)
                 }
 
-                override fun onServiceDisconnected(profile: Int) = Unit
+                override fun onServiceDisconnected(profile: Int) {
+                    proxies.remove(profile)
+                }
             }
             if (runCatching { adapter?.getProfileProxy(context, listener, kind) }.getOrNull() != true && waiting.isActive) waiting.resume(null)
         }
     }
 
-    /** Listens for everything around, new and old kinds of Bluetooth at once. */
-    suspend fun scan(durationMs: Long) = withContext(Dispatchers.IO) {
-        if (state != BluetoothState.READY) return@withContext
-        seen.clear()
+    /** Whether somebody would hear it if the phone's Bluetooth was busy with something else. */
+    private val isPlaying: Boolean
+        get() = audio != null && (audio.isMusicActive || audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION) && audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.isBluetooth }
+
+    /**
+     * Listens for everything around, new and old kinds of Bluetooth at once.
+     *
+     * @param isQuiet for looking around in the background: with less power, and with the old kind once a minute at most
+     * @return those who have never been around before
+     */
+    suspend fun scan(durationMs: Long, isQuiet: Boolean = false): List<Beacon> = scanning.withLock { listenAround(durationMs, isQuiet) }
+
+    private suspend fun listenAround(durationMs: Long, isQuiet: Boolean): List<Beacon> = withContext(Dispatchers.IO) {
+        if (state != BluetoothState.READY) return@withContext emptyList()
+        val begin = SystemClock.elapsedRealtime()
         val scanner = adapter?.bluetoothLeScanner
         val listener = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) = keep(result)
@@ -137,16 +287,23 @@ class Bluetooth(private val context: Context) {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != BluetoothDevice.ACTION_FOUND) return
                 val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
-                seen[device.address] = classic(device, intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, -100).toInt(), isConnected = false)
+                // A headset that answers here may well be connected, so what is known about that stays.
+                seen[device.address] = classic(device, intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, -100).toInt(), seen[device.address]?.links.orEmpty()).copy(seen = SystemClock.elapsedRealtime())
             }
         }
-        paired().forEach { seen.putIfAbsent(it.address, it) }
+        lookAtPaired()
         ContextCompat.registerReceiver(context, receiver, IntentFilter(BluetoothDevice.ACTION_FOUND), ContextCompat.RECEIVER_EXPORTED)
         try {
-            val settings = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).apply { if (adapter?.isLeExtendedAdvertisingSupported == true) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED) }.build()
-            runCatching { scanner?.startScan(null, settings, listener) }
-            runCatching { adapter?.startDiscovery() }
-            val end = SystemClock.elapsedRealtime() + durationMs
+            val settings = ScanSettings.Builder().setScanMode(if (isQuiet) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY).apply { if (adapter?.isLeExtendedAdvertisingSupported == true) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED) }.build()
+            // While the screen is off, Android only passes on what somebody has asked for by name.
+            val filters = if (power?.isInteractive == false) Beacons.wanted.map { (maker, service) -> ScanFilter.Builder().apply { if (maker != null) setManufacturerData(maker, ByteArray(0)) else setServiceUuid(ParcelUuid(UUID.fromString("%08x-0000-1000-8000-00805f9b34fb".format(service)))) }.build() } else null
+            runCatching { scanner?.startScan(filters, settings, listener) }
+            // Asking for the old kind of Bluetooth takes the radio away from headphones, which then stutter.
+            if (!isPlaying && (!isQuiet || begin - discoveredAt > 60_000)) {
+                discoveredAt = begin
+                runCatching { adapter?.startDiscovery() }
+            }
+            val end = begin + durationMs
             while (SystemClock.elapsedRealtime() < end) {
                 delay(700)
                 show()
@@ -155,22 +312,26 @@ class Bluetooth(private val context: Context) {
             runCatching { scanner?.stopScan(listener) }
             runCatching { adapter?.cancelDiscovery() }
             runCatching { context.unregisterReceiver(receiver) }
+            // Whoever has kept silent all the time is not around any more. A short look misses some, so those get a second chance.
+            val since = if (isQuiet) begin - 45_000 else begin
+            for ((address, beacon) in seen) if (beacon.seen < since) if (beacon.isPaired || beacon.isConnected) seen[address] = beacon.copy(signal = null) else seen.remove(address)
             show()
         }
+        note()
     }
 
     private fun show() {
-        found.value = seen.values.sortedWith(compareByDescending<Beacon> { it.isConnected }.thenByDescending { it.signal?.div(6) ?: -100 }.thenBy { it.title.lowercase() })
+        found.value = Beacons.merge(seen.values).sortedWith(compareByDescending<Beacon> { it.isConnected }.thenByDescending { it.signal?.div(6) ?: -100 }.thenBy { it.title.lowercase() })
     }
 
     private fun keep(result: ScanResult) {
         val device = result.device
         val old = seen[device.address]
-        val name = result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: old?.name.orEmpty()
+        val name = (if (old?.isPaired == true) old.name else "").ifEmpty { result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: old?.name.orEmpty() }
         val fresh = Beacons.read(device.address, name, result.scanRecord?.bytes?.let(Advert::parse) ?: Advert.Empty, result.rssi, result.isConnectable, SystemClock.elapsedRealtime())
         // One message does not hold everything, and some send several in turns.
         seen[device.address] = if (old == null) fresh.copy(isPaired = device.bondState == BluetoothDevice.BOND_BONDED) else fresh.copy(
-            maker = fresh.maker.ifEmpty { old.maker }, kind = if (fresh.kind == GadgetKind.OTHER) old.kind else fresh.kind, readings = fresh.readings.ifEmpty { old.readings }, hint = fresh.hint.ifEmpty { old.hint },
+            maker = fresh.maker.ifEmpty { old.maker }, kind = if (fresh.kind == GadgetKind.OTHER || old.isClassic && old.kind != GadgetKind.OTHER) old.kind else fresh.kind, isClassic = old.isClassic, links = old.links, battery = old.battery, offers = old.offers + fresh.offers, readings = fresh.readings.ifEmpty { old.readings }, hint = fresh.hint.ifEmpty { old.hint },
             canConnect = fresh.canConnect || old.canConnect, obeys = fresh.obeys || old.obeys, details = old.details + fresh.details, isPaired = old.isPaired, isConnected = old.isConnected,
         )
     }
@@ -206,6 +367,9 @@ class Bluetooth(private val context: Context) {
     fun device(address: String): BluetoothDevice? = runCatching { adapter?.getRemoteDevice(address) }.getOrNull()
 
     companion object {
+        private const val BOOK = "bluetooth.seen"
+        private const val RETRY = 600_000L
+
         /** What Android wants the person to agree to before the first scan. */
         val permissions: List<String> = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE) else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
@@ -434,23 +598,32 @@ internal class AndroidKeyboard(private val bluetooth: Bluetooth, private val add
     override fun close() = Unit
 }
 
-/** The speaker or headphones that play the phone's own sound. */
-class SoundLine(gadget: Gadget, context: Context) : Line(gadget, NetBinder.Default) {
+/** Whether sound goes there over Bluetooth. */
+private val AudioDeviceInfo.isBluetooth: Boolean get() = type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || Build.VERSION.SDK_INT >= 31 && (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) || Build.VERSION.SDK_INT >= 28 && type == AudioDeviceInfo.TYPE_HEARING_AID
+
+/** The speaker or headphones that play the phone's own sound. The line is there even while they are not, so that their page can offer to connect them. */
+class SoundLine(gadget: Gadget, context: Context, private val bluetooth: Bluetooth) : Line(gadget, NetBinder.Default) {
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val most = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    private val most = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
 
     override fun open(host: Host) {
-        can(Skills(keys.keys + setOf(Key.VOLUME_UP, Key.VOLUME_DOWN, Key.MUTE), volume = true))
+        runBlocking { bluetooth.lookAtPaired() }
         refresh()
     }
 
     override fun refresh() {
-        val out = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER }
-        val rates = out?.sampleRates?.filter { it > 0 }?.maxOrNull()
+        val beacon = bluetooth.beacons.value.firstOrNull { it.address == gadget.address }
+        val isConnected = beacon?.isConnected == true
+        // Volume and buttons work on what the phone plays, so without a connection there is nothing for them to do here.
+        can(if (isConnected) Skills(keys.keys + setOf(Key.VOLUME_UP, Key.VOLUME_DOWN, Key.MUTE), volume = true) else Skills())
+        val outs = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.isBluetooth && it.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        val out = outs.firstOrNull { it.productName?.toString() == beacon?.name } ?: outs.singleOrNull()
+        val rate = out?.sampleRates?.filter { it > 0 }?.maxOrNull()
         now {
-            it.copy(
-                on = out != null, volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100.0 / most).roundToInt(), muted = audio.isStreamMute(AudioManager.STREAM_MUSIC), playing = audio.isMusicActive,
-                source = "Whatever this phone plays", facts = listOfNotNull("Steps of volume" to "$most", rates?.let { rate -> "Sample rate" to "%.1f kHz".format(rate / 1000.0) }),
+            if (!isConnected) Doing(on = false) else it.copy(
+                on = true, volume = (audio.getStreamVolume(AudioManager.STREAM_MUSIC) * 100.0 / most).roundToInt(), muted = audio.isStreamMute(AudioManager.STREAM_MUSIC), playing = audio.isMusicActive,
+                source = if (out == null && outs.isEmpty()) "Connected for calls only" else if (out == null) "Sound goes to ${outs[0].productName}" else "Whatever this phone plays",
+                facts = listOfNotNull(beacon?.battery?.let { level -> "Battery" to "$level %" }, beacon?.links?.takeIf { links -> links.isNotEmpty() }?.let { links -> "Connected for" to links.joinToString(", ") }, rate?.let { "Sample rate" to "%.1f kHz".format(rate / 1000.0) }, "Steps of volume" to "$most"),
             )
         }
     }
