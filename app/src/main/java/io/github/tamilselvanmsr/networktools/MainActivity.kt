@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
@@ -31,6 +32,8 @@ class MainActivity : ComponentActivity() {
         asked = intent.getStringExtra(PAGE)
     }
 
+    // Android's own function. Lint takes it for an internal one of the library in between.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val handler = HardKeys.onVolume
         if (handler == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event)

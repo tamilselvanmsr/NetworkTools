@@ -195,7 +195,8 @@ class Bluetooth(private val context: Context) {
     }
 
     fun endKeyboard() {
-        role?.let {
+        // Before Android 9, there never is one.
+        if (Build.VERSION.SDK_INT >= 28) role?.let {
             it.end()
             runCatching { adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, it.proxy) }
         }
