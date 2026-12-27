@@ -312,11 +312,13 @@ fun Modifier.scrollsSideways(): Modifier = horizontalScroll(rememberScrollState(
 fun <T> Segments(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, label: (T) -> String) {
     BoxWithConstraints(modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         val width = maxWidth
-        Row(Modifier.scrollsSideways().widthIn(min = width).padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        // A few share the width evenly. More than that take what they need, and may go beyond the edge.
+        val isEven = options.size <= 3
+        Row((if (isEven) Modifier.fillMaxWidth() else Modifier.scrollsSideways().widthIn(min = width)).padding(4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             options.forEach { option ->
                 val active = option == selected
                 Box(
-                    Modifier.clip(MaterialTheme.shapes.small).background(if (active) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent).selectable(active, role = Role.Tab) { onSelect(option) }.padding(horizontal = 13.dp, vertical = 9.dp),
+                    (if (isEven) Modifier.weight(1f) else Modifier).clip(MaterialTheme.shapes.small).background(if (active) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent).selectable(active, role = Role.Tab) { onSelect(option) }.padding(horizontal = if (isEven) 4.dp else 13.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(label(option), style = MaterialTheme.typography.labelLarge, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
             }

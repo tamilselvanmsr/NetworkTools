@@ -38,6 +38,7 @@ object Mdns {
         "_androidtvremote2._tcp", "_amzn-wplay._tcp", "_amzn-alexa._tcp", "_hue._tcp", "_esphomelib._tcp", "_shelly._tcp", "_miio._udp", "_mqtt._tcp",
         "_matter._tcp", "_matterc._udp", "_meshcop._udp", "_home-assistant._tcp", "_plexmediasvr._tcp", "_rtsp._tcp", "_axis-video._tcp", "_nvstream._tcp",
         "_adb-tls-connect._tcp", "_adb._tcp", "_FC9F5ED42C8A._tcp", "_homedroid._tcp", "_ewelink._tcp", "_dyson_mqtt._tcp", "_touch-able._tcp", "_daap._tcp", "_ftp._tcp", "_webdav._tcp", "_octoprint._tcp", "_sleep-proxy._udp", "_wled._tcp", "_tuya._tcp", "_viziocast._tcp", "_roku-rcp._tcp", "_philipstv_rpc._tcp",
+        "_xbmc-jsonrpc._tcp", "_xbmc-jsonrpc-h._tcp", "_nanoleafapi._tcp", "_elg._tcp", "_soundtouch._tcp", "_philipstv_s_rpc._tcp",
     )
 
     /** Listens for [durationMs], asking again about every service type and instance it hears of. */

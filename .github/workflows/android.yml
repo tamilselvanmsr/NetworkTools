@@ -27,9 +27,30 @@ jobs:
       - name: Install Android SDK packages
         run: $ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-36.1" "build-tools;36.0.0" "ndk;28.2.13676358"
 
+      # The settings in the repository suit a small computer. This one has more room.
+      - name: Give Gradle more memory
+        run: mkdir -p ~/.gradle && echo "org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+
       # "full" is the build to install; "play" is the one a store would accept (see app/build.gradle.kts).
       - name: Build with Gradle
-        run: ./gradlew assembleFullRelease assemblePlayRelease --no-configuration-cache
+        run: |
+          set -o pipefail
+          ./gradlew assembleFullRelease assemblePlayRelease --no-configuration-cache 2>&1 | tee build.log
+
+      # The reason of a failed build then stands on the page of the run, not only in its log.
+      - name: Report why the build failed
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import os
+          lines = open('build.log', encoding='utf-8', errors='replace').read().splitlines() if os.path.exists('build.log') else []
+          reasons = [line[3:].strip() for line in lines if line.startswith('e: ')][:10]
+          for index, line in enumerate(lines):
+              if line.startswith('* What went wrong'):
+                  reasons.append(' '.join(part.strip() for part in lines[index + 1:index + 6] if part.strip()))
+          for reason in reasons or [' '.join(lines[-5:]) or 'No build log: an earlier step failed']:
+              print('::error title=Build failed::' + reason[:600])
+          PY
 
       - name: Name the APKs
         run: |

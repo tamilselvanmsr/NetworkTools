@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +81,7 @@ import io.github.tamilselvanmsr.networktools.ui.signalPercent
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import kotlinx.coroutines.launch
 
-enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), SERVERS("Servers", Icons.Rounded.Storage), TOOLS("Tools", Icons.Rounded.Apps) }
+enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), SERVERS("Servers", Icons.Rounded.Storage), CONTROL("Control", Icons.Rounded.SettingsRemote), TOOLS("Tools", Icons.Rounded.Apps) }
 
 @Composable
 fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel, tab: HomeTab, onTab: (HomeTab) -> Unit) {
@@ -100,6 +101,7 @@ fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel, tab: HomeTab,
             when (tab) {
                 HomeTab.OVERVIEW -> OverviewPage(open, overview, lan)
                 HomeTab.SERVERS -> ServersPage(open, lan)
+                HomeTab.CONTROL -> ControlPage(open, lan)
                 HomeTab.TOOLS -> ToolsPage(open)
             }
         }

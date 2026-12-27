@@ -8,8 +8,11 @@ import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.automirrored.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.BatteryFull
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.Cable
 import androidx.compose.material.icons.rounded.Calculate
@@ -29,6 +32,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
@@ -50,15 +54,18 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.SettingsInputAntenna
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.SocialDistance
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiTethering
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,11 +90,19 @@ fun factIcon(label: String): ImageVector? = with(Icons.Rounded) {
         "Type", "Kind", "What it is" -> Category
         "Status", "State", "Result" -> CheckCircle
         "Billing" -> Payments
+        "Way" -> SettingsRemote
+        "Sent by" -> Hub
+        "Temperature" -> Thermostat
+        "Humidity" -> WaterDrop
+        "Power" -> Bolt
+        "Battery" -> BatteryFull
+        "Resolution" -> AspectRatio
+        "Sound" -> GraphicEq
         "Proxy" -> Icons.AutoMirrored.Rounded.AltRoute
         "System estimate", "Link speed", "Fastest possible" -> Speed
-        "Signal" -> SignalCellularAlt
+        "Signal", "Wi-Fi signal" -> SignalCellularAlt
         "Channel", "Band", "Frequency", "Channel number", "Combined carriers" -> Radio
-        "Standard", "Multi-link" -> Wifi
+        "Standard", "Multi-link", "Wi-Fi" -> Wifi
         "Antenna streams" -> SettingsInputAntenna
         "Roaming" -> WifiTethering
         "Security", "Security patch", "Protected management", "WPS", "Signing" -> Security

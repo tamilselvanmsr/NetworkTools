@@ -7,6 +7,10 @@
     <cache-path
         name="opened"
         path="opened/" />
+    <!-- Remote controls as files. -->
+    <cache-path
+        name="shared"
+        path="shared/" />
     <!-- Downloads, before Android 10. -->
     <external-path
         name="downloads"

@@ -28,6 +28,7 @@ class Services(private val context: Context) {
     val cells = CellSource(context)
     val wifi = WifiSource(context, ::vendors)
     val remotes = RemoteHub(context, store)
+    val controls = ControlHub(context, store, network)
     val guard = Guard(context, store, unlocker, ThreatLists(context, store))
 
     private val lock = Mutex()

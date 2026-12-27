@@ -2,7 +2,8 @@
 
 An Android app for looking at networks: what is on your Wi-Fi, which ports are open, how fast and how stable the
 connection is, which cell towers the phone can hear, and which app talks to whom. It also connects to what it finds: SSH
-terminals and files over SMB, FTP, SFTP and WebDAV. The phone can be such a server too. No ads, no accounts, no tracking.
+terminals and files over SMB, FTP, SFTP and WebDAV. The phone can be such a server too. And it is a remote control for TVs,
+lights, speakers, fans and air conditioners. No ads, no accounts, no tracking.
 
 Needs Android 8.0 or later.
 
@@ -25,6 +26,34 @@ The second page keeps the servers you have saved, those found on your network, o
 | **SSH server** | Lets a computer on the same network log in to this phone: a shell, commands, and files over SFTP. With a password, with keys, or both. |
 | **FTP server** | Offers a folder of this phone to computers on the same network, read-only unless you allow changes, with TLS if you like. |
 | **SSH keys** | Makes Ed25519, ECDSA and RSA keys, or takes in yours. Shares the public key, puts it on a server for you, and keeps the private one encrypted. |
+
+## Control
+
+The third page makes the phone a remote control. **Scan everything nearby** looks on the Wi-Fi and over Bluetooth at the same
+time. Tap a device to get the buttons, sliders, colour wheel or touchpad that fit it. The volume keys of the phone work there,
+too. Devices that you have used stay on the page, with a power button each.
+
+| Way | Devices | The first time |
+|---|---|---|
+| **Wi-Fi** | *TVs and boxes:* Android TV and Google TV, Samsung, LG, Sony, Philips, Panasonic, Vizio, Roku, Fire TV, Chromecast, Kodi | Some TVs ask on the screen, or show a code to type in |
+| | *Lights and plugs:* WiZ, Philips Hue, Yeelight, LIFX, Kasa, Tapo, Govee, Nanoleaf, Elgato, Shelly, Tasmota, WLED, Magic Home | Hue and Nanoleaf: press the button on the device. Tapo: the login of its app |
+| | *Speakers and receivers:* Google Cast, Sonos and other UPnP players, Denon, Marantz, Yamaha, Onkyo, Pioneer, Bose SoundTouch | Nothing |
+| **Bluetooth** | LED strips and bulbs (Lotus Lantern, Triones, LEDnetWF, Govee, iLink, SP110E, Playbulb and more), SwitchBot | Nothing, not even pairing |
+| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 212 remotes come with the app, and about 2,000 more are a tap away. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
+| **Phone as keyboard** | Anything that takes a Bluetooth keyboard: TVs, consoles, computers. With a touchpad | Pair once |
+
+- **Infrared remotes** finds the right codes: choose the device and its brand, and the app sends one power code after the other
+  until you say that it reacted. It needs a phone with an infrared lamp, or a Broadlink hub.
+- **Own remote** records the buttons of a real remote control and shows the frequency, scheme and code of each. Phones can only
+  send infrared, not receive it, so a Broadlink hub has to listen. Its larger models record radio remotes of 315 and 433 MHz, too.
+- **Import a remote** reads the `.ir` files of the Flipper Zero, Pronto codes and Broadlink codes. Every remote can be shared as
+  such a file.
+- Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.
+  Thermometers and sensors show what they measure without a connection.
+
+Some devices only obey their maker's app, such as those by Tuya (Smart Life) and Xiaomi, which want a secret key, and those that
+belong to Apple Home or Matter. The app shows them with the reason. It does not break into anything: what asks for a
+confirmation or a login gets one from you.
 
 ## Tools
 
@@ -148,7 +177,9 @@ app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY
 
 | Permission | Why |
 |---|---|
-| Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools and *Connection info* (for the name of your Wi-Fi) ask for it. |
+| Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools and *Connection info* (for the name of your Wi-Fi) ask for it. Up to Android 11, looking for Bluetooth devices needs it, too. |
+| Bluetooth, nearby devices | Optional. Finds and controls devices over Bluetooth, and makes the phone a keyboard. |
+| Infrared | Not asked for. Sends the codes of remote controls. |
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
 | VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
 | Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |
@@ -174,9 +205,11 @@ for your public address and measure the delay to the internet while they are ope
 | Whois servers | Whois |
 | BeaconDB | Locating cell towers, after you press the button |
 | GitLab, Spamhaus, GitHub | Lists of harmful hosts, once a day while the malware detection is on |
+| GitHub | The list of infrared remotes, and each remote you try from it, after you ask for them |
 
 Terminals and file servers connect straight to the server you enter, and to nobody else. What you save about them stays on
-the phone.
+the phone. The same goes for the devices you control: commands go straight to them, and never through a maker's cloud. What a
+TV or light has agreed with the phone is stored encrypted.
 
 Captured packets, and the hosts that your apps contact, stay on the phone. The lists of harmful hosts are downloaded as a
 whole and compared there. A capture leaves the app only when you share or save it.
@@ -192,6 +225,8 @@ whole and compared there. A capture leaves the app only when you share or save i
 - Phones and laptops often use a random MAC address, which names no maker.
 - Since version 11, Android tells no app the phone's own MAC address. You can copy it from the Wi-Fi settings once per
   network, and the app remembers it.
+- Infrared is a one-way street: no device answers, so the app cannot tell whether a command has arrived, and it cannot search for
+  devices that way.
 - The malware detection finds apps by the hosts they contact. It does not examine the apps themselves.
 
 ## Building
@@ -208,7 +243,8 @@ missing once you have accepted the licences.
 Written in Kotlin with Jetpack Compose. Protocols and scanning are in `core`, without Android code, so they run in plain
 unit tests. `platform` holds what needs Android, `ui` the screens, and `cpp` the few lines of C that open a
 terminal on the phone. `tools/build_oui.py` refreshes the list of MAC
-address makers from the IEEE, and `tools/build_models.py` the list of model names from Google Play.
+address makers from the IEEE, `tools/build_models.py` the list of model names from Google Play, and `tools/build_remotes.py`
+the infrared remotes.
 
 A pushed tag also publishes the APK as a GitHub release.
 
@@ -219,6 +255,12 @@ A pushed tag also publishes the APK as a GitHub release.
   [MBassador](https://github.com/bennidi/mbassador) and [SLF4J](https://www.slf4j.org/) (MIT licence)
 - [Apache MINA SSHD](https://mina.apache.org/sshd-project/) for the SSH server (Apache License 2.0)
 - [Bouncy Castle](https://www.bouncycastle.org/) for the ciphers that Android lacks (MIT licence)
+
+## Infrared codes
+
+- The remotes in the app are a table of our own (`tools/remotes.txt`) and those parts of
+  [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that their authors have put into the public domain (CC0 1.0). The
+  rest of that collection is downloaded only when you ask for it.
 
 ## Lists of harmful hosts
 

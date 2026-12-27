@@ -2,6 +2,7 @@ package io.github.tamilselvanmsr.networktools
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.App
+import io.github.tamilselvanmsr.networktools.ui.HardKeys
 import io.github.tamilselvanmsr.networktools.ui.theme.NetworkToolsTheme
 
 class MainActivity : ComponentActivity() {
@@ -27,6 +29,14 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         asked = intent.getStringExtra(PAGE)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val handler = HardKeys.onVolume
+        if (handler == null || event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event)
+        val isDown = event.action == KeyEvent.ACTION_DOWN
+        if (!isDown || event.repeatCount == 0) handler(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP, isDown)
+        return true
     }
 
     companion object {

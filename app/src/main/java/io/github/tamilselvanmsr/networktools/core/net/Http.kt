@@ -8,6 +8,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -58,9 +59,10 @@ object Tls {
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
-    private val inspecting: SSLContext by lazy {
-        SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(InspectingTrustManager()), SecureRandom()) }
-    }
+    private val inspecting: SSLContext by lazy { context(null) }
+
+    private fun context(identity: KeyManager?): SSLContext =
+        SSLContext.getInstance("TLS").apply { init(identity?.let { arrayOf(it) }, arrayOf<TrustManager>(InspectingTrustManager()), SecureRandom()) }
 
     private val systemTrust: X509TrustManager? by lazy {
         runCatching {
@@ -70,8 +72,9 @@ object Tls {
         }.getOrNull()
     }
 
-    fun wrap(socket: Socket, host: String, port: Int, timeoutMs: Int, protocols: Array<String>? = null): SSLSocket {
-        val secure = inspecting.socketFactory.createSocket(socket, host, port, true) as SSLSocket
+    /** @param identity shows a certificate of our own to servers that ask for one */
+    fun wrap(socket: Socket, host: String, port: Int, timeoutMs: Int, protocols: Array<String>? = null, identity: KeyManager? = null): SSLSocket {
+        val secure = (if (identity == null) inspecting else context(identity)).socketFactory.createSocket(socket, host, port, true) as SSLSocket
         secure.soTimeout = timeoutMs
         val parameters = secure.sslParameters
         if (!Ip.isLiteral(host)) runCatching { parameters.serverNames = listOf(SNIHostName(host)) }

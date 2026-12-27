@@ -1,0 +1,407 @@
+package io.github.tamilselvanmsr.networktools.ui.screens
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.SettingsRemote
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.core.control.Appliance
+import io.github.tamilselvanmsr.networktools.core.control.BluetoothLine
+import io.github.tamilselvanmsr.networktools.core.control.Gadget
+import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
+import io.github.tamilselvanmsr.networktools.core.control.Gatt
+import io.github.tamilselvanmsr.networktools.core.control.GattValue
+import io.github.tamilselvanmsr.networktools.core.control.IrFile
+import io.github.tamilselvanmsr.networktools.core.control.IrRemote
+import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.Pronto
+import io.github.tamilselvanmsr.networktools.core.control.RadioCode
+import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
+import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.core.control.Way
+import io.github.tamilselvanmsr.networktools.core.control.isNear
+import io.github.tamilselvanmsr.networktools.core.control.short
+import io.github.tamilselvanmsr.networktools.platform.Ask
+import io.github.tamilselvanmsr.networktools.platform.Control
+import io.github.tamilselvanmsr.networktools.platform.ControlState
+import io.github.tamilselvanmsr.networktools.ui.HardKeys
+import io.github.tamilselvanmsr.networktools.ui.Open
+import io.github.tamilselvanmsr.networktools.ui.Tool
+import io.github.tamilselvanmsr.networktools.ui.components.Choices
+import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
+import io.github.tamilselvanmsr.networktools.ui.components.FactPanel
+import io.github.tamilselvanmsr.networktools.ui.components.Hairline
+import io.github.tamilselvanmsr.networktools.ui.components.KindTile
+import io.github.tamilselvanmsr.networktools.ui.components.Label
+import io.github.tamilselvanmsr.networktools.ui.components.Notice
+import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.PlainField
+import io.github.tamilselvanmsr.networktools.ui.components.SecretField
+import io.github.tamilselvanmsr.networktools.ui.components.Section
+import io.github.tamilselvanmsr.networktools.ui.components.Tone
+import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
+import io.github.tamilselvanmsr.networktools.ui.components.copyText
+import io.github.tamilselvanmsr.networktools.ui.components.count
+import io.github.tamilselvanmsr.networktools.ui.components.fact
+import io.github.tamilselvanmsr.networktools.ui.components.path
+import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** The remote control for one device, with a choice where it understands several languages. */
+@Composable
+fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel = viewModel()) {
+    val saved by model.hub.book.all.collectAsState()
+    val passing by produceState<Appliance?>(null, id) { value = model.hub.book.find(id) }
+    val mine = saved?.firstOrNull { it.id == id }
+    val appliance = mine ?: passing
+    if (appliance == null) return ToolScreen(Tool.GADGET.title, onBack) {
+        if (saved != null) item { EmptyState(androidx.compose.material.icons.Icons.Rounded.TouchApp, "This device is not here any more", "Go back and scan again.") }
+    }
+    var way by rememberSaveable { mutableStateOf(appliance.best.key) }
+    val gadget = appliance.ways.firstOrNull { it.key == way } ?: appliance.best
+    val control = remember(gadget) { model.hub.control(gadget) }
+    LifecycleStartEffect(control) {
+        control.begin(quiet = false)
+        onStopOrDispose { control.end(quiet = false) }
+    }
+    val state by control.state.collectAsState()
+    val skills by control.skills.collectAsState()
+    val doing by control.doing.collectAsState()
+    val hint by control.hint.collectAsState()
+    val ask by control.ask.collectAsState()
+    val problem by control.problem.collectAsState()
+    val context = LocalContext.current
+    val isHub = gadget.way == Way.BROADLINK && gadget.kind == GadgetKind.HUB
+    // What has worked once is worth keeping.
+    LaunchedEffect(state, skills) { if (state == ControlState.Ready && (skills != Skills() || isHub) && mine == null) model.hub.book.save(appliance) }
+    if (problem != null) LaunchedEffect(problem) {
+        delay(4000)
+        control.problem.value = null
+    }
+    if (Key.VOLUME_UP in skills.keys && gadget.way != Way.SOUND) DisposableEffect(control) {
+        HardKeys.onVolume = { isUp, isDown -> if (isDown) control.hold(if (isUp) Key.VOLUME_UP else Key.VOLUME_DOWN) else control.release() }
+        onDispose { HardKeys.onVolume = null }
+    }
+    val remote by produceState<SavedRemote?>(null, gadget) { value = if (gadget.way == Way.INFRARED) withContext(Dispatchers.IO) { model.hub.book.remote(gadget.key.removePrefix("ir:")) } else null }
+    // The hub that sends for it. Null for the phone itself.
+    val sender = gadget.details["hub"]?.takeIf { it.isNotEmpty() }?.let { key -> saved.orEmpty().firstOrNull { appliance -> appliance.ways.any { it.key == key } }?.title ?: "A hub that is not here any more" }
+    var isRenaming by remember { mutableStateOf(false) }
+    var isRemoving by remember { mutableStateOf(false) }
+    ToolScreen(appliance.title, onBack, actions = {
+        var isOpen by remember { mutableStateOf(false) }
+        Box {
+            IconButton(onClick = { isOpen = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More") }
+            DropdownMenu(isOpen, { isOpen = false }) {
+                @Composable
+                fun Entry(text: String, action: () -> Unit) = DropdownMenuItem({ Text(text) }, {
+                    isOpen = false
+                    action()
+                })
+                Entry("Name") { isRenaming = true }
+                if (appliance.ways.none { it.way == Way.INFRARED }) Entry("Add its infrared remote") { open(Tool.INFRARED, "for $id") }
+                remote?.takeIf { it.scheme == null }?.let { own ->
+                    Entry("Add or change buttons") { open(Tool.LEARN, "edit $id ${own.id}") }
+                    Entry("Share as a file") { context.shareRemote(own.remote) }
+                }
+                if (mine != null) Entry("Remove") { isRemoving = true }
+            }
+        }
+    }) {
+        item(key = "head") { Head(appliance, gadget, state, remote) }
+        if (appliance.ways.size > 1) item(key = "ways") { Choices(appliance.ways, gadget, { way = it.key }) { it.way.label } }
+        if (hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
+        if (problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
+        (state as? ControlState.Failed)?.let { failed ->
+            item(key = "failed") {
+                val canWake = "mac" in gadget.details && !gadget.way.isNear
+                Notice(failed.message, Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else control.retry() }
+            }
+        }
+        if (skills != Skills()) item(key = "pad") { PadFor(Pad(control, appliance.kind, skills, doing, state == ControlState.Ready)) }
+        else if (state == ControlState.Connecting && hint.isEmpty() && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
+        if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
+        ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
+        remote?.takeIf { it.scheme == null }?.let { own -> item(key = "codes") { CodePanel(own.remote) } }
+        item(key = "facts") {
+            FactPanel(
+                "About it", fact("Way", gadget.way.label), fact("Sent by", sender), fact("Address", gadget.address.takeIf { it.isNotEmpty() }?.let { if (gadget.port > 0 && !gadget.way.isNear) "$it:${gadget.port}" else it }, true), fact("MAC address", gadget.details["mac"], true), fact("Maker", gadget.maker.takeIf { it != appliance.title }), fact("Model", gadget.model),
+                fact("Kind", appliance.kind.label), *doing.facts.filter { (name) -> name !in listOf("Maker", "Model") }.map { fact(it.first, it.second) }.toTypedArray(),
+            )
+        }
+        if (gadget.way == Way.INFRARED) item(key = "blind") { Text("Infrared goes one way only: the device never answers, so the app cannot know whether it has listened. ${if (sender == null) "Point the phone's upper edge at it." else "Nothing may stand between it and $sender."}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+    ask?.let { question -> AskDialog(question) }
+    if (isRenaming) RenameDialog(appliance.name.ifEmpty { appliance.title }, { isRenaming = false }) { name -> model.change { if (mine == null) model.hub.book.save(appliance.copy(name = name)) else model.hub.book.update(id) { it.copy(name = name) } } }
+    if (isRemoving) AlertDialog(
+        onDismissRequest = { isRemoving = false }, title = { Text("Remove ${appliance.title}?") }, text = { Text("The app forgets this device and what was agreed with it. Nothing changes on the device itself.") },
+        confirmButton = {
+            TextButton(onClick = {
+                isRemoving = false
+                onBack()
+                model.change { model.hub.book.forget(appliance) }
+            }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { isRemoving = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remote: SavedRemote?) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        KindTile(appliance.kind, size = 46.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(listOf(appliance.maker, appliance.model).filter { it.isNotEmpty() && !appliance.title.contains(it, ignoreCase = true) }.joinToString(" ").ifEmpty { appliance.kind.label }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                gadget.way.path.let { (name, tint) -> Label(name, tint) }
+                // The frequency that the lamp flickers with.
+                remote?.let { own -> (if (own.scheme != null) listOf(38_000) else own.remote.buttons.map { it.code.carrier }.distinct().take(2)).forEach { Label(frequency(it), Tint.SLATE) } }
+            }
+        }
+        when (state) {
+            ControlState.Connecting -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+            ControlState.Ready -> Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
+            is ControlState.Failed -> Label("Not connected", Tint.RED)
+        }
+    }
+}
+
+/** "38 kHz" or "433.92 MHz". */
+fun frequency(hertz: Int): String = if (hertz >= 1_000_000) "%.2f MHz".format(hertz / 1_000_000.0) else "%.1f kHz".format(hertz / 1000.0).replace(".0 ", " ")
+
+/** A hub does nothing by itself: it sends for the remotes that belong to it, and records new ones. */
+@Composable
+private fun HubPanel(hub: Gadget, all: List<Appliance>, isSaved: Boolean, open: Open) {
+    val own = all.filter { appliance -> appliance.ways.any { it.details["hub"] == hub.key } }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionCard(Icons.Rounded.SettingsRemote, "Find a remote", "Codes for TVs, fans and more, by brand", Modifier.weight(1f)) { if (isSaved) open(Tool.INFRARED, "via ${hub.key}") }
+            ActionCard(Icons.Rounded.RadioButtonChecked, "Record a remote", "Point it at the hub and press its buttons", Modifier.weight(1f)) { if (isSaved) open(Tool.LEARN, "via ${hub.key}") }
+        }
+        if (own.isNotEmpty()) Section("It sends for") {
+            for ((index, appliance) in own.withIndex()) {
+                if (index > 0) Hairline()
+                Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { open(Tool.GADGET, appliance.id) }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    KindTile(appliance.kind)
+                    Text(appliance.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.primaryContainer).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.TouchApp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+    }
+}
+
+/** For the code that a TV shows, or for the login of the maker's app. */
+@Composable
+private fun AskDialog(ask: Ask) {
+    var first by remember(ask) { mutableStateOf("") }
+    var second by remember(ask) { mutableStateOf("") }
+    val focus = remember(ask) { FocusRequester() }
+    val isFull = if (ask.length > 0) first.length == ask.length else first.isNotBlank() && second.isNotEmpty()
+    fun done() {
+        if (isFull) ask.answer(if (ask.length > 0) listOf(first) else listOf(first.trim(), second))
+    }
+    LaunchedEffect(ask) { runCatching { focus.requestFocus() } }
+    AlertDialog(
+        onDismissRequest = { ask.answer(null) },
+        title = { Text(ask.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text(ask.text, style = MaterialTheme.typography.bodyMedium)
+                if (ask.length > 0) BasicTextField(
+                    first, { typed -> first = typed.uppercase().filter { if (ask.isHex) it in "0123456789ABCDEF" else it.isDigit() }.take(ask.length) }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, textStyle = TextStyle(color = androidx.compose.ui.graphics.Color.Transparent),
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = if (ask.isHex) KeyboardType.Password else KeyboardType.Number, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { done() }),
+                    decorationBox = { field ->
+                        Box {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                for (index in 0..<ask.length) Box(Modifier.weight(1f).heightIn(min = 52.dp).background(if (index == first.length) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                                    Text(first.getOrNull(index)?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall)
+                                }
+                            }
+                            Box(Modifier.matchParentSize()) { field() }
+                        }
+                    },
+                ) else {
+                    PlainField(first, { first = it }, "Email address or name")
+                    SecretField(second, { second = it }, "Password", onGo = { done() })
+                }
+            }
+        },
+        confirmButton = { Button(onClick = { done() }, enabled = isFull) { Text("Connect") } },
+        dismissButton = { TextButton(onClick = { ask.answer(null) }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun RenameDialog(before: String, onClose: () -> Unit, title: String = "Name", onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(before) }
+    fun save() {
+        val chosen = name.trim()
+        onClose()
+        if (chosen.isNotEmpty()) onSave(chosen)
+    }
+    AlertDialog(
+        onDismissRequest = onClose, title = { Text(title) },
+        text = { OutlinedTextField(name, { name = it }, singleLine = true, shape = MaterialTheme.shapes.medium, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { save() })) },
+        confirmButton = { TextButton(onClick = { save() }) { Text("Save") } }, dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
+    )
+}
+
+/** What each button sends, for the curious and for other programs. */
+@Composable
+private fun CodePanel(remote: IrRemote) {
+    val context = LocalContext.current
+    var isOpen by rememberSaveable { mutableStateOf(false) }
+    Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { isOpen = !isOpen }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Codes and frequencies", style = MaterialTheme.typography.titleSmall)
+                Text(count(remote.buttons.size, "button"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = if (isOpen) "Hide" else "Show")
+        }
+        AnimatedVisibility(isOpen) {
+            Column {
+                for (button in remote.buttons) {
+                    Hairline()
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(button.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(button.code.summary, style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Label(frequency(button.code.carrier), Tint.SLATE)
+                        IconButton(onClick = { context.copyText("${button.label}: code", if (button.code is RadioCode) button.code.write() else Pronto.write(button.code)) }, Modifier.size(36.dp)) { Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy the code of ${button.label}", Modifier.size(18.dp)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Hands a remote over as a file that other programs read as well. */
+fun Context.shareRemote(remote: IrRemote) {
+    val folder = File(cacheDir, "shared").apply { mkdirs() }
+    val file = File(folder, remote.title.ifEmpty { "Remote" }.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_").take(60) + ".ir")
+    file.writeText(IrFile.write(remote))
+    val address = FileProvider.getUriForFile(this, "$packageName.files", file)
+    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, address).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share ${file.name}"))
+}
+
+private val serviceNames = mapOf(0x1800 to "Generic access", 0x1801 to "Generic attribute", 0x180A to "Device information", 0x180F to "Battery", 0x180D to "Heart rate", 0x1812 to "Keyboard and mouse", 0x181A to "Environment", 0x1805 to "Time", 0x1809 to "Thermometer", 0x1816 to "Cycling", 0x1826 to "Fitness machine", 0xFE59 to "Firmware update")
+private val valueNames = mapOf(
+    0x2A00 to "Name", 0x2A01 to "Appearance", 0x2A04 to "Connection wishes", 0x2AA6 to "Address resolution", 0x2A05 to "Service changed", 0x2A19 to "Battery level", 0x2A29 to "Maker", 0x2A24 to "Model", 0x2A25 to "Serial number", 0x2A26 to "Firmware", 0x2A27 to "Hardware", 0x2A28 to "Software", 0x2A23 to "System ID", 0x2A50 to "Product ID",
+    0x2A37 to "Heart rate", 0x2A6E to "Temperature", 0x2A6F to "Humidity", 0x2A4D to "Input", 0x2A4B to "Input format",
+)
+
+/** Everything that a Bluetooth device lets anybody read and write, for devices whose language nobody has written down. */
+@Composable
+private fun GattPanel(gatt: Gatt, control: Control, isLight: Boolean) {
+    var isOpen by rememberSaveable { mutableStateOf(!isLight) }
+    val contents = remember(gatt) { mutableStateMapOf<GattValue, ByteArray>() }
+    var writing by remember { mutableStateOf<GattValue?>(null) }
+    Section("Inside this device") {
+        Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { isOpen = !isOpen }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Text(if (isLight) "Its values, for the curious" else "The app does not know this device's language. These are the values that it lets anybody see and change.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Icon(if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = if (isOpen) "Hide" else "Show")
+        }
+        if (isOpen) for ((service, values) in gatt.values.groupBy { it.service }) {
+            Text(serviceNames[service.short] ?: service.short?.let { "Service %04X".format(it) } ?: "Own service", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+            if (service.short == null) Text("$service", style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (value in values) {
+                Hairline()
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(valueNames[value.id.short] ?: value.id.short?.let { "Value %04X".format(it) } ?: "Value ${value.id.toString().take(8)}", style = MaterialTheme.typography.bodyMedium)
+                        contents[value]?.let { bytes -> Text(readable(bytes), style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.primary) }
+                    }
+                    if (value.canRead) TextButton(onClick = { control.run { gatt.read(value).let { contents[value] = it } } }) { Text("Read") }
+                    if (value.canListen) TextButton(onClick = { control.run { gatt.listen(value) { contents[value] = it } } }) { Text("Follow") }
+                    if (value.canWrite || value.canWriteBlind) TextButton(onClick = { writing = value }) { Text("Write") }
+                }
+            }
+        }
+    }
+    writing?.let { value ->
+        RenameDialog(contents[value]?.joinToString(" ") { "%02X".format(it) }.orEmpty(), { writing = null }, "Write bytes, or \"text\" in quotes") { text ->
+            val bytes = if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text.drop(1).dropLast(1).toByteArray() else text.filter { it.isLetterOrDigit() }.takeIf { it.length % 2 == 0 && it.all { char -> char in "0123456789abcdefABCDEF" } }?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
+            if (bytes == null) control.problem.value = "Write pairs of hexadecimal digits such as 7E 04 04 F0, or text in quotes." else control.run { gatt.write(value, bytes) }
+        }
+    }
+}
+
+/** As text where it is one, and always as hexadecimal digits. */
+private fun readable(bytes: ByteArray): String {
+    val digits = bytes.take(64).joinToString(" ") { "%02X".format(it) }
+    val text = String(bytes).trimEnd('\u0000')
+    return if (text.length >= 2 && text.all { it in ' '..'~' }) "“$text”  $digits" else digits.ifEmpty { "Empty" }
+}

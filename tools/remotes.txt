@@ -1,0 +1,91 @@
+# Infrared codes of common remote controls, for tools/build_remotes.py.
+#
+#   kind | brand | model | protocol and address     begins a remote. A line with only the last part changes the address for what follows.
+#   Name command, Name command, ...                 its buttons. The names are those of the enum Key.
+#
+# All numbers are hexadecimal and written as the Flipper Zero writes them, the lowest byte of a device's address on the right.
+
+TV | Samsung | | Samsung32 7
+Power 2, Power_on 99, Power_off 98, Volume_up 7, Volume_down B, Mute F, Channel_up 12, Channel_down 10, Source 1, Menu 1A, Home 79, Up 60, Down 61, Left 65, Right 62, OK 68, Back 58, Exit 2D, Info 1F, Guide 4F, Settings 4B
+Red 6C, Green 14, Yellow 15, Blue 16, 1 4, 2 5, 3 6, 4 8, 5 9, 6 A, 7 C, 8 D, 9 E, 0 11, Last 13, Dash 23, Play 47, Pause 4A, Stop 46, Rewind 45, Forward 48, Record 49, Subtitle 25, Teletext 2C, Aspect 3E, Sleep 3, HDMI 8B, Netflix F3, Prime F4
+
+TV | LG | | NEC 4
+Power 8, Power_on C4, Power_off C5, Volume_up 2, Volume_down 3, Mute 9, Channel_up 0, Channel_down 1, Source B, Home 7C, Settings 43, Menu 45, Up 40, Down 41, Right 6, Left 7, OK 44, Back 28, Exit 5B, Info AA, Guide AB, Last 1A
+Red 72, Green 71, Yellow 63, Blue 61, 0 10, 1 11, 2 12, 3 13, 4 14, 5 15, 6 16, 7 17, 8 18, 9 19, Dash 4C, Play B0, Pause BA, Stop B1, Rewind 8F, Forward 8E, Record BD, Subtitle 39, Teletext 20, Aspect 79, Audio A, Live_TV D6, HDMI CE, Netflix 56, Prime 5C, Picture 4D
+
+TV | Sony | Bravia | SIRC 1
+Power 15, Power_on 2E, Power_off 2F, Volume_up 12, Volume_down 13, Mute 14, Channel_up 10, Channel_down 11, Source 25, Home 60, Up 74, Down 75, Left 34, Right 33, OK 65, Info 3A, Last 3B, Sleep 36, Audio 17
+1 0, 2 1, 3 2, 4 3, 5 4, 6 5, 7 6, 8 7, 9 8, 0 9
+SIRC15 97
+Back 23, Menu 36, Red 25, Green 26, Yellow 27, Blue 24, Play 1A, Pause 19, Stop 18, Forward 1C, Rewind 1B, Next 3D, Previous 3C, Record 20, Dash 1D, Subtitle 28
+SIRC15 A4
+Guide 5B, Aspect 3D, Teletext 3F
+SIRC15 1A
+HDMI 5A, Netflix 7C
+
+TV | Panasonic | Viera | Kaseikyo 200280
+Power 3D0, Volume_up 200, Volume_down 210, Mute 320, Channel_up 340, Channel_down 350, Source 50, Info 390, Last 370, 1 100, 2 110, 3 120, 4 130, 5 140, 6 150, 7 160, 8 170, 9 180, 0 190
+Kaseikyo 1200280
+Up A0, Down B0, Left E0, Right F0, OK 90, Menu 120, Red 300, Green 310, Yellow 320, Blue 330
+Kaseikyo 3200280
+Back 140, Exit 130
+Kaseikyo 3200289
+Play 0, Pause 10, Stop 20, Forward 30, Rewind 40, Record 50, Next 1D0, Previous 1C0, Netflix 320
+Kaseikyo 2200289
+Guide 70, Home 150, Apps F0
+
+TV | Philips | | RC6 0
+Power C, Volume_up 10, Volume_down 11, Mute D, Channel_up 20, Channel_down 21, Source 38, Up 58, Down 59, Left 5A, Right 5B, OK 5C, Home 54, Back A, Info F, Menu 40, Exit 9F, Red 6D, Green 6E, Yellow 6F, Blue 70
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Play 2C, Pause 30, Stop 31, Rewind 2B, Forward 28, Record 37, Teletext 3C, Subtitle 4B, Aspect F5, Guide CC, Light 8F
+
+TV | Philips | older, and many European brands | RC5 0
+Power C, Volume_up 10, Volume_down 11, Mute D, Channel_up 20, Channel_down 21, Source 38, 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Info F, Last 22, Sleep 26, Teletext 3C
+
+TV | Toshiba | | NEC 40
+Power 12, Volume_up 1A, Volume_down 1E, Mute 10, Channel_up 1B, Channel_down 1F, Source F, Menu 80, Up 19, Down 1D, Left 42, Right 40, OK 21, Info 1C, 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Last 17
+
+TV | Hisense | | NECext BF00
+Power F20D, Volume_up BB44, Volume_down BC43, Mute F10E, Channel_up B54A, Channel_down B44B, Source ED12, Up E916, Down E817, Left E619, Right E718, OK EA15, Back B748, Menu EB14, Info F30C, Guide E21D
+0 FF00, 1 FE01, 2 FD02, 3 FC03, 4 FB04, 5 FA05, 6 F906, 7 F807, 8 F708, 9 F609
+
+TV | TCL | also RCA and Thomson | RCA F
+Power 54, Volume_up F4, Volume_down 74, Mute FC, Channel_up B4, Channel_down 34, Up 9A, Down 1A, Left 6A, Right EA, OK 2F, Menu 10, 0 C, 1 8C, 2 4C, 3 CC, 4 2C, 5 AC, 6 6C, 7 EC, 8 1C, 9 9C
+
+TV | Roku TV | TCL, Hisense, Sharp and others | NECext C7EA
+Power E817, Volume_up F00F, Volume_down EF10, Mute DF20, Home FC03, Back 9966, Up E619, Down CC33, Left E11E, Right D22D, OK D52A, Rewind CB34, Play_pause B34C, Forward AA55, Menu 9E61, Last 8778, Netflix AD52
+
+TV | Vizio | | NEC 4
+Power 8, Volume_up 2, Volume_down 3, Mute 9, Channel_up 0, Channel_down 1, Source 2F, Menu 43, OK 44, Up 45, Down 46, Left 47, Right 48, Exit 49, Back 4A, Info 1B, 0 10, 1 11, 2 12, 3 13, 4 14, 5 15, 6 16, 7 17, 8 18, 9 19
+
+TV | Insignia | | NECext 586
+Power F00F, Volume_up F30C, Volume_down F20D, Mute F10E, Channel_up F50A, Channel_down F40B, Source F807
+
+TV | Sanyo | | NEC 38
+Power 12, Volume_up E, Volume_down F, Mute 18, Channel_up A, Channel_down B, Source 13, Menu 17, Info C, Up 4E, Down 4F, Left 1F, Right 1E, OK 54, Exit 53, 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
+
+BOX | Roku | sticks and boxes | NECext C7EA
+Power E817, Home FC03, Back 9966, Up E619, Down CC33, Left E11E, Right D22D, OK D52A, Rewind CB34, Play_pause B34C, Forward AA55, Menu 9E61, Last 8778, Netflix AD52, Volume_up F00F, Volume_down EF10, Mute DF20
+
+PROJECTOR | Epson | | NECext 5583
+Power 6F90, Source 738C, Menu 659A, Exit 7B84, OK 7A85, Up 4FB0, Down 4DB2, Left 4CB3, Right 4EB1, Volume_up 6798, Volume_down 6699
+
+PROJECTOR | BenQ | | NECext 3000
+Power B04F, Power_off B14E, Source FB04, Menu F00F, Up F40B, Down F30C, Left F20D, Right F10E, OK EA15, Back 7A85, Mute EB14, Volume_up 7D82, Volume_down 7C83, HDMI A758
+
+SPEAKER | LG and Samsung | soundbars | Samsung32 2C
+Power 1E, Volume_up 17, Volume_down 16, Mute 1F, Source 8A, Play_pause 4F, Previous 6, Next 7, Equalizer 2F, Settings 98, Info A3
+
+SPEAKER | Sony | soundbars and receivers | SIRC15 30
+Power 15, Volume_up 12, Volume_down 13, Mute 14, OK C, Home 53, Bass_up 5C, Bass_down 5D, Info 4B
+SIRC15 B0
+Source 69, Up 78, Down 79, Left 7A, Right 7B, Menu 77, Night 20
+
+SPEAKER | Bose | Solo, CineMate and others | NECext A0BA
+Power B34C, Volume_up FC03, Volume_down FD02, Mute FE01, Source F20D, Bluetooth 7E81, Play_pause AA55, Next A55A, Previous A659, Bass_up 7D82
+
+LIGHT | LED strip | 24 buttons | NECext EF00
+Power_on FC03, Power_off FD02, Brighter FF00, Dimmer FE01, Red FB04, Green FA05, Blue F906, White F807, Orange F708, Lime F609, Royal_blue F50A, Flash F40B, Amber F30C, Turquoise F20D, Purple F10E, Strobe F00F, Gold EF10, Teal EE11, Violet ED12, Fade EC13, Yellow EB14, Navy EA15, Pink E916, Smooth E817
+
+LIGHT | LED strip | 44 buttons | NEC 0
+Power 40, Play_pause 41, Brighter 5C, Dimmer 5D, Red 58, Green 59, Blue 45, White 44, Orange 54, Lime 55, Royal_blue 49, Pink 48, Amber 50, Turquoise 51, Purple 4D, Warm_white 4C, Gold 1C, Teal 1D, Violet 1E, Cool_white 1F, Yellow 18, Sky 19, Magenta 1A, Bluish_white 1B
+Red_up 14, Green_up 15, Blue_up 16, Quick 17, Red_down 10, Green_down 11, Blue_down 12, Slow 13, DIY_1 C, DIY_2 D, DIY_3 E, Auto F, DIY_4 8, DIY_5 9, DIY_6 A, Flash B, Jump_3 4, Jump_7 5, Fade 6, Smooth 7

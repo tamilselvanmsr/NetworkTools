@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.GppMaybe
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NetworkPing
@@ -64,13 +65,17 @@ import io.github.tamilselvanmsr.networktools.ui.screens.DnsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FilesScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FirewallScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FtpServerScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.GadgetScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeTab
 import io.github.tamilselvanmsr.networktools.ui.screens.InfoScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.InfraredScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.IperfScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.KeyboardScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.KeysScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.LanModel
 import io.github.tamilselvanmsr.networktools.ui.screens.LanScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.LearnScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.MalwareScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.NearbyScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PacketScreen
@@ -120,6 +125,10 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     WEB("Web inspector", "Headers, certificate, TLS", Icons.Rounded.TravelExplore, ToolGroup.LOOK_UP),
     SUBNET("Subnet calculator", "Ranges, masks and splits", Icons.Rounded.Calculate, ToolGroup.LOOK_UP),
     WAKE("Wake-on-LAN", "Switch on a sleeping computer", Icons.Rounded.PowerSettingsNew, ToolGroup.LOOK_UP),
+    INFRARED("Infrared remotes", "Find the remote for a device by its brand", Icons.Rounded.SettingsRemote, null),
+    LEARN("Own remote", "Teach the app a remote control", Icons.Rounded.Sensors, null),
+    KEYBOARD("Phone as keyboard", "Keyboard, mouse and remote over Bluetooth", Icons.Rounded.Keyboard, null),
+    GADGET("Device", "", Icons.Rounded.SettingsRemote, null),
     NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, null),
     SSH_SERVER("SSH server", "Log in to this phone from a PC", Icons.Rounded.SettingsRemote, null),
     FTP_SERVER("FTP server", "Reach this phone's files from a PC", Icons.Rounded.DriveFolderUpload, null),
@@ -216,6 +225,10 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
                     Tool.CELLS -> CellScreen(back, open)
                     Tool.TOWER -> TowerScreen(entry.argument, back)
                     Tool.SIM -> SimScreen(entry.argument.toInt(), back, open)
+                    Tool.INFRARED -> InfraredScreen(entry, back, swap)
+                    Tool.LEARN -> LearnScreen(entry, back, swap)
+                    Tool.KEYBOARD -> KeyboardScreen(back, open)
+                    Tool.GADGET -> GadgetScreen(entry.argument, back, open)
                     Tool.NEARBY -> NearbyScreen(back, open, lan)
                     Tool.FTP_SERVER -> FtpServerScreen(back)
                     Tool.SSH_SERVER -> SshServerScreen(back, open)
@@ -262,8 +275,11 @@ abstract class ToolModel(application: Application) : AndroidViewModel(applicatio
     fun arrive(entry: Entry) {
         if (entry.id == lastEntry) return
         lastEntry = entry.id
-        if (entry.argument.isNotEmpty()) accept(entry.argument)
+        if (entry.argument.isNotEmpty()) accept(entry.argument) else welcome()
     }
+
+    /** Somebody opens the page without wanting anything in particular. */
+    protected open fun welcome() = Unit
 
     protected open fun accept(argument: String) = Unit
 

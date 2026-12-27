@@ -107,6 +107,11 @@ android {
     }
 }
 
+// Whoever builds both flavours at once gets them one after the other: side by side, they need more memory than Gradle has.
+for ((later, earlier) in listOf("compilePlayReleaseKotlin" to "compileFullReleaseKotlin", "minifyPlayReleaseWithR8" to "minifyFullReleaseWithR8")) {
+    tasks.matching { it.name == later }.configureEach { mustRunAfter(earlier) }
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
