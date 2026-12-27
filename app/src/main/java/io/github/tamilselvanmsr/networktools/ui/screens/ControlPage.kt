@@ -99,6 +99,7 @@ import io.github.tamilselvanmsr.networktools.platform.Bluetooth
 import io.github.tamilselvanmsr.networktools.platform.BluetoothState
 import io.github.tamilselvanmsr.networktools.platform.Control
 import io.github.tamilselvanmsr.networktools.platform.ControlState
+import io.github.tamilselvanmsr.networktools.platform.Held
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
@@ -113,6 +114,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PermissionState
 import io.github.tamilselvanmsr.networktools.ui.components.Refreshable
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
+import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
@@ -289,6 +291,8 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
     val near = (model.found + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } }
     val connected = beacons.filter { it.isConnected && !it.obeys }
+    val everyHeld by model.hub.held.collectAsState()
+    val held = everyHeld.filter { one -> connected.none { it.toSound().key == one.appliance.best.key } }
     val around = remember(beacons, book) { Around.of(beacons, book?.devices.orEmpty()) }
     var showsAround by rememberSaveable { mutableStateOf(false) }
     var showsStrangers by rememberSaveable { mutableStateOf(false) }
@@ -301,9 +305,10 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
             item(key = "scan") { ScanPanel(model, model.found.size, beacons.count { it.isHere && !it.isPaired }, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, { open(Tool.INFRARED, "") }) { model.search(lan, everyone = true) } }
             model.error?.let { item(key = "error") { Notice(it, Tone.WARNING) } }
             item(key = "watch") { WatchPanel(model, access) }
-            if (connected.isNotEmpty()) {
+            if (connected.isNotEmpty() || held.isNotEmpty()) {
                 item(key = "connected") { SectionTitle("Connected now") }
-                itemsIndexed(connected, key = uniqueKeys(connected) { beacon -> "connected-${beacon.address}" }) { index, beacon -> ListRow(index == 0, index == connected.lastIndex) { ConnectedRow(beacon) { if (beacon.kind.isSound) open(Tool.GADGET, model.soundPage(beacon)) else open(Tool.BLUETOOTH, beacon.address) } } }
+                itemsIndexed(held, key = uniqueKeys(held) { one -> "held-${one.appliance.id}" }) { index, one -> ListRow(index == 0, index == held.lastIndex && connected.isEmpty()) { HeldRow(one, { model.hub.letGo(one.appliance.id) }) { open(Tool.GADGET, one.appliance.id) } } }
+                itemsIndexed(connected, key = uniqueKeys(connected) { beacon -> "connected-${beacon.address}" }) { index, beacon -> ListRow(index == 0 && held.isEmpty(), index == connected.lastIndex) { ConnectedRow(beacon) { if (beacon.kind.isSound) open(Tool.GADGET, model.soundPage(beacon)) else open(Tool.BLUETOOTH, beacon.address) } } }
             }
             if (log.all.isNotEmpty()) {
                 item(key = "log") {
@@ -556,7 +561,8 @@ private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
         }
         AnimatedVisibility(isOn) {
             Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Choices(Pace.entries, pace, { watch.choose(it) }, title = "One look every") { it.label }
+                Text("One look every", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Segments(Pace.entries, pace, { watch.choose(it) }) { it.label }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val counts = listOfNotNull(if (look.onNetwork > 0) "${look.onNetwork} on ${look.network}" else null, if (look.onBluetooth > 0) "${look.onBluetooth} over Bluetooth" else null).joinToString(", ")
                     Column(Modifier.weight(1f)) {
@@ -572,6 +578,26 @@ private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
         }
         Hairline()
         Toggle("Keep devices connected", "After you leave its page, a device stays connected, and a notification leads back to it.", keeps) { model.hub.chooseKeeping(it) }
+    }
+}
+
+/** Something that the app itself keeps connected. */
+@Composable
+private fun HeldRow(held: Held, onLetGo: () -> Unit, onOpen: () -> Unit) {
+    val state by held.control.state.collectAsState()
+    val appliance = held.appliance
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(appliance.kind.icon, active = state is ControlState.Ready, size = 46.dp, tint = appliance.kind.tint)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(appliance.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val text = when (state) {
+                ControlState.Ready -> "Connected over ${appliance.best.way.medium}"
+                ControlState.Connecting -> "Connecting…"
+                is ControlState.Failed -> "Connection lost, trying again"
+            }
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        TextButton(onClick = onLetGo) { Text("Disconnect") }
     }
 }
 

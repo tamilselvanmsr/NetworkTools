@@ -89,8 +89,8 @@ private fun NodeRow(node: PathNode) {
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(if (action != null) Modifier.clickable(onClickLabel = label, onClick = action) else Modifier),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(nodeSize).background(if (node.highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(node.icon, contentDescription = null, tint = if (node.highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(23.dp))
+            Box(Modifier.size(nodeSize).background(if (node.highlighted) MaterialTheme.colorScheme.primary else node.icon.tint.background, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(node.icon, contentDescription = null, tint = if (node.highlighted) MaterialTheme.colorScheme.onPrimary else node.icon.tint.picture, modifier = Modifier.size(23.dp))
             }
             Column(Modifier.weight(1f).padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(node.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

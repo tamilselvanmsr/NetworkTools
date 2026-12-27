@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.ui.components
 
+import android.text.format.DateUtils
 import io.github.tamilselvanmsr.networktools.platform.Transfer
 import java.text.DateFormat
 import java.time.Instant
@@ -73,6 +74,9 @@ fun percent(value: Double): String = String.format(Locale.US, if (value == 0.0 |
 fun metersText(meters: Double): String = if (meters >= 1000) String.format(Locale.US, "%.1f km", meters / 1000) else String.format(Locale.US, if (meters < 10) "%.1f m" else "%.0f m", meters)
 
 fun dateTime(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(time))
+
+/** The time for something from today, and the date for anything earlier. For places where both do not fit. */
+fun shortly(time: Long): String = if (DateUtils.isToday(time)) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time)) else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(time))
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
 private val exactClockFormat = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")

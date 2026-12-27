@@ -31,10 +31,9 @@ import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.Pace
 import io.github.tamilselvanmsr.networktools.core.control.Sighting
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.ui.components.clock
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeTab
 import io.github.tamilselvanmsr.networktools.ui.Tool
-import java.text.DateFormat
-import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -143,8 +142,8 @@ class NearbyService : Service() {
             isOn?.let { if (it) "On" else "Off" }, doing.climate?.takeIf { it.on }?.let { "${it.mode.label} ${it.temperature}°" }, doing.title.ifEmpty { null } ?: doing.source.ifEmpty { null }, doing.volume?.let { "Volume $it" }, doing.brightness?.let { "Brightness $it %" }, doing.speed?.let { "Speed $it" },
         )
         val canSwitch = skills.keys.any { it == Key.POWER || it == Key.POWER_ON || it == Key.POWER_OFF }
-        val actions = if (state !is ControlState.Ready) emptyList() else if (skills.volume || Key.VOLUME_UP in skills.keys) listOf("Volume −" to Key.VOLUME_DOWN.name, "Volume +" to Key.VOLUME_UP.name) else if (canSwitch) listOf((if (isOn == null) "On or off" else if (isOn) "Turn off" else "Turn on") to SWITCH) else emptyList()
-        return Live(appliance.id, appliance.title, appliance.kind, parts.joinToString(" · ").ifEmpty { "Connected over ${appliance.best.way.label}" }, doing.volume?.let { "Vol $it" } ?: doing.brightness?.let { "$it %" } ?: if (isOn == false) "Off" else "On", actions)
+        val actions = if (state !is ControlState.Ready) emptyList() else if (skills.volume || Key.VOLUME_UP in skills.keys) listOf("Vol −" to Key.VOLUME_DOWN.name, "Vol +" to Key.VOLUME_UP.name) else if (canSwitch) listOf((if (isOn == null) "On or off" else if (isOn) "Turn off" else "Turn on") to SWITCH) else emptyList()
+        return Live(appliance.id, appliance.title, appliance.kind, parts.joinToString(" · ").ifEmpty { "Connected over ${appliance.best.way.medium}" }, doing.volume?.let { "Vol $it" } ?: doing.brightness?.let { "$it %" } ?: if (isOn == false) "Off" else "On", actions)
     }
 
     private fun live(beacon: Beacon): Live {
@@ -178,7 +177,7 @@ class NearbyService : Service() {
 
     private fun searchNotification(look: Look, pace: Pace): Notification {
         val counts = listOfNotNull(if (look.onNetwork > 0) "${look.onNetwork} on ${look.network}" else null, if (look.onBluetooth > 0) "${look.onBluetooth} over Bluetooth" else null).joinToString(" · ")
-        val time = if (look.at == 0L) "The first look is on its way" else "Last look at ${DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(look.at))}"
+        val time = if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
         return NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Looking for new devices every ${pace.label}").setContentText(listOf(counts, time).filter { it.isNotEmpty() }.joinToString(" · "))
             .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(counts, time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).addAction(0, "Look now", order(LOOK)).addAction(0, "Stop", order(STOP)).build()
@@ -197,11 +196,12 @@ class NearbyService : Service() {
     private fun tell(newcomers: Newcomers) {
         if (newcomers.greeting.isNotEmpty()) notifications.notify(
             GREETING,
-            NotificationCompat.Builder(this, FOUND).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Found ${newcomers.greeting}").setContentText("These are known now. From here on, you hear about newcomers.").setContentIntent(page(HomeTab.CONTROL.name, "")).setAutoCancel(true).setSilent(true).setTimeoutAfter(20 * 60_000).build(),
+            NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Found ${newcomers.greeting}").setContentText("These are known now. From here on, you hear about newcomers.").setContentIntent(page(HomeTab.CONTROL.name, "")).setAutoCancel(true).setSilent(true).setTimeoutAfter(20 * 60_000).build(),
         )
         val few = newcomers.all.take(MOST)
         few.forEachIndexed { index, sighting -> notifications.notify(sighting.key, FOUND_NUMBER, foundNotification(sighting, isLoud = index == 0)) }
         val rest = newcomers.all.drop(MOST)
+        if (few.isNotEmpty()) bundle()
         if (rest.isNotEmpty()) notifications.notify(
             GREETING + 1,
             NotificationCompat.Builder(this, FOUND).setSmallIcon(R.drawable.ic_monitor).setContentTitle("${rest.size} more new devices").setContentText(rest.joinToString { it.title }).setContentIntent(page(HomeTab.CONTROL.name, "")).setAutoCancel(true).setSilent(true).build(),
@@ -212,9 +212,22 @@ class NearbyService : Service() {
         val appliance = sighting.appliance
         val details = if (sighting.isBluetooth) page(Tool.BLUETOOTH.name, sighting.address) else page(Tool.DEVICE.name, sighting.address)
         val builder = NotificationCompat.Builder(this, FOUND).setSmallIcon(sighting.kind.picture).setContentTitle("New: ${sighting.title}").setContentText(sighting.summary).setStyle(NotificationCompat.BigTextStyle().bigText(sighting.lines.joinToString("\n")).setSummaryText(if (sighting.isBluetooth) "Bluetooth" else sighting.place))
-            .setContentIntent(if (appliance != null) page(Tool.GADGET.name, appliance.id) else details).setAutoCancel(true).setSilent(!isLoud).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_STATUS).setTimeoutAfter(6 * 3_600_000)
+            .setContentIntent(if (appliance != null) page(Tool.GADGET.name, appliance.id) else details).setAutoCancel(true).setGroup(FOUND).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setSilent(!isLoud).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_STATUS).setTimeoutAfter(6 * 3_600_000)
         if (appliance != null) builder.addAction(0, "Connect", page(Tool.GADGET.name, appliance.id)) else if (sighting.isBluetooth && !sighting.isPaired) builder.addAction(0, "Pair", page(Tool.BLUETOOTH.name, "${sighting.address} pair"))
         return builder.addAction(0, "Details", details).addAction(0, "Dismiss", order(DISMISS, sighting.key)).build()
+    }
+
+    /** Puts several newcomers under one heading, which leads to the list of them. Without it, Android makes up one that leads nowhere. */
+    private fun bundle(without: String = "") {
+        val left = runCatching { notifications.activeNotifications.filter { it.id == FOUND_NUMBER && it.tag != without } }.getOrDefault(emptyList())
+        if (left.isEmpty()) return notifications.cancel(GREETING + 3)
+        val titles = left.mapNotNull { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.removePrefix("New: ") }
+        val style = NotificationCompat.InboxStyle().also { style -> titles.forEach(style::addLine) }
+        notifications.notify(
+            GREETING + 3,
+            NotificationCompat.Builder(this, FOUND).setSmallIcon(R.drawable.ic_monitor).setContentTitle(if (left.size == 1) "A new device" else "${left.size} new devices").setContentText(titles.joinToString()).setStyle(style).setContentIntent(page(HomeTab.CONTROL.name, "")).setAutoCancel(true)
+                .setGroup(FOUND).setGroupSummary(true).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).build(),
+        )
     }
 
     /** With the screen off, the phone falls asleep between two looks, and only an alarm wakes it. */
@@ -247,6 +260,7 @@ class NearbyService : Service() {
             }
             DISMISS -> {
                 notifications.cancel(argument, FOUND_NUMBER)
+                bundle(without = argument)
                 watch.dismiss(argument)
             }
         }

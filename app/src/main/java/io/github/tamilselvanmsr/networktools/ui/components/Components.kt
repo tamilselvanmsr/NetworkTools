@@ -328,7 +328,7 @@ fun <T> Segments(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier:
             options.forEach { option ->
                 val active = option == selected
                 Box(
-                    (if (isEven) Modifier.weight(1f) else Modifier).clip(MaterialTheme.shapes.small).background(if (active) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent).selectable(active, role = Role.Tab) { onSelect(option) }.padding(horizontal = if (isEven) 4.dp else 13.dp, vertical = 9.dp),
+                    (if (isEven) Modifier.weight(1f) else Modifier).clip(MaterialTheme.shapes.small).background(if (active) MaterialTheme.colorScheme.surfaceContainer else Color.Transparent).selectable(active, role = Role.Tab) { onSelect(option) }.padding(horizontal = if (isEven) 4.dp else 10.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(label(option), style = MaterialTheme.typography.labelLarge, color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1) }
             }
@@ -433,7 +433,7 @@ fun Notice(text: String, tone: Tone = Tone.INFO, modifier: Modifier = Modifier, 
 @Composable
 fun EmptyState(icon: ImageVector, title: String, text: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(40.dp))
+        IconTile(icon, Modifier.padding(bottom = 4.dp), size = 56.dp)
         Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }

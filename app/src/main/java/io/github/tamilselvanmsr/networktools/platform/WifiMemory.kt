@@ -96,7 +96,11 @@ class WifiMemory(private val context: Context, private val store: Store, private
 
     /** @return what the QR code in a picture says, or null if there is none */
     suspend fun readPicture(picture: Uri): String? = withContext(Dispatchers.IO) {
-        fun open() = context.contentResolver.openInputStream(picture) ?: throw IOException("This picture cannot be opened")
+        fun open() = try {
+            context.contentResolver.openInputStream(picture)
+        } catch (_: SecurityException) {
+            throw IOException("Android does not let this app see that picture. Choose it with “Read a QR code” instead.")
+        } ?: throw IOException("This picture cannot be opened")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open().use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0) throw IOException("This is no picture")

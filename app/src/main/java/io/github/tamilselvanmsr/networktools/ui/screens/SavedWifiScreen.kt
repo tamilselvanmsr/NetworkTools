@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -105,6 +106,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.dateTime
 import io.github.tamilselvanmsr.networktools.ui.components.fact
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
+import io.github.tamilselvanmsr.networktools.ui.components.shortly
 import io.github.tamilselvanmsr.networktools.ui.components.wifiLevel
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
@@ -206,7 +208,7 @@ fun SavedWifiScreen(argument: String, onBack: () -> Unit, open: Open, model: Sav
     val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     var isDone by rememberSaveable { mutableStateOf(false) }
     if (argument.startsWith(PICTURE)) LaunchedEffect(argument) {
-        if (!isDone) model.read(Uri.parse(argument.removePrefix(PICTURE)))
+        if (!isDone) model.read(argument.removePrefix(PICTURE).toUri())
         isDone = true
     }
     if (argument.startsWith(NETWORK)) return SavedWifiDetails(argument.removePrefix(NETWORK), book?.find(argument.removePrefix(NETWORK)), current, onBack, pick, model)
@@ -235,7 +237,7 @@ private fun LazyListScope.networks(name: String, title: String, networks: List<S
                 if (network.ssid == current) IconTile(Icons.Rounded.Wifi, active = true, tint = Tint.GREEN) else IconTile(Icons.Rounded.Wifi, dimmed = network.times == 0)
                 Column(Modifier.weight(1f)) {
                     Text(network.ssid, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val time = if (network.ssid == current) "connected since ${dateTime(network.began)}" else if (network.last > 0) "last connected ${ago(network.last)}" else network.origin.label.lowercase()
+                    val time = if (network.ssid == current) "connected since ${shortly(network.began)}" else if (network.last > 0) "last connected ${ago(network.last)}" else network.origin.label.lowercase()
                     Text(listOf(network.lock.label.takeIf { network.lock != WifiLock.UNKNOWN }.orEmpty(), time).filter { it.isNotEmpty() }.joinToString(" · ").replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (network.secret.isNotEmpty()) Icon(Icons.Rounded.Key, contentDescription = "Password known", tint = Tint.YELLOW.picture, modifier = Modifier.size(18.dp))

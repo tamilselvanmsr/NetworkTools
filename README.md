@@ -56,9 +56,9 @@ A device that is connected has a notification of its own, with its battery level
   send infrared, not receive it, so a Broadlink hub has to listen. Its larger models record radio remotes of 315 and 433 MHz, too.
 - **Import a remote** reads the `.ir` files of the Flipper Zero, Pronto codes and Broadlink codes. Every remote can be shared as
   such a file.
-- **Others around with Bluetooth** counts the devices in range that this phone does not know yet. Those that are paired with it,
-  and those that were here earlier, are listed below them. Each has a page with its signal, distance, battery, services and
-  history, and with *Connect*, *Pair* or *Forget*.
+- The number next to *Bluetooth* is that of the devices in range that are not paired with this phone. **Others around with
+  Bluetooth** has them all: first those in range, then those that are paired with it, then those that were here earlier. Each has
+  a page with its signal, distance, battery, services and history, and with *Connect*, *Pair* or *Forget*.
 - **Headsets and speakers** get a page with volume, playback and battery. Both addresses of a headset that speaks the old and the new
   kind of Bluetooth, such as those by Jabra, appear as one device.
 - Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.

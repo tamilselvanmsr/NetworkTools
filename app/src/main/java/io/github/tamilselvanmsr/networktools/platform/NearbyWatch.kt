@@ -136,7 +136,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
             val fresh = near.fresh + air.fresh
             if (fresh.isNotEmpty()) write { it + fresh }
             latest.value = Look(false, System.currentTimeMillis(), near.name, near.count, air.count, listOf(near.note, air.note).filter { it.isNotEmpty() }.joinToString(" "))
-            val counts = listOfNotNull(if (near.isFirst) "${near.count} on ${near.name}" else null, if (air.isFirst) "${air.count} over Bluetooth" else null)
+            val counts = listOfNotNull(if (near.isFirst && near.count > 0) "${near.count} on ${near.name}" else null, if (air.isFirst && air.count > 0) "${air.count} over Bluetooth" else null)
             Newcomers(fresh, counts.joinToString(" and "))
         } finally {
             latest.update { it.copy(isGoing = false) }
@@ -154,7 +154,9 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         val neighbours = lan.link.neighbours().filter { it.ip in lan && Mac.isUsable(it.mac) }
         val macs: Map<String, String> = neighbours.mapNotNull { neighbour -> Mac.normalize(neighbour.mac)?.let { neighbour.ip to it } }.toMap()
         // Where Android keeps the hardware addresses to itself, the addresses on the network have to do.
-        val here = (answers + neighbours.filter { it.confirmed }.map { it.ip } - target.selfIp - target.gateway.orEmpty()).filter { it in lan }.associateWith { macs[it] }
+        // A phone may be on the same network twice, for instance by cable and by Wi-Fi.
+        val own = services.network.connections().mapTo(HashSet()) { it.ipv4 }
+        val here = (answers + neighbours.filter { it.confirmed }.map { it.ip } - own - target.selfIp - target.gateway.orEmpty()).filter { it in lan }.associateWith { macs[it] }
         val keys = here.map { (ip, mac) -> mac ?: ip }
         val place = lan.place
         val known = KnownHere.parse(store.text(KNOWN, "{}"))

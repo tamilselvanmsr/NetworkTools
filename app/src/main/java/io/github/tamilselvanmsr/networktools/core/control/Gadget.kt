@@ -43,6 +43,10 @@ enum class Way(val label: String, /** What a person has to do the first time, or
     INFRARED("Infrared"),
     KEYBOARD("Bluetooth remote", "The device asks once whether to pair with this phone"),
     SOUND("Bluetooth sound"),
+    ;
+
+    /** What carries the orders. */
+    val medium: String get() = if (this == BLUETOOTH || this == KEYBOARD || this == SOUND) "Bluetooth" else if (this == INFRARED) "infrared" else "the network"
 }
 
 /** Whether it reaches the device without a network. */
