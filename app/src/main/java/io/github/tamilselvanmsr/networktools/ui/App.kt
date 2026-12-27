@@ -57,6 +57,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
+import io.github.tamilselvanmsr.networktools.ui.screens.AccessPointScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CaptureScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CellScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ConnectionScreen
@@ -109,7 +110,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     HOME("Network Tools", "", Icons.Rounded.Lan, null),
     LAN("Local network", "Every device, by name and address", Icons.Rounded.Lan, ToolGroup.DISCOVER),
     PORTS("Port scanner", "Open ports and what runs on them", Icons.Rounded.Radar, ToolGroup.DISCOVER),
-    WIFI("Wi-Fi scanner", "Access points, channels, security", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
+    WIFI("Wi-Fi scanner", "Your connection and all networks in reach", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
     CELLS("Cell towers", "Base stations, bands and signal", Icons.Rounded.CellTower, ToolGroup.DISCOVER),
     CAPTURE("Packet capture", "Every connection and packet of your apps", Icons.Rounded.Sensors, ToolGroup.PROTECT),
     USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
@@ -137,6 +138,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     CONNECTION("Connection", "", Icons.Rounded.Sensors, null),
     PACKET("Packet", "", Icons.Rounded.Sensors, null),
     STORED("Stored capture", "", Icons.Rounded.Sensors, null),
+    ACCESS_POINT("Wi-Fi network", "", Icons.Rounded.Wifi, null),
     TOWER("Cell", "", Icons.Rounded.CellTower, null),
     SIM("SIM", "", Icons.Rounded.CellTower, null),
     UNLOCK("Unlock", "", Icons.Rounded.Key, null),
@@ -198,7 +200,7 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
         val job = if (shown == Tool.HOME || shown == Tool.DEVICE || shown == Tool.INFO) lifecycleScope.launch { overview.watch(dashboard = shown == Tool.HOME) } else null
         onStopOrDispose { job?.cancel() }
     }
-    val local = shown == Tool.HOME || shown == Tool.LAN || shown == Tool.DEVICE || shown == Tool.NEARBY || shown == Tool.SERVER
+    val local = shown == Tool.HOME || shown == Tool.LAN || shown == Tool.DEVICE || shown == Tool.NEARBY || shown == Tool.SERVER || shown == Tool.WIFI || shown == Tool.ACCESS_POINT
     LifecycleStartEffect(local, lan) {
         val job = if (local) lifecycleScope.launch { lan.watch() } else null
         onStopOrDispose { job?.cancel() }
@@ -221,7 +223,8 @@ fun App(asked: String? = null, onShown: () -> Unit = {}) {
                     Tool.LAN -> LanScreen(back, open, lan)
                     Tool.DEVICE -> DeviceScreen(entry.argument, back, open, lan, overview)
                     Tool.PORTS -> PortsScreen(entry, back, open)
-                    Tool.WIFI -> WifiScreen(back)
+                    Tool.WIFI -> WifiScreen(back, open, lan)
+                    Tool.ACCESS_POINT -> AccessPointScreen(entry.argument, back, open, lan)
                     Tool.CELLS -> CellScreen(back, open)
                     Tool.TOWER -> TowerScreen(entry.argument, back)
                     Tool.SIM -> SimScreen(entry.argument.toInt(), back, open)

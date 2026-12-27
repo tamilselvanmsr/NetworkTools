@@ -44,7 +44,6 @@ data class BeaconDetails(
     val wpsEnabled: Boolean = false,
     val wpsLocked: Boolean = false,
     val spatialStreams: Int = 0,
-    val maxRateMbps: Int = 0,
     val ciphers: Set<String> = emptySet(),
     val keyManagement: Set<String> = emptySet(),
     val managementFrameProtection: String = "",
@@ -99,15 +98,7 @@ object BeaconParser {
         val pairwise = u16(bytes, position)
         position += 2
         repeat(pairwise) {
-            ciphers += when (u8(bytes, position + 3)) {
-                1, 5 -> "WEP"
-                2 -> "TKIP"
-                4 -> "AES-CCMP"
-                8 -> "GCMP-128"
-                9 -> "GCMP-256"
-                10 -> "CCMP-256"
-                else -> "Other"
-            }
+            ciphers += BeaconContent.cipher(u8(bytes, position + 3))
             position += 4
         }
         val suites = u16(bytes, position)
@@ -142,31 +133,19 @@ object BeaconParser {
         when (oui) {
             0x0050F2 -> if (type == 4) return wps(bytes, details)
             0x506F9A -> if (type == 0x10) return details.copy(hotspot2 = true)
-            0x000B86 -> {
-                vendors += "Aruba"
-                if (type == 1 && bytes.size > 6 && u8(bytes, 4) == 3) return details.copy(apName = String(bytes, 6, bytes.size - 6, Charsets.UTF_8).trim())
-            }
-            0x00904C -> vendors += "Broadcom"
-            0x001018 -> vendors += "Broadcom"
-            0x00037F -> vendors += "Qualcomm Atheros"
-            0x8CFDF0 -> vendors += "Qualcomm"
-            0x000CE7 -> vendors += "MediaTek"
-            0x000C43 -> vendors += "Ralink (MediaTek)"
-            0x00E04C -> vendors += "Realtek"
-            0x001374, 0x00156D -> vendors += if (oui == 0x00156D) "Ubiquiti" else "Atheros"
-            0x000C42 -> vendors += "MikroTik"
-            0x001392 -> vendors += "Ruckus"
-            0x001977 -> vendors += "Aerohive"
-            0x00180A -> vendors += "Cisco Meraki"
-            0x004096 -> vendors += "Cisco Aironet"
-            0x0017F2 -> vendors += "Apple"
-            0xF4F5E8 -> vendors += "Google"
+            else -> chipMakers[oui]?.let { vendors += it }
         }
+        if (oui == 0x000B86 && type == 1 && bytes.size > 6 && u8(bytes, 4) == 3) return details.copy(apName = String(bytes, 6, bytes.size - 6, Charsets.UTF_8).trim())
         return details
     }
 
-    /** Wi-Fi Protected Setup data often names the router's exact model. */
-    private fun wps(bytes: ByteArray, details: BeaconDetails): BeaconDetails {
+    /** Those who put data of their own into beacons, which tells the brand of the radio inside. */
+    internal val chipMakers = mapOf(
+        0x000B86 to "Aruba", 0x00904C to "Broadcom", 0x001018 to "Broadcom", 0x00037F to "Qualcomm Atheros", 0x8CFDF0 to "Qualcomm", 0x000CE7 to "MediaTek", 0x000C43 to "Ralink (MediaTek)", 0x00E04C to "Realtek", 0x001374 to "Atheros",
+        0x00156D to "Ubiquiti", 0x000C42 to "MikroTik", 0x001392 to "Ruckus", 0x001977 to "Aerohive", 0x00180A to "Cisco Meraki", 0x004096 to "Cisco Aironet", 0x0017F2 to "Apple", 0xF4F5E8 to "Google",
+    )
+
+    internal fun wpsFields(bytes: ByteArray): Map<Int, ByteArray> {
         val data = ByteBuffer.wrap(bytes, 4, bytes.size - 4).order(ByteOrder.BIG_ENDIAN)
         val fields = HashMap<Int, ByteArray>()
         while (data.remaining() >= 4) {
@@ -175,6 +154,12 @@ object BeaconParser {
             if (size > data.remaining()) break
             fields[id] = ByteArray(size).also { data.get(it) }
         }
+        return fields
+    }
+
+    /** Wi-Fi Protected Setup data often names the router's exact model. */
+    private fun wps(bytes: ByteArray, details: BeaconDetails): BeaconDetails {
+        val fields = wpsFields(bytes)
         fun text(id: Int) = fields[id]?.let { String(it, Charsets.UTF_8).trim { char -> char <= ' ' } }.orEmpty()
         return details.copy(
             wpsEnabled = true,
@@ -204,6 +189,8 @@ data class WifiNetwork(
     val connected: Boolean = false,
     val ageMs: Long = 0,
     val history: List<Int> = emptyList(),
+    /** Everything it announces, in the order it came. Empty before Android 11. */
+    val elements: List<BeaconElement> = emptyList(),
 ) {
     val band: WifiBand? get() = WifiBand.of(frequency)
     val channel: Int get() = WifiChannel.of(frequency)

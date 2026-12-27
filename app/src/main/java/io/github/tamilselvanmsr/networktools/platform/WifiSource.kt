@@ -96,16 +96,15 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
             ScanResult.CHANNEL_WIDTH_320MHZ -> 320
             else -> 20
         }
-        val details = if (Build.VERSION.SDK_INT >= 30) {
-            BeaconParser.parse(
-                result.informationElements.map { element ->
-                    val buffer = element.bytes
-                    BeaconElement(element.id, element.idExt, ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) })
-                },
-            )
+        val elements = if (Build.VERSION.SDK_INT >= 30) {
+            result.informationElements.map { element ->
+                val buffer = element.bytes
+                BeaconElement(element.id, element.idExt, ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) })
+            }
         } else {
-            BeaconDetails(wpsEnabled = result.capabilities.contains("WPS"))
+            emptyList()
         }
+        val details = if (Build.VERSION.SDK_INT >= 30) BeaconParser.parse(elements) else BeaconDetails(wpsEnabled = result.capabilities.contains("WPS"))
         val center = if (width > 20 && result.centerFreq0 > 0) (if (result.channelWidth == ScanResult.CHANNEL_WIDTH_160MHZ && result.centerFreq1 > 0) result.centerFreq1 else result.centerFreq0) else result.frequency
         return WifiNetwork(
             ssid = result.SSID.orEmpty(),
@@ -120,6 +119,7 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
             details = details,
             connected = bssid.isNotEmpty() && bssid == connected,
             ageMs = now - result.timestamp / 1000,
+            elements = elements,
         )
     }
 }

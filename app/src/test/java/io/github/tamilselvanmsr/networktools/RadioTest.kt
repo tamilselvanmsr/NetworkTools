@@ -7,14 +7,17 @@ import io.github.tamilselvanmsr.networktools.core.cell.Radio
 import io.github.tamilselvanmsr.networktools.core.cell.Tower
 import io.github.tamilselvanmsr.networktools.core.cell.TowerFacts
 import io.github.tamilselvanmsr.networktools.core.cell.TowerLocator
+import io.github.tamilselvanmsr.networktools.core.wifi.BeaconContent
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconDetails
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconElement
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconParser
 import io.github.tamilselvanmsr.networktools.core.wifi.ChannelAdvisor
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiBand
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiChannel
+import io.github.tamilselvanmsr.networktools.core.wifi.WifiGroup
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiNetwork
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiSecurity
+import io.github.tamilselvanmsr.networktools.core.wifi.WifiSpeed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -55,6 +58,91 @@ class RadioTest {
         assertEquals("AX55", details.wpsModel)
         assertEquals(2, details.spatialStreams)
         assertEquals(1, details.roaming.size)
+    }
+
+    private fun part(id: Int, bytes: ByteArray, extension: Int = 0) = BeaconContent.read(listOf(BeaconElement(id, extension, bytes))).single()
+    private fun facts(id: Int, bytes: String, extension: Int = 0) = part(id, hex(bytes), extension).facts
+
+    @Test
+    fun `puts the content of a beacon into words`() {
+        assertEquals(listOf("Name" to "Café"), part(0, "Café".toByteArray()).facts)
+        assertEquals(listOf("Name" to "Hidden, 4 characters long"), facts(0, "00000000"))
+        // 1, 2, 5.5 and 11 Mbps for everyone, then 9 and 54, and a number that is no speed.
+        assertEquals(listOf("Rates" to "1, 2, 5.5, 11, 9, 54 Mbps", "Everyone needs" to "1, 2, 5.5, 11 Mbps", "Only for" to "WPA3 with hash-to-element"), facts(1, "82848b96 126c fb"))
+        assertEquals("At every 3rd beacon", facts(5, "00030000").single().second)
+        assertEquals(listOf("Connected devices" to "7", "Channel in use" to "50%", "Free airtime for calls" to "100%"), facts(11, "0700 80 127a"))
+        assertEquals("20 dBm", facts(35, "1400").single().second)
+        assertEquals(listOf("Encryption" to "AES-CCMP", "Sign-in" to "Pre-shared key, SAE (WPA3)", "Protected management" to "Optional", "For everybody at once" to "TKIP"), facts(48, "0100 000fac02 0100 000fac04 0200 000fac02 000fac08 8000"))
+        assertEquals(listOf("Domain" to "2211", "Changes over" to "The cable"), facts(54, "112201"))
+        assertEquals(listOf("Channel" to "36", "Second channel" to "Above"), facts(61, "24 05 0000 0000") )
+        assertEquals("160 MHz", facts(192, "01 2a 32 0000").first().second)
+        assertEquals("80 MHz", facts(192, "01 2a 00 0000").first().second)
+        assertEquals(listOf("At 20 MHz" to "17.5 dBm", "At 40 MHz" to "20 dBm"), facts(195, "01 23 28"))
+        assertEquals("BSS colour", "11", facts(255, "000000 0b fcff", 36).single().second)
+        assertEquals("Off", facts(255, "000000 8b fcff", 36).single().second)
+        assertEquals("AA:BB:CC:00:11:22", facts(255, "0000 09 aabbcc001122 0100", 107).single().second)
+        assertTrue("What the standard does not name is still shown", part(199, hex("01")).run { title == "Element 199" && facts.isEmpty() && element.bytes.size == 1 })
+    }
+
+    @Test
+    fun `reads countries and the power they allow`() {
+        assertEquals(listOf("Country" to "IN", "Meant for" to "Indoors", "Channels 36–48" to "Up to 23 dBm", "Channel 165" to "Up to 30 dBm"), facts(7, "494e 49 24 04 17 a5 01 1e"))
+        assertEquals("Channels 1–13", facts(7, "4445 20 01 0d 14 00").last().first)
+    }
+
+    @Test
+    fun `finds the neighbours an access point names`() {
+        // One 6 GHz neighbour with its address, then two on 5 GHz of which only the time is told.
+        val found = facts(201, "00 0d 83 25 ff aabbccddeeff 01020304 40 00" + "10 01 73 24 ff ff")
+        assertEquals(listOf("Channel 37 (6 GHz)" to "AA:BB:CC:DD:EE:FF", "Channel 36 (5 GHz)" to "Without an address", "Channel 36 (5 GHz)" to "Without an address"), found)
+    }
+
+    @Test
+    fun `reads what makers add to a beacon`() {
+        val wps = part(221, hex("0050f204") + field(0x1011, "Archer") + field(0x1021, "TP-Link") + field(0x1023, "AX55") + hex("1044 0001 02") + hex("1057 0001 01"))
+        assertEquals("Setup by button (WPS)", wps.title)
+        assertEquals(listOf("Name" to "Archer", "Maker" to "TP-Link", "Model" to "AX55", "State" to "Set up", "Setup" to "Locked after wrong PINs"), wps.facts)
+        assertEquals("Archer · TP-Link · Model AX55", wps.summary)
+        assertEquals(listOf("Encryption" to "TKIP"), facts(221, "0050f201 0100 0050f202 0100 0050f202 0100 0050f202"))
+        assertEquals(listOf("Name" to "Cafe", "Address" to "02:11:22:33:44:55"), facts(221, "506f9a1c 021122334455 04 43616665"))
+        val named = BeaconContent.read(listOf(BeaconElement(221, 0, hex("112233 05 0001") + "Lobby-AP1".toByteArray()))) { if (it.startsWith("11:22:33")) "Example" else null }.single()
+        assertEquals(listOf("Maker" to "Example", "Number" to "5", "Text" to "Lobby-AP1"), named.facts)
+    }
+
+    @Test
+    fun `survives broken beacons`() {
+        for (id in 0..255) for (size in 0..24) for (extension in if (id == 255) 0..110 else 0..0) for (filling in listOf(0, 0x5A, 0xFF)) {
+            val part = part(id, ByteArray(size) { filling.toByte() }, extension)
+            assertTrue(part.title.isNotEmpty() && part.summary.length < 2000)
+        }
+        assertEquals("What came before the break counts", listOf("Connected devices" to "7"), facts(11, "0700"))
+    }
+
+    @Test
+    fun `groups access points by name`() {
+        fun network(ssid: String, bssid: String, rssi: Int, frequency: Int = 2412, capabilities: String = "[RSN-PSK-CCMP]", stations: Int? = null, connected: Boolean = false) =
+            WifiNetwork(ssid, bssid, rssi, frequency, 20, frequency, capabilities, "", null, BeaconDetails(stations = stations), connected)
+        val groups = WifiGroup.of(
+            listOf(
+                network("Cafe", "A0:00:00:00:00:01", -40), network("Home", "B0:00:00:00:00:01", -60, stations = 3), network("", "C0:00:00:00:00:01", -70), network("Home", "B0:00:00:00:00:02", -72, 5180, stations = 4, connected = true),
+                network("Cafe", "D0:00:00:00:00:01", -50, capabilities = "[ESS]"),
+            ),
+        )
+        assertEquals("The network in use comes first", listOf("Home", "Cafe", ""), groups.map { it.ssid })
+        assertEquals("B0:00:00:00:00:02", groups[0].main.bssid)
+        assertEquals(7, groups[0].stations)
+        assertEquals(listOf(WifiBand.GHZ_2, WifiBand.GHZ_5), groups[0].bands)
+        assertEquals(listOf(false, true, false), groups.map { it.hasOpenTwin })
+        assertTrue(WifiGroup.isSameRouter("50:C7:BF:11:22:33", "52:C7:BF:11:22:34"))
+        assertTrue(listOf("50:C7:BF:11:22:33", "50:C7:BF:11:22:63", "50:C7:BF:12:22:33", "").none { WifiGroup.isSameRouter("50:C7:BF:11:22:33", it) })
+    }
+
+    @Test
+    fun `works out the highest speed`() {
+        assertEquals(1201, WifiSpeed.fastest("Wi-Fi 6", 80, 2))
+        assertEquals(866, WifiSpeed.fastest("Wi-Fi 5", 80, 2))
+        assertEquals(null, WifiSpeed.fastest("802.11a/b/g", 20, 1))
+        assertEquals(null, WifiSpeed.fastest("Wi-Fi 6", 80, 0))
     }
 
     @Test

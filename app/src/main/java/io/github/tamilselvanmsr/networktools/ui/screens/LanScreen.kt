@@ -552,7 +552,7 @@ private fun DeviceIcon(device: LanDevice, online: Boolean, size: Dp = 40.dp) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DeviceRow(entry: LanEntry, subnet: Subnet?, /** Null where nobody has to type in the MAC address. */ onMac: ((String) -> Unit)?, onClick: () -> Unit) {
+internal fun DeviceRow(entry: LanEntry, subnet: Subnet?, /** Null where nobody has to type in the MAC address. */ onMac: ((String) -> Unit)?, onClick: () -> Unit) {
     val device = entry.device
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         DeviceIcon(device, entry.online)
