@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,7 +40,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -246,7 +246,18 @@ private fun LazyListScope.connections(links: List<Connection>, networks: List<Wi
     item(key = "connections") { SectionTitle(if (links.size + hotspots.size > 1) "Your Wi-Fi connections" else "Your Wi-Fi connection") }
     itemsIndexed(links, key = { _, link -> "link ${link.interfaceName}" }) { _, link ->
         val bssid = link.wifi?.bssid.orEmpty()
-        ConnectionPanel(link, networks.firstOrNull { it.bssid == bssid }, lan.devicesOn(link)) { if (bssid.isEmpty()) open(Tool.INFO, "") else open(Tool.ACCESS_POINT, bssid) }
+        // Without location permission, Android does not say which access point it is.
+        ConnectionPanel(
+            link, networks.firstOrNull { it.bssid == bssid }, lan.devicesOn(link),
+            onDevices = {
+                if (bssid.isEmpty()) {
+                    lan.lookAt(link)
+                    open(Tool.LAN, "")
+                } else {
+                    open(Tool.ACCESS_POINT, "$bssid $DEVICES_PAGE")
+                }
+            },
+        ) { if (bssid.isEmpty()) open(Tool.INFO, "") else open(Tool.ACCESS_POINT, bssid) }
     }
     itemsIndexed(hotspots, key = { _, option -> "hotspot ${option.id}" }) { _, option ->
         ListRow(first = true, last = true) {
@@ -260,9 +271,9 @@ private fun LazyListScope.connections(links: List<Connection>, networks: List<Wi
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ConnectionPanel(link: Connection, network: WifiNetwork?, devices: List<LanEntry>?, onClick: () -> Unit) {
+private fun ConnectionPanel(link: Connection, network: WifiNetwork?, devices: List<LanEntry>?, onDevices: () -> Unit, onClick: () -> Unit) = Panel(padding = PaddingValues(0.dp)) {
     val wifi = link.wifi
-    Panel(Modifier.clip(MaterialTheme.shapes.large).clickable(onClickLabel = "Show what is on it", onClick = onClick)) {
+    Column(Modifier.clickable(onClickLabel = "Show everything about it", onClick = onClick).padding(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             IconTile(Icons.Rounded.Wifi, active = true)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -279,17 +290,17 @@ private fun ConnectionPanel(link: Connection, network: WifiNetwork?, devices: Li
                 if (wifi.downMbps > 0) Label("↓ ${wifi.downMbps}  ↑ ${wifi.upMbps} Mbps", Tint.GREEN)
                 Tag("Ch ${wifi.channel}" + (network?.takeIf { it.widthMhz > 20 }?.let { " · ${it.widthMhz} MHz" } ?: ""))
                 if (wifi.generation.startsWith("Wi-Fi")) Tag(wifi.generation)
-                wifi.security.ifEmpty { network?.security?.label.orEmpty() }.takeIf { it.isNotEmpty() }?.let { Tag(it) }
+                wifi.security.ifEmpty { network?.security?.label.orEmpty() }.takeIf { it.isNotEmpty() }?.let { Tag(it, if (network?.security?.secure ?: (it != "Open" && it != "WEP")) Tone.NEUTRAL else Tone.CRITICAL) }
             }
             if (link.captivePortal) Tag("Sign-in needed", Tone.WARNING) else if (!link.validated) Tag("No internet", Tone.WARNING)
         }
-        Box(Modifier.padding(vertical = 12.dp)) { Hairline() }
-        val online = devices?.filter { it.online }.orEmpty()
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            online.map { it.device.kind }.distinct().take(5).forEach { IconTile(it.icon(), size = 28.dp) }
-            Text(if (devices == null) "Show what is on it" else if (online.isEmpty()) "Looking for devices…" else "${count(online.size, "device")} on it", Modifier.weight(1f).padding(start = if (online.isEmpty()) 0.dp else 4.dp), style = MaterialTheme.typography.bodyMedium)
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
-        }
+    }
+    Box(Modifier.padding(horizontal = 16.dp)) { Hairline() }
+    val online = devices?.filter { it.online }.orEmpty()
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show the devices", onClick = onDevices).padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        online.map { it.device.kind }.distinct().take(5).forEach { IconTile(it.icon(), size = 28.dp) }
+        Text(if (devices == null) "Show the devices on it" else if (online.isEmpty()) "Looking for devices…" else "${count(online.size, "device")} on it", Modifier.weight(1f).padding(start = if (online.isEmpty()) 0.dp else 4.dp), style = MaterialTheme.typography.bodyMedium)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.outline)
     }
 }
 

@@ -28,6 +28,10 @@ data class WifiSnapshot(val networks: List<WifiNetwork>, val throttled: Boolean,
 class WifiSource(private val context: Context, private val vendors: suspend () -> OuiDatabase) {
     private val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
 
+    /** Outlives a scan, so that the signal's history goes on from one page to the next. */
+    private val seen = LinkedHashMap<String, WifiNetwork>()
+    private val seenAt = HashMap<String, Long>()
+
     val enabled: Boolean get() = wifi?.isWifiEnabled == true
 
     val locationOn: Boolean
@@ -43,8 +47,6 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
     @SuppressLint("MissingPermission")
     fun scan(aggressive: Boolean): Flow<WifiSnapshot> = callbackFlow {
         val database = vendors()
-        val seen = LinkedHashMap<String, WifiNetwork>()
-        val seenAt = HashMap<String, Long>()
         var scans = 0
         var refused = 0
 

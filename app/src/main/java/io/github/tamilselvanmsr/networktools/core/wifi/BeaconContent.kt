@@ -6,7 +6,7 @@ import kotlin.math.abs
 /** One part of what an access point announces: in words, and as it came. */
 class BeaconPart(val title: String, val facts: List<Pair<String, String>>, val element: BeaconElement) {
     /** The gist in one line. Empty for parts that only the raw bytes describe. */
-    val summary: String get() = facts.take(3).joinToString(" · ") { (label, value) -> if (value == YES) label else if (label in PLAIN) value else "$label $value" }
+    val summary: String get() = facts.take(3).joinToString(" · ") { (label, value) -> if (value == YES) label else if (label in PLAIN) value else "$label: $value" }
 
     companion object {
         /** The value of a fact that is just there. */

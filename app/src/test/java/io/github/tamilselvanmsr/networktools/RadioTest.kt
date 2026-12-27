@@ -102,7 +102,7 @@ class RadioTest {
         val wps = part(221, hex("0050f204") + field(0x1011, "Archer") + field(0x1021, "TP-Link") + field(0x1023, "AX55") + hex("1044 0001 02") + hex("1057 0001 01"))
         assertEquals("Setup by button (WPS)", wps.title)
         assertEquals(listOf("Name" to "Archer", "Maker" to "TP-Link", "Model" to "AX55", "State" to "Set up", "Setup" to "Locked after wrong PINs"), wps.facts)
-        assertEquals("Archer · TP-Link · Model AX55", wps.summary)
+        assertEquals("Archer · TP-Link · Model: AX55", wps.summary)
         assertEquals(listOf("Encryption" to "TKIP"), facts(221, "0050f201 0100 0050f202 0100 0050f202 0100 0050f202"))
         assertEquals(listOf("Name" to "Cafe", "Address" to "02:11:22:33:44:55"), facts(221, "506f9a1c 021122334455 04 43616665"))
         val named = BeaconContent.read(listOf(BeaconElement(221, 0, hex("112233 05 0001") + "Lobby-AP1".toByteArray()))) { if (it.startsWith("11:22:33")) "Example" else null }.single()

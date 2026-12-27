@@ -57,6 +57,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.Section
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
+import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.breakable
@@ -78,11 +79,22 @@ fun LanModel.lookAt(link: Connection) {
 
 private fun name(network: WifiNetwork) = network.ssid.ifEmpty { "Hidden network" }
 
-/** One access point: how strong it is, who is on it, and every part of what it announces. */
+/** Put behind the address of an access point, it opens the page at the devices. */
+const val DEVICES_PAGE = "devices"
+
+private enum class PointView(val label: String) { OVERVIEW("Overview"), DEVICES("Devices"), CONTENT("Content") }
+
+/**
+ * One access point: how strong it is, who is on it, and every part of what it announces.
+ *
+ * @param argument its address, with [DEVICES_PAGE] behind it to begin there
+ */
 @Composable
-fun AccessPointScreen(bssid: String, onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel = viewModel()) {
+fun AccessPointScreen(argument: String, onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel = viewModel()) {
     val context = LocalContext.current
     WifiWatch(model)
+    val bssid = argument.substringBefore(' ')
+    var view by rememberSaveable { mutableStateOf(if (argument.endsWith(DEVICES_PAGE)) PointView.DEVICES else PointView.OVERVIEW) }
     val network = model.find(bssid)
     if (network == null) {
         ToolScreen(bssid, onBack) { item { EmptyState(Icons.Rounded.Wifi, "Not in reach", "This access point has not been heard since the app started. It comes back as soon as the scanner hears it.") } }
@@ -94,8 +106,15 @@ fun AccessPointScreen(bssid: String, onBack: () -> Unit, open: Open, lan: LanMod
     val link = model.connections.firstOrNull { it.wifi?.bssid == bssid }
     val all = model.snapshot?.networks.orEmpty()
     ToolScreen(name(network), onBack, actions = { IconButton(onClick = { context.shareText("Wi-Fi network", model.report(network)) }) { Icon(Icons.Rounded.Share, contentDescription = "Share everything about it") } }) {
-        item(key = "top") { TopPanel(network) }
-        if (link != null) connection(link, lan, open)
+        // Who is on a network can only be seen from inside.
+        val views = PointView.entries.filter { it != PointView.DEVICES || link != null }
+        val shown = view.takeIf { it in views } ?: PointView.OVERVIEW
+        item(key = "top") { TopPanel(network, hasChart = shown == PointView.OVERVIEW) }
+        item(key = "views") { Segments(views, shown, { view = it }) { it.label } }
+        if (shown == PointView.DEVICES && link != null) devices(link, lan, open)
+        if (shown == PointView.CONTENT) content(parts, opened) { index -> opened = if (index in opened) opened - index else opened + index }
+        if (shown != PointView.OVERVIEW) return@ToolScreen
+        if (link != null) item(key = "link") { LinkSection(link, open) }
         details.channelUse?.let { use ->
             item(key = "use") {
                 Panel {
@@ -128,13 +147,12 @@ fun AccessPointScreen(bssid: String, onBack: () -> Unit, open: Open, lan: LanMod
         }
         others("sibling", "On the same router", all.filter { WifiGroup.isSameRouter(it.bssid, bssid) }, open)
         others("twin", "More with this name", all.filter { it.bssid != bssid && it.ssid.isNotEmpty() && it.ssid == network.ssid && !WifiGroup.isSameRouter(it.bssid, bssid) }, open)
-        content(parts, opened) { index -> opened = if (index in opened) opened - index else opened + index }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TopPanel(network: WifiNetwork) = Panel {
+private fun TopPanel(network: WifiNetwork, hasChart: Boolean) = Panel {
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         SignalBars(wifiLevel(network.rssi), "Signal ${network.rssi} dBm")
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -144,7 +162,7 @@ private fun TopPanel(network: WifiNetwork) = Panel {
         Text("${network.rssi} dBm", style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"))
     }
     NetworkTags(network, Modifier.padding(top = 10.dp))
-    if (network.history.size > 1) {
+    if (hasChart && network.history.size > 1) {
         LineChart(
             listOf(Line("Signal", network.history.map { it.toDouble() }, AppTheme.signals.series1)), { "%.0f".format(it) }, "Signal strength over the last ${network.history.size} scans", Modifier.padding(top = 12.dp), height = 110.dp, fromZero = false,
             pointLabel = { "dBm, scan ${it + 1}" },
@@ -152,22 +170,22 @@ private fun TopPanel(network: WifiNetwork) = Panel {
     }
 }
 
-/** What this phone has agreed with the access point, and who else is there. */
+/** What this phone has agreed with the access point. */
 @OptIn(ExperimentalLayoutApi::class)
-private fun LazyListScope.connection(link: Connection, lan: LanModel, open: Open) {
-    item(key = "link") {
-        Section("Your connection") {
-            Fact("Link speed", link.wifi?.let { "↓ ${it.downMbps}  ↑ ${it.upMbps} Mbps" })
-            AddressFact("IPv4", link.ipv4, link.subnet)
-            link.ipv6.firstOrNull()?.let { AddressFact("IPv6", it.substringBefore('/')) }
-            AddressFact("Gateway", link.gateway, link.subnet)
-            link.dns.take(3).forEachIndexed { index, address -> AddressFact(if (index == 0) "DNS" else "", address, link.subnet) }
-            FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { open(Tool.INFO, "") }, shape = MaterialTheme.shapes.medium) { Text("Connection info") }
-                OutlinedButton(onClick = { open(Tool.SPEED, "") }, shape = MaterialTheme.shapes.medium) { Text("Speed test") }
-            }
-        }
+@Composable
+private fun LinkSection(link: Connection, open: Open) = Section("Your connection") {
+    Fact("Link speed", link.wifi?.let { "↓ ${it.downMbps}  ↑ ${it.upMbps} Mbps" })
+    AddressFact("IPv4", link.ipv4, link.subnet)
+    link.ipv6.firstOrNull()?.let { AddressFact("IPv6", it.substringBefore('/')) }
+    AddressFact("Gateway", link.gateway, link.subnet)
+    link.dns.take(3).forEachIndexed { index, address -> AddressFact(if (index == 0) "DNS" else "", address, link.subnet) }
+    FlowRow(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { open(Tool.INFO, "") }, shape = MaterialTheme.shapes.medium) { Text("Connection info") }
+        OutlinedButton(onClick = { open(Tool.SPEED, "") }, shape = MaterialTheme.shapes.medium) { Text("Speed test") }
     }
+}
+
+private fun LazyListScope.devices(link: Connection, lan: LanModel, open: Open) {
     val devices = lan.devicesOn(link)
     if (devices == null) {
         item(key = "devices") { Notice("The devices on it are hidden, because the local network is looking at another network at the moment.", action = "Show the devices") { lan.lookAt(link) } }
