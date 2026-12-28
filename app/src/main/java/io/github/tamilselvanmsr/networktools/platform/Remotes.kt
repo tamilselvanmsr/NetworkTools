@@ -21,10 +21,10 @@ import org.json.JSONArray
 
 /** Encrypts with a key that stays inside the phone's security hardware, where it has any. A copy of the app's files is worth nothing without it. */
 class Vault(private val alias: String) {
-    private fun key(): SecretKey {
+    /** One at a time: a second key of the same name would make the first one, and what it has encrypted, worthless. */
+    private fun key(): SecretKey = synchronized(lock) {
         val store = KeyStore.getInstance(STORE).apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
+        (store.getKey(alias, null) as? SecretKey) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE).run {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
             generateKey()
         }
@@ -46,6 +46,7 @@ class Vault(private val alias: String) {
     }
 
     private companion object {
+        val lock = Any()
         const val STORE = "AndroidKeyStore"
         const val KIND = "AES/GCM/NoPadding"
         const val IV = 12

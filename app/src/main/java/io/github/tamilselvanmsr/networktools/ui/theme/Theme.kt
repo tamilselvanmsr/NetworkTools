@@ -110,6 +110,7 @@ private val typography = Typography(
     titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
     titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
     titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp),
+    bodyLarge = base.bodyLarge.copy(letterSpacing = 0.1.sp),
     bodyMedium = base.bodyMedium.copy(letterSpacing = 0.1.sp, fontFeatureSettings = TABULAR),
     bodySmall = base.bodySmall.copy(letterSpacing = 0.1.sp, fontFeatureSettings = TABULAR),
     labelLarge = base.labelLarge.copy(letterSpacing = 0.sp),

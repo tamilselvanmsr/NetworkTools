@@ -232,7 +232,9 @@ data class LanDevice(
             fun isNews(text: String) = text.isNotEmpty() && !name.contains(text, ignoreCase = true) && !text.contains(name, ignoreCase = true)
             if (isGateway) return listOf(router.maker.takeUnless { model.contains(it, ignoreCase = true) }.orEmpty(), model.takeIf(::isNews).orEmpty()).filter { it.isNotEmpty() && !name.contains(it, ignoreCase = true) }.joinToString(" ")
             val what = typeLabel.takeIf { kind != DeviceKind.UNKNOWN && isNews(type.ifEmpty { kind.label }) }.orEmpty()
-            return listOf(what, listOf(router.maker.takeIf(::isNews).orEmpty(), aliases.firstOrNull().orEmpty(), model.takeIf(::isNews).orEmpty()).firstOrNull { it.isNotEmpty() }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+            val more = listOf(router.maker.takeIf(::isNews).orEmpty(), aliases.firstOrNull().orEmpty(), model.takeIf(::isNews).orEmpty()).firstOrNull { it.isNotEmpty() }.orEmpty()
+            // A model such as "MacBook Air M3" says already that it is a MacBook Air.
+            return listOf(what.takeUnless { more == model && more.contains(it, ignoreCase = true) }.orEmpty(), more).filter { it.isNotEmpty() }.joinToString(" · ")
         }
 
     private val pageTitle: String?

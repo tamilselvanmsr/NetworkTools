@@ -412,4 +412,12 @@ class RecognitionTest {
         assertEquals("Mac", saved.getString("type"))
         assertFalse(saved.has("correction"))
     }
+
+    @Test
+    fun `a model that names the kind is not repeated`() {
+        fun line(model: String) = LanDevice("192.168.1.9", apiName = "Office", apiModel = model, kind = DeviceKind.COMPUTER, type = "MacBook Air").subtitle
+        assertEquals("MacBook Air", line("MacBook Air"))
+        assertEquals("MacBook Air M3", line("MacBook Air M3"))
+        assertEquals("MacBook Air · A2337", line("A2337"))
+    }
 }
