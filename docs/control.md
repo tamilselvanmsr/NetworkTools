@@ -1,0 +1,75 @@
+# Remote control, widgets and the developer log
+
+[← Back to the overview](../README.md)
+
+The third page makes the phone a remote control. **Scan everything nearby** looks on the Wi-Fi and over Bluetooth at the same
+time. Tap a device to get the buttons, sliders, colour wheel or touchpad that fit it. The volume keys of the phone work there,
+too.
+
+The top of the page says how many devices are **connected** and how many are **available**, for the Wi-Fi and for Bluetooth.
+Below that, the page lists them in this order: *Connected now*, *My devices*, *Available, not connected*, and *Paired, not
+connected*. Each device appears once. *Disconnect* is on the page of the device, and for those without a battery level or a power
+button also in the list.
+
+**Look around in the background**, at the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
+closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
+or on the page ends it. The first look at a network only takes stock and reports nobody. While the screen is off, the phone looks
+at most every 5 minutes, which spares the battery.
+
+A device stays connected after you leave its page, and has a notification of its own, with its battery level, buttons for the volume or the power, and
+*Disconnect*. Tap it to get to the device's page.
+
+| Way | Devices | The first time |
+|---|---|---|
+| **Wi-Fi** | *TVs and boxes:* Android TV and Google TV, Samsung, LG, Sony, Philips, Panasonic, Vizio, Roku, Fire TV, Chromecast, Kodi | Some TVs ask on the screen, or show a code to type in |
+| | *Lights and plugs:* WiZ, Philips Hue, Yeelight, LIFX, Kasa, Tapo, Govee, Nanoleaf, Elgato, Shelly, Tasmota, WLED, Magic Home | Hue and Nanoleaf: press the button on the device. Tapo: the login of its app |
+| | *Speakers and receivers:* Google Cast, Sonos and other UPnP players, Denon, Marantz, Yamaha, Onkyo, Pioneer, Bose SoundTouch | Nothing |
+| **Bluetooth** | LED strips and bulbs (Lotus Lantern, Triones, LEDnetWF, Govee, iLink, SP110E, Playbulb and more), SwitchBot | Nothing, not even pairing |
+| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 212 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
+| **Phone as keyboard** | Anything that takes a Bluetooth keyboard: TVs, consoles, computers. With a touchpad | Pair once |
+
+- **Infrared remotes** finds the right codes: choose the device and its brand, and the app sends one power code after the other
+  until you say that it reacted. It needs a phone with an infrared lamp, or a Broadlink hub.
+- **Get the collection** there fetches a public collection of about 2,000 more remotes once (13 MB) and keeps it on the phone, with
+  all codes, so that it works without the internet. People keep adding to it: **Check for new remotes** compares your copy
+  with the web and fetches only what is new or changed.
+- **Own remote** records the buttons of a real remote control and shows the frequency, scheme and code of each. Phones can only
+  send infrared, not receive it, so a Broadlink hub has to listen. Its larger models record radio remotes of 315 and 433 MHz, too.
+- **Import a remote** reads the `.ir` files of the Flipper Zero, Pronto codes and Broadlink codes. Every remote can be shared as
+  such a file.
+- **Bluetooth devices** each have a page with their signal, distance, battery, services and history. Mice, keyboards,
+  trackpads, gamepads, pens, cars, printers, locks and trackers are told apart by their class, their name and what Android makes
+  of their buttons. For a keyboard, mouse or gamepad, the page also names the exact model and has a field to try it.
+- Android keeps disconnecting a mouse, keyboard or gamepad to itself. *Disconnect* therefore opens Android's page for that very
+  device, where one more touch does it.
+- **Know more devices by name** fetches two public lists from GitHub (about 1.1 MB): the official numbers of Bluetooth, and those
+  of USB devices. With them, the app names more makers, services and models. It can check for new ones once a week.
+- **Headsets and speakers** get a page with volume, playback and battery. Both addresses of a headset that speaks the old and the new
+  kind of Bluetooth, such as those by Jabra, appear as one device.
+- Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.
+  Thermometers and sensors show what they measure without a connection.
+
+Some devices only obey their maker's app, such as those by Tuya (Smart Life) and Xiaomi, which want a secret key, and those that
+belong to Apple Home or Matter. The app shows them with the reason. It does not break into anything: what asks for a
+confirmation or a login gets one from you.
+
+## Widgets
+
+Three widgets for the home screen. *Home screen widgets*, at the end of the Control page, shows how they look and adds them.
+
+| Widget | What it shows and does |
+|---|---|
+| **My devices** | How many devices are connected and available. One line for each, with its state, its battery and the buttons it needs most |
+| **Remote** | The remote control of one device. The arrow goes on to the next one |
+| **Network** | The connection, the delay to the router and to the internet, how many devices are online, and the last speed test |
+
+The buttons also work while the app is closed. While it runs, the widgets are always up to date. Otherwise they look every half an
+hour, or when you touch the arrow.
+
+## Developer log
+
+At the end of the Control page and of every device's page, the app writes down what goes back and forth: searches, pairing and
+connecting, each order, the exact bytes, codes and messages, the port and the way they went, and what came back. *Open* leads to
+the whole log, where you can search, filter by device or kind, pause it, and share it as a file.
+
+Passwords, keys and typed text are never written down. The log stays in memory: it holds the last 2,000 lines and ends with the app.
