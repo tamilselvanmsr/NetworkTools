@@ -357,7 +357,7 @@ fun SubnetScreen(onBack: () -> Unit) {
         item {
             FactPanel(
                 "Block", fact("Network", subnet.toString(), true), fact("Mask", Ip.format(subnet.mask), true), fact("Wildcard", Ip.format(subnet.wildcard), true), fact("First host", Ip.format(subnet.firstHost), true), fact("Last host", Ip.format(subnet.lastHost), true),
-                fact("Broadcast", if (subnet.prefix >= 31) null else Ip.format(subnet.broadcast), true), fact("Usable hosts", "%,d".format(subnet.hostCount)), fact("Kind", scope?.label ?: "Mixed: it spans several kinds of range"), fact("Part of", range?.takeIf { scope != null }?.let { "${it.block}, ${it.standard}" }), fact("Mask in binary", (3 downTo 0).joinToString(".") { (subnet.mask ushr it * 8 and 0xFF).toString(2).padStart(8, '0') }, true),
+                fact("Broadcast", if (subnet.prefix >= 31) null else Ip.format(subnet.broadcast), true), fact("Usable hosts", "%,d".format(subnet.hostCount)), fact("Kind", scope?.label ?: "Mixed: it spans several kinds of range"), fact("Class", AddressRanges.classOf(Ip.format(subnet.network))?.name), fact("Part of", range?.takeIf { scope != null }?.let { "${it.block}, ${it.standard}" }), fact("Mask in binary", (3 downTo 0).joinToString(".") { (subnet.mask ushr it * 8 and 0xFF).toString(2).padStart(8, '0') }, true),
             )
         }
         if (scope != null) item { Notice(scope.summary, if (scope == AddressScope.CGNAT) Tone.WARNING else Tone.INFO) }

@@ -121,6 +121,8 @@ import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.addressStyle
+import io.github.tamilselvanmsr.networktools.ui.components.addressTint
+import io.github.tamilselvanmsr.networktools.ui.components.addressWord
 import io.github.tamilselvanmsr.networktools.ui.components.ago
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.dateTime
@@ -571,7 +573,7 @@ internal fun DeviceRow(entry: LanEntry, subnet: Subnet?, /** Null where nobody h
                 AddressText(device.ip, subnet = subnet)
                 if (device.isGateway) Label("Gateway", Tint.BLUE)
                 if (device.role.isNotEmpty() && device.role != device.name) Label(device.role, Tint.VIOLET)
-                if (device.role.isNotEmpty()) AddressRanges.scopeOf(device.ip)?.let { Label(it.label, it.tint) }
+                if (device.role.isNotEmpty()) addressWord(device.ip)?.let { Label(it, addressTint(device.ip) ?: Tint.SLATE) }
                 if (entry.isNew) Label("New", Tint.ORANGE)
                 if (device.smart?.state?.isNotEmpty() == true) Label(device.smart.state.substringBefore(','), Tint.SLATE)
             }

@@ -1,14 +1,17 @@
 package io.github.tamilselvanmsr.networktools
 
 import io.github.tamilselvanmsr.networktools.core.control.Advert
+import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
 import io.github.tamilselvanmsr.networktools.core.control.Beacons
+import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.KnownHere
 import io.github.tamilselvanmsr.networktools.core.control.Pace
 import io.github.tamilselvanmsr.networktools.core.control.SeenBook
 import io.github.tamilselvanmsr.networktools.core.control.Sighting
 import io.github.tamilselvanmsr.networktools.core.control.SightingLog
+import io.github.tamilselvanmsr.networktools.core.control.Way
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -46,6 +49,33 @@ class NearbyTest {
         assertEquals(1, Beacons.merge(listOf(classic, modern.copy(name = ""))).size)
         assertEquals("Another one of the same maker", 2, Beacons.merge(listOf(classic.copy(isConnected = false), modern.copy(name = ""))).size)
         assertEquals("Two with the same name that are both old", 2, Beacons.merge(listOf(classic, classic.copy(address = "70:BF:92:00:00:09"))).size)
+        val paired = Beacons.merge(listOf(modern.copy(isPaired = true, isConnected = true, links = setOf("Data"), battery = 80), classic.copy(isConnected = false))).single()
+        assertTrue("Connected over the new kind only", paired.isConnected && paired.battery == 80 && paired.address == classic.address)
+    }
+
+    @Test
+    fun `a phone that is connected twice is one device`() {
+        val calls = beacon("5C:11:22:33:44:01", "Anna's phone", null, GadgetKind.PHONE, isClassic = true, isPaired = true, isConnected = true)
+        val data = beacon("5C:11:22:33:44:02", "Anna's phone", -50, isConnected = true).copy(links = setOf("Data"))
+        for (all in listOf(listOf(calls, data), listOf(data, calls), listOf(calls, data.copy(isPaired = true)), listOf(calls, data.copy(isClassic = true)), listOf(data.copy(address = "5C:11:22:33:44:03", kind = GadgetKind.PHONE), calls, data))) {
+            val whole = Beacons.merge(all).single()
+            assertEquals(calls.address, whole.address)
+            assertEquals(setOf("Data"), whole.links)
+            assertTrue(whole.isConnected && whole.isPaired)
+        }
+        assertEquals("Two new ones without the old kind", 1, Beacons.merge(listOf(data.copy(kind = GadgetKind.PHONE), data.copy(address = "5C:11:22:33:44:04"))).size)
+        val bud = beacon("5C:11:22:33:44:05", "Galaxy Buds3", kind = GadgetKind.HEADSET, isPaired = true, isConnected = true).copy(links = setOf("LE Audio"))
+        assertEquals("Left and right", 1, Beacons.merge(listOf(bud, bud.copy(address = "5C:11:22:33:44:06"))).size)
+        val pad = beacon("5C:11:22:33:44:07", "Xbox Wireless Controller", kind = GadgetKind.INPUT, isPaired = true, isConnected = true)
+        assertEquals("Two players", 2, Beacons.merge(listOf(pad, pad.copy(address = "5C:11:22:33:44:08"))).size)
+        assertEquals("Not here now, so nobody knows", 2, Beacons.merge(listOf(calls, calls.copy(address = "5C:11:22:33:44:09", isConnected = false))).size)
+        // The app holds the keyboard that this phone is for the other one, while Android lists the other one itself.
+        val whole = Beacons.merge(listOf(calls, data)).single()
+        fun held(way: Way, address: String, name: String) = Appliance.of(listOf(Gadget("$way:$address", way, GadgetKind.PHONE, address, name = name))).single()
+        assertTrue(Beacons.isSame(whole, held(Way.KEYBOARD, calls.address.lowercase(), "")))
+        assertTrue(Beacons.isSame(whole, held(Way.BLUETOOTH, data.address, "Something")))
+        assertTrue(Beacons.isSame(whole, held(Way.CAST, "192.168.1.7", "anna's phone")))
+        assertFalse(Beacons.isSame(whole, held(Way.CAST, "192.168.1.8", "TV")))
     }
 
     @Test

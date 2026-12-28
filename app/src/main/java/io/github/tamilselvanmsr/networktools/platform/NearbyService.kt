@@ -127,8 +127,9 @@ class NearbyService : Service() {
     private fun connected(): Flow<List<Live>> {
         val held = hub.held.flatMapLatest { all -> if (all.isEmpty()) flowOf(emptyList()) else combine(all.map { one -> combine(one.control.state, one.control.doing, one.control.skills) { state, doing, skills -> live(one.appliance, state, doing, skills) } }) { it.toList() } }
         // Android itself connects headphones, but only this app has a page for them.
-        val sound = combine(watch.isOn, hub.keepsConnected, hub.showsSound, hub.bluetooth.beacons) { isOn, keeps, shows, beacons -> if ((isOn || shows) && keeps) beacons.filter { it.isConnected && it.kind.isSound }.map(::live) else emptyList() }.distinctUntilChanged()
-        return combine(held, sound) { a, b -> a + b }
+        val sound = combine(watch.isOn, hub.showsSound, hub.bluetooth.beacons) { isOn, shows, beacons -> if (isOn || shows) beacons.filter { it.isConnected && it.kind.isSound }.map(::live) else emptyList() }.distinctUntilChanged()
+        // A TV that is held over the network may be connected over Bluetooth as well. One notification is enough for it.
+        return combine(held, sound) { a, b -> a + b.filter { one -> a.none { it.title.equals(one.title, ignoreCase = true) } } }
     }
 
     private fun live(appliance: Appliance, state: ControlState, doing: Doing, skills: Skills): Live {

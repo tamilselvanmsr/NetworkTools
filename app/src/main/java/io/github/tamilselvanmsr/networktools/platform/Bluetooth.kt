@@ -190,9 +190,12 @@ class Bluetooth(private val context: Context, private val store: Store) {
         val byClass = runCatching { device.bluetoothClass }.getOrNull()?.let { Beacons.kindOf(it.deviceClass or it.majorDeviceClass) } ?: GadgetKind.OTHER
         val kind = byClass.takeIf { it != GadgetKind.OTHER } ?: Beacons.kindOf(name).takeIf { it != GadgetKind.OTHER } ?: old?.kind ?: GadgetKind.OTHER
         val isConnected = links.isNotEmpty() || isLinked(device)
+        // Android does not always know which kind of Bluetooth a device speaks. One that only exchanges data speaks the new kind.
+        val type = runCatching { device.type }.getOrNull() ?: BluetoothDevice.DEVICE_TYPE_UNKNOWN
+        val isClassic = if (type == BluetoothDevice.DEVICE_TYPE_UNKNOWN) old?.isClassic ?: (links != setOf("Data")) else type != BluetoothDevice.DEVICE_TYPE_LE
         return Beacon(
             device.address, name, old?.maker.orEmpty().ifEmpty { Beacons.makerOf(name) }, kind, signal, old?.canConnect ?: false, old?.obeys ?: false, runCatching { device.bondState }.getOrNull() == BluetoothDevice.BOND_BONDED, isConnected,
-            old?.readings.orEmpty(), old?.hint.orEmpty(), old?.details.orEmpty(), old?.seen ?: 0, runCatching { device.type }.getOrNull() != BluetoothDevice.DEVICE_TYPE_LE, links, if (isConnected) battery(device) else null, old?.offers.orEmpty(), old?.twin.orEmpty(),
+            old?.readings.orEmpty(), old?.hint.orEmpty(), old?.details.orEmpty(), old?.seen ?: 0, isClassic, links, if (isConnected) battery(device) else null, old?.offers.orEmpty(), old?.twin.orEmpty(),
         )
     }
 

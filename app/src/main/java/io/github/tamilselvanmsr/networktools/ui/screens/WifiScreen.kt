@@ -73,6 +73,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.SpectrumChart
@@ -151,7 +152,7 @@ fun WifiWatch(model: WifiModel, isAllowed: Boolean = true, round: Int = 0) {
     LaunchedEffect(model, isAllowed, model.aggressive, round) { if (isAllowed) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.scan() } }
 }
 
-private enum class WifiView(val label: String) { NETWORKS("Networks"), CHANNELS("Channels") }
+private enum class WifiView(val label: String) { NETWORKS("Networks"), CHANNELS("Channels"), SAVED("Saved") }
 
 @Composable
 fun WifiScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel = viewModel()) {
@@ -165,29 +166,23 @@ fun WifiScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel =
     )
     // Counting up starts the scan over.
     var round by remember { mutableIntStateOf(0) }
-    WifiWatch(model, permissions.granted, round)
     var view by rememberSaveable { mutableStateOf(WifiView.NETWORKS) }
+    val saved = if (view == WifiView.SAVED) rememberSavedNetworks(open) else null
+    WifiWatch(model, permissions.granted && saved == null, round)
     var bandName by rememberSaveable { mutableStateOf("") }
     var opened by rememberSaveable(stateSaver = listSaver({ it.toList() }, { it.toSet() })) { mutableStateOf(emptySet<String>()) }
     val snapshot = model.snapshot
     val networks = snapshot?.networks.orEmpty()
     ToolScreen(
-        Tool.WIFI.title, onBack, onRefresh = if (permissions.granted) ({ round++ }) else null,
-        actions = { if (networks.isNotEmpty()) IconButton(onClick = { context.shareText("Wi-Fi networks", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the list") } },
+        Tool.WIFI.title, onBack, onRefresh = if (permissions.granted && saved == null) ({ round++ }) else null,
+        actions = { if (saved != null) AddNetwork() else if (networks.isNotEmpty()) IconButton(onClick = { context.shareText("Wi-Fi networks", model.report()) }) { Icon(Icons.Rounded.Share, contentDescription = "Share the list") } },
     ) {
-        connections(model.connections, networks, lan, open)
-        item(key = "saved") {
-            ListRow(first = true, last = true) {
-                Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open") { open(Tool.SAVED_WIFI, "") }.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconTile(Tool.SAVED_WIFI.icon)
-                    Column(Modifier.weight(1f)) {
-                        Text(Tool.SAVED_WIFI.title, style = MaterialTheme.typography.titleSmall)
-                        Text("Networks you have used, their passwords, and when you were last on them", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                }
-            }
+        item(key = "view") { Segments(WifiView.entries, view, { view = it }) { it.label } }
+        if (saved != null) {
+            saved()
+            return@ToolScreen
         }
+        connections(model.connections, networks, lan, open)
         if (!permissions.granted) {
             item {
                 Notice(
@@ -205,7 +200,6 @@ fun WifiScreen(onBack: () -> Unit, open: Open, lan: LanModel, model: WifiModel =
         }
         item {
             Panel {
-                Choices(WifiView.entries, view, { view = it }) { it.label }
                 Toggle("Aggressive", "Scans as often as Android allows and keeps weak networks in the list", model.aggressive, onChange = model::chooseAggressive)
                 if (model.aggressive && snapshot?.throttled == true) {
                     Text("Android limits apps to four scans every two minutes. To lift that, turn off \"Wi-Fi scan throttling\" in Developer options.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

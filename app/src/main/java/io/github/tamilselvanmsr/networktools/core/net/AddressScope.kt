@@ -18,6 +18,18 @@ enum class AddressScope(val label: String, val summary: String) {
     RESERVED("Reserved", "Set aside for special uses, so it is not given to ordinary devices."),
 }
 
+/**
+ * The classes into which IPv4 addresses were sorted in the early days, by their first number. Networks may have any size today, but the three
+ * private blocks still go by these letters.
+ */
+enum class AddressClass(val numbers: IntRange, val summary: String) {
+    A(0..127, "For very large networks. The private block of this class is 10.0.0.0 to 10.255.255.255."),
+    B(128..191, "For medium networks. The private block of this class is 172.16.0.0 to 172.31.255.255."),
+    C(192..223, "For small networks. The private block of this class is 192.168.0.0 to 192.168.255.255, which most homes use."),
+    D(224..239, "For groups of devices (multicast)."),
+    E(240..255, "Kept for experiments."),
+}
+
 /** One block from the IANA special-purpose registries. */
 data class AddressRange(val block: String, val scope: AddressScope, val use: String, val standard: String) {
     val prefix: Int = block.substringAfter('/').toInt()
@@ -85,6 +97,9 @@ object AddressRanges {
         val bytes = bytesOf(address) ?: return null
         return of(address)?.scope ?: if (bytes.size == 4) AddressScope.PUBLIC else AddressScope.RESERVED
     }
+
+    /** Null for IPv6, which has no classes. */
+    fun classOf(address: String): AddressClass? = bytesOf(address)?.takeIf { it.size == 4 }?.let { bytes -> AddressClass.entries.first { (bytes[0].toInt() and 0xFF) in it.numbers } }
 
     /** The scope that every address of a block has, or null when the block spans several. */
     fun scopeOf(subnet: Subnet): AddressScope? {

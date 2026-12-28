@@ -145,7 +145,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     var hasLetGo by remember(control) { mutableStateOf(false) }
     LaunchedEffect(state, appliance, hasLetGo, doing.on == true) {
         if (state != ControlState.Ready || hasLetGo || isHub) return@LaunchedEffect
-        if (gadget.way != Way.INFRARED && gadget.way != Way.SOUND && model.hub.keepsConnected.value) notifications.askOnce()
+        if (gadget.way != Way.INFRARED && gadget.way != Way.SOUND) notifications.askOnce()
         model.hub.hold(appliance, control)
     }
     if (problem != null) LaunchedEffect(problem) {

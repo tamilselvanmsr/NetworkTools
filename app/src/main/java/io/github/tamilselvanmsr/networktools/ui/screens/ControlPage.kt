@@ -104,7 +104,6 @@ import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
-import io.github.tamilselvanmsr.networktools.ui.components.Hairline
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.Label
@@ -287,12 +286,12 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     FollowBluetooth(model.hub.bluetooth, access.granted)
     val book by model.hub.bluetooth.book.collectAsState()
     val log by model.watch.log.collectAsState()
-    // Headphones and speakers that Android looks after have a part of their own below.
+    // Headphones and speakers belong to Android, which connects them. They are listed while they are connected, or among the others.
     val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
     val near = (model.found + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } }
-    val connected = beacons.filter { it.isConnected && !it.obeys }
-    val everyHeld by model.hub.held.collectAsState()
-    val held = everyHeld.filter { one -> connected.none { it.toSound().key == one.appliance.best.key } }
+    val held by model.hub.held.collectAsState()
+    // What the app holds on to may be connected to Android as well, but it is still one device.
+    val connected = beacons.filter { beacon -> beacon.isConnected && !beacon.obeys && held.none { Beacons.isSame(beacon, it.appliance) } }
     val around = remember(beacons, book) { Around.of(beacons, book?.devices.orEmpty()) }
     var showsAround by rememberSaveable { mutableStateOf(false) }
     var showsStrangers by rememberSaveable { mutableStateOf(false) }
@@ -304,25 +303,10 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
         LazyColumn(Modifier.fillMaxSize().widthIn(max = 720.dp), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(itemGap)) {
             item(key = "scan") { ScanPanel(model, model.found.size, beacons.count { it.isHere && !it.isPaired }, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, { open(Tool.INFRARED, "") }) { model.search(lan, everyone = true) } }
             model.error?.let { item(key = "error") { Notice(it, Tone.WARNING) } }
-            item(key = "watch") { WatchPanel(model, access) }
             if (connected.isNotEmpty() || held.isNotEmpty()) {
                 item(key = "connected") { SectionTitle("Connected now") }
                 itemsIndexed(held, key = uniqueKeys(held) { one -> "held-${one.appliance.id}" }) { index, one -> ListRow(index == 0, index == held.lastIndex && connected.isEmpty()) { HeldRow(one, { model.hub.letGo(one.appliance.id) }) { open(Tool.GADGET, one.appliance.id) } } }
                 itemsIndexed(connected, key = uniqueKeys(connected) { beacon -> "connected-${beacon.address}" }) { index, beacon -> ListRow(index == 0 && held.isEmpty(), index == connected.lastIndex) { ConnectedRow(beacon) { if (beacon.kind.isSound) open(Tool.GADGET, model.soundPage(beacon)) else open(Tool.BLUETOOTH, beacon.address) } } }
-            }
-            if (log.all.isNotEmpty()) {
-                item(key = "log") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        SectionTitle("New lately", Modifier.weight(1f))
-                        TextButton(onClick = model.watch::clearLog, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Clear") }
-                    }
-                }
-                val latest = log.all.take(5)
-                itemsIndexed(latest, key = uniqueKeys(latest) { sighting -> "new-${sighting.key}" }) { index, sighting ->
-                    ListRow(index == 0, index == latest.lastIndex) {
-                        SightingRow(sighting) { sighting.appliance?.let { open(Tool.GADGET, it.id) } ?: open(if (sighting.isBluetooth) Tool.BLUETOOTH else Tool.DEVICE, sighting.address) }
-                    }
-                }
             }
             if (mine.isNotEmpty()) {
                 item(key = "mine") { SectionTitle("My devices") }
@@ -339,25 +323,22 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
             } else if (mine.isEmpty() && model.hasSearched && !model.running) item(key = "nothing") {
                 Notice(model.note.ifEmpty { "Nothing that takes orders has answered. Turn the TV or light on, and make sure that it is on the same Wi-Fi. With infrared, no network is needed at all." })
             }
-            item(key = "more") { SectionTitle("More remote controls") }
-            item(key = "more-1") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionCard(Icons.Rounded.SettingsRemote, Tool.INFRARED.title, "TV, air conditioner, fan and more, by brand", Modifier.weight(1f)) { open(Tool.INFRARED, "") }
-                    ActionCard(Icons.Rounded.Keyboard, Tool.KEYBOARD.title, "For TVs and computers with Bluetooth", Modifier.weight(1f)) { open(Tool.KEYBOARD, "") }
+            if (log.all.isNotEmpty()) {
+                item(key = "log") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SectionTitle("New lately", Modifier.weight(1f))
+                        TextButton(onClick = model.watch::clearLog, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Clear") }
+                    }
                 }
-            }
-            item(key = "more-2") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionCard(Icons.Rounded.Hub, Tool.LEARN.title, "Record buttons through an infrared hub", Modifier.weight(1f)) { open(Tool.LEARN, "") }
-                    ActionCard(Icons.Rounded.Upload, "Import a remote", "A file with codes, or a code from the web", Modifier.weight(1f)) { open(Tool.LEARN, "import") }
+                val latest = log.all.take(5)
+                itemsIndexed(latest, key = uniqueKeys(latest) { sighting -> "new-${sighting.key}" }) { index, sighting ->
+                    ListRow(index == 0, index == latest.lastIndex) {
+                        SightingRow(sighting) { sighting.appliance?.let { open(Tool.GADGET, it.id) } ?: open(if (sighting.isBluetooth) Tool.BLUETOOTH else Tool.DEVICE, sighting.address) }
+                    }
                 }
-            }
-            if (model.strangers.isNotEmpty()) {
-                item(key = "strangers") { Fold("Seen, but only obeys its maker's app", model.strangers.size, showsStrangers) { showsStrangers = !showsStrangers } }
-                if (showsStrangers) itemsIndexed(model.strangers, key = { index, _ -> "stranger-$index" }) { index, stranger -> ListRow(index == 0, index == model.strangers.lastIndex) { StrangerRow(stranger) } }
             }
             if (around.size > 0) {
-                item(key = "around") { Fold("Others around with Bluetooth", around.size, showsAround) { showsAround = !showsAround } }
+                item(key = "around") { ListRow(first = true, last = true) { AroundRow(around, showsAround) { showsAround = !showsAround } } }
                 if (showsAround) {
                     fun part(name: String, title: String, beacons: List<Beacon>, isQuiet: Boolean) {
                         if (beacons.isEmpty()) return
@@ -371,6 +352,24 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                     part("earlier", "Seen earlier", around.earlier, isQuiet = true)
                 }
             }
+            if (model.strangers.isNotEmpty()) {
+                item(key = "strangers") { Fold("Seen, but only obeys its maker's app", model.strangers.size, showsStrangers) { showsStrangers = !showsStrangers } }
+                if (showsStrangers) itemsIndexed(model.strangers, key = { index, _ -> "stranger-$index" }) { index, stranger -> ListRow(index == 0, index == model.strangers.lastIndex) { StrangerRow(stranger) } }
+            }
+            item(key = "more") { SectionTitle("More remote controls") }
+            item(key = "more-1") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionCard(Icons.Rounded.SettingsRemote, Tool.INFRARED.title, "TV, air conditioner, fan and more, by brand", Modifier.weight(1f)) { open(Tool.INFRARED, "") }
+                    ActionCard(Icons.Rounded.Keyboard, Tool.KEYBOARD.title, "For TVs and computers with Bluetooth", Modifier.weight(1f)) { open(Tool.KEYBOARD, "") }
+                }
+            }
+            item(key = "more-2") {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ActionCard(Icons.Rounded.Hub, Tool.LEARN.title, "Record buttons through an infrared hub", Modifier.weight(1f)) { open(Tool.LEARN, "") }
+                    ActionCard(Icons.Rounded.Upload, "Import a remote", "A file with codes, or a code from the web", Modifier.weight(1f)) { open(Tool.LEARN, "import") }
+                }
+            }
+            item(key = "watch") { WatchPanel(model, access) }
         }
     }
 }
@@ -552,7 +551,6 @@ private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
     val isOn by watch.isOn.collectAsState()
     val pace by watch.pace.collectAsState()
     val look by watch.look.collectAsState()
-    val keeps by model.hub.keepsConnected.collectAsState()
     val notifications = rememberNotifications()
     Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         Toggle("Look around in the background", if (isOn) "A notification tells you when somebody new turns up." else "Tells you when a new device turns up on the Wi-Fi or over Bluetooth, also while you use other apps.", isOn) { on ->
@@ -576,8 +574,6 @@ private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
                 Text("With the screen off, it looks every 5 minutes at most, to spare the battery. “Stop” in its notification ends it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        Hairline()
-        Toggle("Keep devices connected", "After you leave its page, a device stays connected, and a notification leads back to it.", keeps) { model.hub.chooseKeeping(it) }
     }
 }
 
@@ -652,6 +648,20 @@ private fun BeaconRow(beacon: Beacon, isQuiet: Boolean, seen: SeenDevice?, isNew
                 Text("$signal dBm", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+    }
+}
+
+/** Leads to everybody else with Bluetooth. Most people look for one of their own devices, so the list is closed at first. */
+@Composable
+private fun AroundRow(around: Around, isOpen: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = if (isOpen) "Hide" else "Show", onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(Icons.Rounded.Bluetooth)
+        Column(Modifier.weight(1f)) {
+            Text("Others around with Bluetooth", style = MaterialTheme.typography.titleSmall)
+            Text(listOfNotNull("${around.here.size} in range", if (around.paired.isEmpty()) null else "${around.paired.size} paired", if (around.earlier.isEmpty()) null else "${around.earlier.size} seen earlier").joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("${around.size}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -25,8 +25,8 @@ enum class ProblemKind(val title: String) {
     ENDED("Android ended the app"),
 }
 
-/** @param brief one line that says what it was @param text everything that helps to find the cause */
-data class Problem(val time: Long, val kind: ProblemKind, val brief: String, val text: String)
+/** @param brief one line that says what it was @param text everything that helps to find the cause @param isOld whether an earlier version of the app had it */
+data class Problem(val time: Long, val kind: ProblemKind, val brief: String, val text: String, val isOld: Boolean = false)
 
 /**
  * Writes down what goes wrong, so that nobody has to guess afterwards. All of it stays on the phone until the person shares it.
@@ -103,10 +103,15 @@ class ProblemBook(private val context: Context) {
             else -> return@mapNotNull null
         }
         if (end.timestamp <= clearedAt) return@mapNotNull null
+        val isOld = end.timestamp < installedAt
         val trace = if (end.reason == ApplicationExitInfo.REASON_ANR) runCatching { end.traceInputStream?.bufferedReader()?.use { reader -> reader.lineSequence().take(400).joinToString("\n") } }.getOrNull().orEmpty() else ""
-        Problem(end.timestamp, kind, brief, listOf("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}", "Android says: ${end.description ?: "nothing more"}", "Memory in use: ${end.pss / 1024} MB", trace).filter { it.isNotEmpty() }.joinToString("\n"))
+        // Before the app had these reports, only Android knew about a crash, and it does not tell the reason.
+        val origin = if (isOld) "An earlier version of the app had this, before the present one was installed." + (if (kind == ProblemKind.CRASH) " Android does not say why. If it happens again, the app itself writes down the reason." else "") else ""
+        Problem(end.timestamp, kind, brief, listOf(origin, "Network Tools ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) is installed now".takeIf { isOld }.orEmpty(), "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}", "Android says: ${end.description ?: "nothing more"}", if (end.pss > 0) "Memory in use: ${end.pss / 1024} MB" else "", trace).filter { it.isNotEmpty() }.joinToString("\n"), isOld)
     }
 
+    /** When the present version of the app was installed. */
+    private val installedAt: Long by lazy { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }.getOrDefault(0) }
     private val mark = File(context.filesDir, "problems-cleared")
     private val clearedAt: Long get() = runCatching { mark.readText().toLong() }.getOrDefault(0)
 

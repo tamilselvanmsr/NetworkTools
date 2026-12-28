@@ -156,27 +156,57 @@ object Beacons {
 
     private fun plain(name: String) = name.lowercase().removePrefix("le-").removePrefix("le_").removePrefix("le ").removeSuffix("-le").removeSuffix("_le").removeSuffix(" le").removeSuffix("(ble)").removeSuffix("-ble").trim()
 
+    /** Whoever has a name of their own given by a person: two of them with the same one, both connected to this phone, are one. */
+    private val personal = setOf(GadgetKind.PHONE, GadgetKind.WATCH, GadgetKind.COMPUTER)
+
+    /** Whether [part] is only another address of [owner]. */
+    private fun isPart(part: Beacon, owner: Beacon): Boolean = when {
+        part.name.isEmpty() -> !part.isClassic && !part.isPaired && owner.isClassic && owner.isConnected && part.maker.isNotEmpty() && part.maker == owner.maker && owner.kind.isSound
+        plain(part.name) != plain(owner.name) -> false
+        owner.isClassic && !part.isClassic -> true
+        !owner.isConnected || !part.isConnected -> false
+        // A phone, for instance, that keeps one line for its calls and another one for its messages.
+        owner.kind in personal || part.kind in personal -> true
+        // The left and the right one of a pair.
+        "LE Audio" in owner.links && "LE Audio" in part.links -> true
+        else -> !owner.isClassic && !part.isPaired
+    }
+
     /**
-     * A headset speaks the old and the new kind of Bluetooth at once, each under an address of its own, and would be listed twice. This puts both together.
+     * A headset speaks the old and the new kind of Bluetooth at once, each under an address of its own, and would be listed twice. So would a
+     * phone or a watch that is connected in two ways. This puts both together.
      */
     fun merge(all: Collection<Beacon>): List<Beacon> {
-        val owners = all.filter { it.isClassic && it.name.isNotEmpty() }
+        // The old kind of Bluetooth speaks for the device, as it has the sound, and otherwise whoever is connected and known best.
+        val order = compareByDescending<Beacon> { it.isClassic }.thenByDescending { it.isConnected }.thenByDescending { (it.links - "Data").size }.thenByDescending { it.isPaired }.thenBy { it.address }
+        val owners = all.filter { it.name.isNotEmpty() && (it.isClassic || it.isConnected) }.sortedWith(order).toMutableList()
         if (owners.isEmpty()) return all.toList()
-        val twins = HashMap<String, MutableList<Beacon>>()
-        val rest = all.filter { beacon ->
-            val owner = if (beacon.isClassic || beacon.isPaired) null else if (beacon.name.isNotEmpty()) owners.firstOrNull { plain(it.name) == plain(beacon.name) } else owners.filter { it.isConnected && beacon.maker.isNotEmpty() && beacon.maker == it.maker && it.kind.isSound }.singleOrNull()
-            if (owner != null) twins.getOrPut(owner.address) { mutableListOf() } += beacon
-            owner == null
+        val parts = HashMap<String, MutableList<Beacon>>()
+        val taken = HashSet<String>()
+        for (beacon in all.sortedWith(order.reversed())) {
+            val others = owners.filter { it.address != beacon.address && it.address !in taken && isPart(beacon, it) }
+            // Without a name, it has to be clear whose address it is.
+            val owner = (if (beacon.name.isEmpty()) others.singleOrNull() else others.firstOrNull()) ?: continue
+            taken += beacon.address
+            parts.getOrPut(owner.address) { mutableListOf() } += beacon
+            // Whoever has been put together already moves along.
+            parts.remove(beacon.address)?.let { parts.getValue(owner.address) += it }
         }
-        return rest.map { beacon ->
-            twins[beacon.address].orEmpty().fold(beacon) { whole, twin ->
+        return all.filter { it.address !in taken }.map { beacon ->
+            parts[beacon.address].orEmpty().fold(beacon) { whole, part ->
                 whole.copy(
-                    maker = whole.maker.ifEmpty { twin.maker }, kind = if (whole.kind == GadgetKind.OTHER) twin.kind else whole.kind, signal = listOfNotNull(whole.signal, twin.signal).maxOrNull(), canConnect = whole.canConnect || twin.canConnect, obeys = whole.obeys || twin.obeys,
-                    readings = whole.readings.ifEmpty { twin.readings }, hint = whole.hint.ifEmpty { twin.hint }, details = whole.details + twin.details, seen = maxOf(whole.seen, twin.seen), offers = whole.offers + twin.offers, twin = if (twin.canConnect) twin.address else whole.twin,
+                    maker = whole.maker.ifEmpty { part.maker }, kind = if (whole.kind == GadgetKind.OTHER) part.kind else whole.kind, signal = listOfNotNull(whole.signal, part.signal).maxOrNull(), canConnect = whole.canConnect || part.canConnect, obeys = whole.obeys || part.obeys,
+                    isPaired = whole.isPaired || part.isPaired, isConnected = whole.isConnected || part.isConnected, links = whole.links + part.links, battery = whole.battery ?: part.battery,
+                    readings = whole.readings.ifEmpty { part.readings }, hint = whole.hint.ifEmpty { part.hint }, details = whole.details + part.details, seen = maxOf(whole.seen, part.seen), offers = whole.offers + part.offers,
+                    twin = if (part.canConnect || whole.twin.isEmpty() && !part.isClassic) part.address else whole.twin,
                 )
             }
         }
     }
+
+    /** Whether [appliance], which the app itself is connected to, is this one. Then it need not be listed a second time. */
+    fun isSame(beacon: Beacon, appliance: Appliance): Boolean =
+        appliance.ways.any { it.way.isNear && (it.address.equals(beacon.address, ignoreCase = true) || beacon.twin.isNotEmpty() && it.address.equals(beacon.twin, ignoreCase = true)) } || beacon.name.isNotEmpty() && plain(beacon.name) == plain(appliance.title)
 
     private fun kindOf(name: String, advert: Advert): GadgetKind = kindOf(name).takeIf { it != GadgetKind.OTHER } ?: when (advert.appearance shr 6) {
         0x01 -> GadgetKind.PHONE

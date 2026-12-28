@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceService
+import io.github.tamilselvanmsr.networktools.core.net.AddressClass
 import io.github.tamilselvanmsr.networktools.core.net.AddressRange
 import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
 import io.github.tamilselvanmsr.networktools.core.net.AddressScope
@@ -61,6 +62,18 @@ import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.math.BigInteger
 import kotlinx.coroutines.launch
 
+/** The colour of an address: public ones are blue, the ones that a provider shares yellow, and each of the three private blocks has its own. */
+fun addressTint(address: String): Tint? = AddressRanges.scopeOf(address)?.let { scope ->
+    when (if (scope == AddressScope.PRIVATE) AddressRanges.classOf(address) else null) {
+        AddressClass.A -> Tint.PINK
+        AddressClass.B -> Tint.TEAL
+        else -> scope.tint
+    }
+}
+
+/** "Public", "CGNAT" or "Private C", where the letter says which of the three private blocks it is. */
+fun addressWord(address: String): String? = AddressRanges.scopeOf(address)?.let { scope -> if (scope == AddressScope.PRIVATE) "${scope.label} ${AddressRanges.classOf(address)}" else scope.label }
+
 val AddressScope.tint: Tint
     get() = when (this) {
         AddressScope.PUBLIC -> Tint.BLUE
@@ -74,7 +87,8 @@ val AddressScope.tint: Tint
 fun ScopeTag(address: String, modifier: Modifier = Modifier, subnet: Subnet? = null) {
     val scope = remember(address) { AddressRanges.scopeOf(address) } ?: return
     var open by remember { mutableStateOf(false) }
-    Label(scope.label, scope.tint, modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "What does ${scope.label} mean?") { open = true })
+    val word = remember(address) { addressWord(address) } ?: scope.label
+    Label(word, addressTint(address) ?: scope.tint, modifier.clip(MaterialTheme.shapes.small).clickable(onClickLabel = "What does $word mean?") { open = true })
     if (open) ScopeSheet(address, scope, subnet) { open = false }
 }
 
@@ -83,12 +97,14 @@ fun ScopeTag(address: String, modifier: Modifier = Modifier, subnet: Subnet? = n
 private fun ScopeSheet(address: String, scope: AddressScope, subnet: Subnet?, onClose: () -> Unit) {
     val plain = address.substringBefore('/')
     val range = remember(address) { AddressRanges.of(address) }
+    val family = remember(address) { AddressRanges.classOf(address) }
     ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(plain, style = AppTheme.mono, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(if (scope == AddressScope.CGNAT) "CGNAT address" else "${scope.label} address", style = MaterialTheme.typography.headlineSmall)
                 Text(scope.summary, style = MaterialTheme.typography.bodyMedium)
+                if (family != null) Text("Class $family: ${family.summary}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (range != null) {
                 Column {
@@ -97,6 +113,7 @@ private fun ScopeSheet(address: String, scope: AddressScope, subnet: Subnet?, on
                     Fact("Goes from", range.first, mono = true)
                     Fact("Goes to", range.last, mono = true)
                     Fact("Size", addressCount(range.size))
+                    family?.let { Fact("Class", "$it, first number ${it.numbers.first} to ${it.numbers.last}") }
                     Fact("Used for", range.use)
                     Fact("Defined in", range.standard)
                 }
@@ -126,7 +143,7 @@ fun RangeRow(range: AddressRange, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(range.block, Modifier.weight(1f), style = AppTheme.mono)
-            Label(range.scope.label, range.scope.tint)
+            Label(addressWord(range.first) ?: range.scope.label, addressTint(range.first) ?: range.scope.tint)
         }
         Text(range.use, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

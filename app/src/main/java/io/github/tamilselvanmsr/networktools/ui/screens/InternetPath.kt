@@ -19,14 +19,13 @@ import io.github.tamilselvanmsr.networktools.ui.components.PathLink
 import io.github.tamilselvanmsr.networktools.ui.components.PathNode
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.count
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 
 class InternetPath(val nodes: List<PathNode>, val links: List<PathLink>)
 
 private fun Pulse.toLink(detail: String = "", far: Boolean = false): PathLink = PathLink(rttMs, if (isDown) PathLink.State.DOWN else if (rttMs == null) PathLink.State.WAITING else PathLink.State.UP, detail, beat, far)
 
 val NatKind.isShared: Boolean get() = this == NatKind.CGNAT || this == NatKind.MOBILE || this == NatKind.DOUBLE
-
-/** Whether local devices leave through the same connection as this phone does. */
 
 /**
  * From this phone, or from [device] on the same network, to the public internet.
@@ -44,7 +43,7 @@ fun internetPath(overview: OverviewModel, router: LanEntry?, open: Open, device:
             highlighted = true, subnet = connection.subnet.takeIf { connection.isLocal }, onClick = { open(Tool.INFO, "") }.takeIf { device == null }, actionLabel = "Connection details",
         )
         if (connection.kind == LinkKind.NONE) {
-            nodes += PathNode(Icons.Rounded.CloudOff, "Not connected", detail = "Join a Wi-Fi network or turn on mobile data")
+            nodes += PathNode(Icons.Rounded.CloudOff, "Not connected", detail = "Join a Wi-Fi network or turn on mobile data", tint = Tint.SLATE)
             links += PathLink(null, PathLink.State.DOWN)
             return InternetPath(nodes, links)
         }
@@ -65,7 +64,7 @@ fun internetPath(overview: OverviewModel, router: LanEntry?, open: Open, device:
             if (own) links += overview.gateway.toLink(radio)
         }
         LinkKind.VPN -> {
-            nodes += PathNode(Icons.Rounded.VpnKey, "VPN", detail = "Everything goes through the VPN first")
+            nodes += PathNode(Icons.Rounded.VpnKey, "VPN", detail = "Everything goes through the VPN first", tint = Tint.VIOLET)
             if (own) links += PathLink(null, PathLink.State.WAITING)
         }
         LinkKind.MOBILE -> Unit
@@ -92,7 +91,7 @@ fun internetPath(overview: OverviewModel, router: LanEntry?, open: Open, device:
             else -> "The public address could not be found"
         },
         tags = if (overview.nat.isShared) listOf(overview.nat.label to Tone.WARNING) else emptyList(),
-        onClick = public?.any?.takeIf { it.isNotEmpty() }?.let { address -> { open(Tool.WHOIS, address) } }, actionLabel = "Who owns this address",
+        onClick = public?.any?.takeIf { it.isNotEmpty() }?.let { address -> { open(Tool.WHOIS, address) } }, actionLabel = "Who owns this address", tint = Tint.BLUE,
     )
     links += overview.internet.toLink(far = true)
     return InternetPath(nodes, links)

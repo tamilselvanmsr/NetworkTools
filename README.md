@@ -31,14 +31,14 @@ The second page keeps the servers you have saved, those found on your network, o
 
 The third page makes the phone a remote control. **Scan everything nearby** looks on the Wi-Fi and over Bluetooth at the same
 time. Tap a device to get the buttons, sliders, colour wheel or touchpad that fit it. The volume keys of the phone work there,
-too. Devices that you have used stay on the page, with a power button each.
+too. Whatever is connected stands first, each device once, and then those that you have used, with a power button each.
 
-**Look around in the background** does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
+**Look around in the background**, at the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
 closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
 or on the page ends it. The first look at a network only takes stock and reports nobody. While the screen is off, the phone looks
 at most every 5 minutes, which spares the battery.
 
-A device that is connected has a notification of its own, with its battery level, buttons for the volume or the power, and
+A device stays connected after you leave its page, and has a notification of its own, with its battery level, buttons for the volume or the power, and
 *Disconnect*. Tap it to get to the device's page.
 
 | Way | Devices | The first time |
@@ -47,11 +47,14 @@ A device that is connected has a notification of its own, with its battery level
 | | *Lights and plugs:* WiZ, Philips Hue, Yeelight, LIFX, Kasa, Tapo, Govee, Nanoleaf, Elgato, Shelly, Tasmota, WLED, Magic Home | Hue and Nanoleaf: press the button on the device. Tapo: the login of its app |
 | | *Speakers and receivers:* Google Cast, Sonos and other UPnP players, Denon, Marantz, Yamaha, Onkyo, Pioneer, Bose SoundTouch | Nothing |
 | **Bluetooth** | LED strips and bulbs (Lotus Lantern, Triones, LEDnetWF, Govee, iLink, SP110E, Playbulb and more), SwitchBot | Nothing, not even pairing |
-| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 212 remotes come with the app, and about 2,000 more are a tap away. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
+| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 212 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
 | **Phone as keyboard** | Anything that takes a Bluetooth keyboard: TVs, consoles, computers. With a touchpad | Pair once |
 
 - **Infrared remotes** finds the right codes: choose the device and its brand, and the app sends one power code after the other
   until you say that it reacted. It needs a phone with an infrared lamp, or a Broadlink hub.
+- **Get the collection** there fetches a public collection of about 2,000 more remotes once (13 MB) and keeps it on the phone, with
+  all codes, so that it works without the internet. People keep adding to it: **Check for new remotes** compares your copy
+  with the web and fetches only what is new or changed.
 - **Own remote** records the buttons of a real remote control and shows the frequency, scheme and code of each. Phones can only
   send infrared, not receive it, so a Broadlink hub has to listen. Its larger models record radio remotes of 315 and 433 MHz, too.
 - **Import a remote** reads the `.ir` files of the Flipper Zero, Pronto codes and Broadlink codes. Every remote can be shared as
@@ -74,8 +77,7 @@ confirmation or a login gets one from you.
 |---|---|
 | **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it, in this app or in the right one. Pick the network to look at: Wi-Fi, Ethernet, your hotspot, mobile data, a VPN and what lies behind it, the provider's network after your router, or one that you type in. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
 | **Port scanner** | TCP and UDP, for a name, an address, a range (`192.168.1.1-50`) or a block (`192.168.1.0/24`). Identifies services by their banner, web title, certificate and version. |
-| **Wi-Fi scanner** | Your own Wi-Fi connection with its speed, addresses and the devices on it. All networks in reach by name, with their access points, channel, width, Wi-Fi generation, security, maker and signal history. A page for each access point puts everything it announces into words and shows the bytes. Also a channel graph, and the quietest channels. |
-| **Saved networks** | The Wi-Fi networks that you have used or added: password, security, last connection, how often and how long, access points, best speed and addresses. Shares each one as a QR code, and reads such codes from pictures. See [below](#saved-networks). |
+| **Wi-Fi scanner** | Your own Wi-Fi connection with its speed, addresses and the devices on it. All networks in reach by name, with their access points, channel, width, Wi-Fi generation, security, maker and signal history. A page for each access point puts everything it announces into words and shows the bytes. Also a channel graph, and the quietest channels. *Saved* lists the networks that you have used or added: password, last connection, how often and how long, best speed and addresses, each with a QR code. See [below](#saved-networks). |
 | **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Says how good each value is, how busy the cell seems and what speed to expect. Tap a cell or a SIM for everything the phone knows, and any value to read what it means. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
@@ -88,6 +90,9 @@ confirmation or a login gets one from you.
 | **Malware detection** | Warns when an app contacts a host known for malware, phishing or crime, and blocks it. *Has to be unlocked.* |
 | **More** | DNS lookup (also over HTTPS), Whois, web and TLS inspector, subnet calculator, Wake-on-LAN. |
 | **Problem reports** | If something goes wrong inside the app, it writes down what and where. You can read the report, share it or delete it. Nothing is sent by itself. |
+
+Addresses have a colour for what they are: public ones are blue, CGNAT is yellow, and each private block has its own, with the letter
+of its class: *Private A* (`10.x`) is pink, *B* (`172.16` to `172.31`) teal, and *C* (`192.168.x`) green. Tap the tag to read more.
 
 The colours follow the phone's light or dark theme. The dark one is truly black, so an OLED screen leaves those pixels off.
 
@@ -110,7 +115,8 @@ The app remembers the devices of each network on the phone, so it can say when e
 
 ### Saved networks
 
-Android shows its own list of saved networks, and their passwords, to no other app. So this app keeps a list of its own:
+Android shows its own list of saved networks, and their passwords, to no other app. So this app keeps a list of its own, which is
+under *Saved* in the Wi-Fi scanner:
 
 - **Networks you use** are added while the app is running, with the time, the access point, the speed and the addresses.
 - **Passwords** come in by a QR code. In Android's Wi-Fi settings, open a network, tap *Share*, take a screenshot, and share the picture with
@@ -206,7 +212,7 @@ app, sign it with a key of your own: set `KEYSTORE_PATH`, `STORE_PASSWORD`, `KEY
 
 | Permission | Why |
 |---|---|
-| Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools, *Connection info* and *Saved networks* (for the name of your Wi-Fi) ask for it. Up to Android 11, looking for Bluetooth devices needs it, too. |
+| Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools, *Connection info* and the saved networks (for the name of your Wi-Fi) ask for it. Up to Android 11, looking for Bluetooth devices needs it, too. |
 | Bluetooth, nearby devices | Optional. Finds and controls devices over Bluetooth, and makes the phone a keyboard. |
 | Infrared | Not asked for. Sends the codes of remote controls. |
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
@@ -294,7 +300,7 @@ A pushed tag also publishes the APK as a GitHub release.
 
 - The remotes in the app are a table of our own (`tools/remotes.txt`) and those parts of
   [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that their authors have put into the public domain (CC0 1.0). The
-  rest of that collection is downloaded only when you ask for it.
+  rest of that collection is downloaded only when you ask for it, and is then kept on your phone.
 
 ## Lists of harmful hosts
 

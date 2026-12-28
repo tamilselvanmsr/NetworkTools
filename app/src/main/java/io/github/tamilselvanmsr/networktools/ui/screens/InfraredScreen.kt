@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.Button
@@ -49,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,13 +71,13 @@ import io.github.tamilselvanmsr.networktools.core.control.Beam
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.IrCode
 import io.github.tamilselvanmsr.networktools.core.control.IrLibrary
-import io.github.tamilselvanmsr.networktools.core.control.IrOnline
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.RadioCode
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.Quiet
+import io.github.tamilselvanmsr.networktools.platform.RemoteShelf
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
 import io.github.tamilselvanmsr.networktools.ui.KeepAwake
@@ -83,6 +85,7 @@ import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
+import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
@@ -91,10 +94,13 @@ import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
+import io.github.tamilselvanmsr.networktools.ui.components.ago
+import io.github.tamilselvanmsr.networktools.ui.components.bytesText
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -109,18 +115,13 @@ sealed interface Candidate {
     val detail: String
 
     class Known(val guess: IrLibrary.Guess) : Candidate {
-        override val title: String get() = if (guess.key == Key.POWER) "Power code" else "“${guess.key.label}” code"
+        override val title: String get() = if (guess.button.key == Key.POWER) "Power code" else "“${guess.button.label}” code"
         override val detail: String get() = guess.code.summary
     }
 
     class Climate(val scheme: AcScheme) : Candidate {
         override val title: String get() = "${scheme.label} scheme"
         override val detail: String get() = scheme.brands.take(5).joinToString()
-    }
-
-    class Online(val entry: IrOnline.Entry) : Candidate {
-        override val title: String get() = entry.model.ifEmpty { entry.brand }
-        override val detail: String get() = "From the collection on the web"
     }
 }
 
@@ -129,9 +130,27 @@ class InfraredModel(application: Application) : ToolModel(application) {
     val hub = services.controls
     var library by mutableStateOf(IrLibrary.Empty)
         private set
-    var online by mutableStateOf<List<IrOnline.Entry>?>(null)
+
+    /** How many remotes of the collection on the web are saved on this phone. */
+    var fromWeb by mutableIntStateOf(0)
+        private set
+
+    /** When they were last compared with the web, or 0. */
+    var checkedAt by mutableLongStateOf(0L)
         private set
     var isLoading by mutableStateOf(false)
+        private set
+
+    /** How much of the collection has come so far, in bytes. */
+    var loaded by mutableLongStateOf(0L)
+        private set
+
+    /** What the last look at the web has brought. */
+    var news by mutableStateOf("")
+        private set
+
+    /** Whether the codes to try are still being put in order. */
+    var isSorting by mutableStateOf(false)
         private set
     var kind by mutableStateOf<GadgetKind?>(null)
         private set
@@ -160,10 +179,22 @@ class InfraredModel(application: Application) : ToolModel(application) {
     private var turn = 0
     private var beam: Beam? = null
     private var work: Job? = null
+    private var sorting: Job? = null
+    private val brandsOf = HashMap<GadgetKind, List<Pair<String, Int>>>()
     val current: Candidate? get() = candidates.getOrNull(at)
 
     init {
-        viewModelScope.launch(Problems.handler) { library = hub.library() }
+        viewModelScope.launch(Problems.handler) { look() }
+    }
+
+    private suspend fun look() {
+        val stock = hub.shelf.stock()
+        if (stock.library !== library) {
+            brandsOf.clear()
+            library = stock.library
+        }
+        fromWeb = stock.fromWeb
+        checkedAt = stock.checkedAt
     }
 
     /** @param argument "for" a device that gets a remote, or "via" a hub that sends */
@@ -172,6 +203,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
         if (argument.startsWith("via ")) chooseSender(argument.removePrefix("via "))
         target = argument.removePrefix("for ").takeIf { argument.startsWith("for ") }.orEmpty()
         viewModelScope.launch(Problems.handler) {
+            look()
             hub.book.load()
             val hubs = hubs()
             if (!hub.infrared.isThere && sender.isEmpty()) hubs.firstOrNull()?.let { chooseSender(it.first) }
@@ -196,7 +228,10 @@ class InfraredModel(application: Application) : ToolModel(application) {
         error = null
         sent = 0
         hasReacted = false
+        sorting?.cancel()
+        isSorting = false
         candidates = emptyList()
+        news = ""
         kind = null
         brand = null
         target = ""
@@ -215,14 +250,20 @@ class InfraredModel(application: Application) : ToolModel(application) {
 
     /** The brands for a kind of device with the number of remotes, the most common ones first. */
     fun brands(kind: GadgetKind): List<Pair<String, Int>> {
-        val counts = LinkedHashMap<String, Int>()
+        // Read every time, so that the page notices when there are more.
+        val entries = library.entries
+        return brandsOf.getOrPut(kind) { tally(entries.filter { it.kind == kind }.map { it.brand } + if (kind == GadgetKind.AIR) AcScheme.entries.flatMap { it.brands } else emptyList()) }
+    }
+
+    private fun tally(brands: List<String>): List<Pair<String, Int>> {
+        // People write "LG", "Lg" and "lg". The first way counts.
+        val names = HashMap<String, String>()
+        val counts = HashMap<String, Int>()
         fun add(name: String) {
-            val known = counts.keys.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
+            val known = names.getOrPut(name.lowercase()) { name }
             counts[known] = (counts[known] ?: 0) + 1
         }
-        library.entries.filter { it.kind == kind }.forEach { add(it.brand) }
-        if (kind == GadgetKind.AIR) AcScheme.entries.flatMap { it.brands }.forEach(::add)
-        online.orEmpty().filter { it.kind == kind }.forEach { add(it.brand) }
+        brands.forEach(::add)
         return counts.toList().sortedBy { it.first.lowercase() }
     }
 
@@ -231,29 +272,50 @@ class InfraredModel(application: Application) : ToolModel(application) {
         val kind = kind ?: return
         fun fits(name: String) = brand.isEmpty() || name.equals(brand, ignoreCase = true)
         val schemes = if (kind == GadgetKind.AIR) AcScheme.entries.filter { scheme -> scheme.brands.any(::fits) }.map(Candidate::Climate) else emptyList()
-        // Trying the whole web would take hours, one brand of it does not.
-        val more = if (brand.isEmpty()) emptyList() else online.orEmpty().filter { it.kind == kind && fits(it.brand) }.map(Candidate::Online)
-        candidates = library.guesses(kind, brand.ifEmpty { null }).map(Candidate::Known) + schemes + more
+        candidates = emptyList()
         at = 0
         hasReacted = false
+        isSorting = true
+        sorting?.cancel()
+        sorting = viewModelScope.launch(Problems.handler) {
+            val known = withContext(Dispatchers.Default) { library.guesses(kind, brand.ifEmpty { null }).map(Candidate::Known) }
+            // A scheme sets every temperature, while a recorded code knows only the one it was recorded with.
+            candidates = schemes + known
+            isSorting = false
+        }
     }
 
     fun back() {
         halt()
         if (hasReacted) hasReacted = false else if (brand != null) {
+            sorting?.cancel()
+            isSorting = false
             brand = null
             candidates = emptyList()
         } else kind = null
     }
 
-    fun load() {
+    /** Fetches the collection for the first time, or what is new in it. */
+    fun renew() {
         if (isLoading) return
         isLoading = true
+        loaded = 0
         error = null
+        news = ""
         viewModelScope.launch(Problems.handler) {
             try {
-                online = hub.online()
-                brand?.let { choose(it) }
+                val brought = hub.shelf.renew { loaded = it }
+                look()
+                news = when {
+                    brought == null -> "All of it is on this phone now, and works without the internet."
+                    brought.added.isEmpty() && brought.changed == 0 && brought.gone == 0 -> "Nothing new. You have the latest list."
+                    else -> listOfNotNull(
+                        if (brought.added.isEmpty()) null else "${count(brought.added.size, "new remote")}: ${brought.added.take(4).joinToString { it.title }}${if (brought.added.size > 4) " and ${brought.added.size - 4} more" else ""}",
+                        if (brought.changed == 0) null else "${brought.changed} improved", if (brought.gone == 0) null else "${brought.gone} removed",
+                    ).joinToString(". ") + "."
+                }
+                // Whoever is trying codes keeps the place.
+                if (candidates.isEmpty()) brand?.let { choose(it) }
             } catch (failure: Exception) {
                 if (failure is CancellationException) throw failure
                 error = failure.friendly()
@@ -263,10 +325,9 @@ class InfraredModel(application: Application) : ToolModel(application) {
         }
     }
 
-    private suspend fun codeOf(candidate: Candidate): IrCode? = when (candidate) {
+    private fun codeOf(candidate: Candidate): IrCode? = when (candidate) {
         is Candidate.Known -> candidate.guess.code
         is Candidate.Climate -> null
-        is Candidate.Online -> hub.download(candidate.entry).let { remote -> listOf(Key.POWER, Key.POWER_ON, Key.COOL, Key.MUTE, Key.VOLUME_UP, Key.OK).firstNotNullOfOrNull { remote[it] } ?: remote.buttons.first().code }
     }
 
     private suspend fun transmit(candidate: Candidate) {
@@ -341,7 +402,6 @@ class InfraredModel(application: Application) : ToolModel(application) {
                 val id = when (candidate) {
                     is Candidate.Known -> hub.book.add((entry ?: candidate.guess.entries.first()).remote, sender, to)
                     is Candidate.Climate -> hub.book.add(IrRemote(brand.orEmpty().ifEmpty { candidate.scheme.label }, "air conditioner", GadgetKind.AIR, emptyList()), sender, to) { it.copy(scheme = candidate.scheme) }
-                    is Candidate.Online -> hub.book.add(hub.download(candidate.entry), sender, to)
                 }
                 close()
                 then(id)
@@ -395,7 +455,7 @@ private val offered = listOf(GadgetKind.TV, GadgetKind.AIR, GadgetKind.FAN, Gadg
 
 private fun androidx.compose.foundation.lazy.LazyListScope.kinds(model: InfraredModel) {
     item(key = "what") { SectionTitle("What do you want to control?") }
-    val known = offered.filter { kind -> kind == GadgetKind.AIR || model.library.entries.any { it.kind == kind } || model.online?.any { it.kind == kind } == true }
+    val known = offered.filter { kind -> kind == GadgetKind.AIR || model.library.entries.any { it.kind == kind } }
     items(known.chunked(2), key = { it.first().name }) { row ->
         Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (kind in row) Surface(Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.large).clickable { model.choose(kind) }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -413,18 +473,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.kinds(model: Infrared
     item(key = "web") { WebRow(model) }
 }
 
-/** The way to thousands more, for whoever wants them. */
+/** The way to thousands more, for whoever wants them, and later to those that others have added since. */
 @Composable
 private fun WebRow(model: InfraredModel) {
-    val online = model.online
+    val isHere = model.fromWeb > 0
     Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(Icons.Rounded.CloudDownload, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(if (online != null) "%,d more remotes from the web are part of the lists now. Each is loaded when you try it.".format(online.size) else "Not in the list? A public collection on GitHub (Flipper-IRDB) has about 2,000 more. The app downloads its list, about 2 MB, and tells nobody what you look for.", style = MaterialTheme.typography.bodyMedium)
-                if (online == null) OutlinedButton(onClick = model::load, enabled = !model.isLoading, shape = MaterialTheme.shapes.medium) {
-                    if (model.isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Text(if (model.isLoading) "Loading" else "Get the list", Modifier.padding(start = if (model.isLoading) 8.dp else 0.dp))
+            IconTile(if (isHere) Icons.Rounded.DownloadDone else Icons.Rounded.CloudDownload, tint = if (isHere) Tint.GREEN else Tint.BLUE)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(if (isHere) "%,d remotes saved for offline use".format(model.fromWeb) else "Not in the list?", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (isHere) "They are part of the lists here, with all their codes. People add new ones to the collection on the web (Flipper-IRDB) all the time. Last checked ${ago(model.checkedAt)}."
+                    else "A public collection on GitHub (Flipper-IRDB) has about 2,000 more. The app fetches it once, about ${bytesText(RemoteShelf.SIZE)}, and keeps it on this phone, so that it works without the internet afterwards. Nobody learns what you look for.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (model.news.isNotEmpty()) Text(model.news, style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = model::renew, enabled = !model.isLoading, shape = MaterialTheme.shapes.medium) {
+                    if (model.isLoading) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+                    Text(if (!model.isLoading) (if (isHere) "Check for new remotes" else "Get the collection") else if (model.loaded > 0) "${bytesText(model.loaded)} so far" else if (isHere) "Checking" else "Connecting")
                 }
             }
         }
@@ -467,8 +533,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.brands(model: Infrare
 
 private fun androidx.compose.foundation.lazy.LazyListScope.trial(model: InfraredModel, kind: GadgetKind, onChosen: (IrLibrary.Entry?) -> Unit) {
     val candidate = model.current
+    if (candidate == null && model.isSorting) {
+        item(key = "sorting") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        return
+    }
     if (candidate == null) {
-        item(key = "empty") { Notice("There are no codes for this brand yet. Look in the collection on the web, or try all brands.") }
+        item(key = "empty") { Notice("There are no codes for this brand yet. Look for new ones in the collection on the web, or try all brands.") }
         item(key = "web") { WebRow(model) }
         return
     }
@@ -532,7 +602,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trial(model: Infrared
         }
     }
     if ((candidate as? Candidate.Known)?.guess?.entries?.isNotEmpty() == true) item(key = "for") { Text("This code belongs to ${candidate.guess.entries.take(6).joinToString { it.title }}${if (candidate.guess.entries.size > 6) " and ${candidate.guess.entries.size - 6} more" else ""}.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-    if (model.online == null) item(key = "web") { WebRow(model) }
+    if (model.fromWeb == 0) item(key = "web") { WebRow(model) }
 }
 
 /** Sends, and shows it with rings that go out from it. @param sent counts */

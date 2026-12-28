@@ -149,4 +149,11 @@ class AddressTest {
         val xml = "<service><serviceType>urn:schemas-upnp-org:service:Layer3Forwarding:1</serviceType><controlURL>/l3</controlURL></service><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>\n<controlURL>/ctl/IPConn</controlURL></service>"
         assertEquals(listOf("urn:schemas-upnp-org:service:WANIPConnection:1" to "/ctl/IPConn"), RouterWan.controlPoints(xml))
     }
+
+    @Test
+    fun `tells the classes of addresses apart`() {
+        for ((address, family) in listOf("10.1.2.3" to "A", "8.8.8.8" to "A", "127.0.0.1" to "A", "172.16.5.4" to "B", "172.217.1.1" to "B", "192.168.1.1/24" to "C", "203.0.113.7" to "C", "224.0.0.251" to "D", "255.255.255.255" to "E")) assertEquals(address, family, AddressRanges.classOf(address)?.name)
+        assertNull(AddressRanges.classOf("fe80::1"))
+        assertNull(AddressRanges.classOf("router"))
+    }
 }

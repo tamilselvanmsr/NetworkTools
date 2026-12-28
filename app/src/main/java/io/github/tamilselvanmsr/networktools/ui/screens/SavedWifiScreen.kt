@@ -119,6 +119,9 @@ class SavedWifiModel(application: Application) : ToolModel(application) {
     /** A network that a QR code has told about. It is saved once the person says so. */
     var offered by mutableStateOf<WifiCode?>(null)
     var note by mutableStateOf("")
+
+    /** Whether somebody is writing down a new one. */
+    var isAdding by mutableStateOf(false)
     var isReading by mutableStateOf(false)
         private set
     private var unlockedAt = Long.MIN_VALUE / 2
@@ -195,37 +198,58 @@ private fun Context.openSavedNetworks() {
 private const val NETWORK = "network "
 private const val PICTURE = "picture "
 
-/** @param argument "" for the list, the name of a network, or a picture with a QR code */
+/** The list itself is a part of the Wi-Fi scanner. This is for a single network, and for pictures from other apps. @param argument "" for the list, the name of a network, or a picture with a QR code */
 @Composable
 fun SavedWifiScreen(argument: String, onBack: () -> Unit, open: Open, model: SavedWifiModel = viewModel()) {
-    val book by model.memory.book.collectAsState()
-    val current by model.memory.current.collectAsState()
-    LifecycleResumeEffect(Unit) {
-        model.change { model.memory.look() }
-        onPauseOrDispose { }
-    }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(model::read) }
-    val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
     var isDone by rememberSaveable { mutableStateOf(false) }
     if (argument.startsWith(PICTURE)) LaunchedEffect(argument) {
         if (!isDone) model.read(argument.removePrefix(PICTURE).toUri())
         isDone = true
     }
-    if (argument.startsWith(NETWORK)) return SavedWifiDetails(argument.removePrefix(NETWORK), book?.find(argument.removePrefix(NETWORK)), current, onBack, pick, model)
+    if (argument.startsWith(NETWORK)) return SavedWifiDetails(argument.removePrefix(NETWORK), onBack, model)
+    ToolScreen(Tool.SAVED_WIFI.title, onBack, actions = { AddNetwork(model) }, content = rememberSavedNetworks(open, model))
+}
+
+/** Asks which picture has the QR code. */
+@Composable
+private fun rememberPicker(model: SavedWifiModel): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { it?.let(model::read) }
+    return { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
+
+/** Compares the list with the network that the phone is on, whenever somebody comes back to it. */
+@Composable
+private fun KeepCurrent(model: SavedWifiModel) = LifecycleResumeEffect(model) {
+    model.change { model.memory.look() }
+    onPauseOrDispose { }
+}
+
+/** For the bar at the top of a page with the list. */
+@Composable
+internal fun AddNetwork(model: SavedWifiModel = viewModel()) {
+    IconButton(onClick = { model.isAdding = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add a network") }
+}
+
+/** The list for a page of any kind, with all that belongs to it. */
+@Composable
+internal fun rememberSavedNetworks(open: Open, model: SavedWifiModel = viewModel()): LazyListScope.() -> Unit {
+    val book by model.memory.book.collectAsState()
+    val current by model.memory.current.collectAsState()
     val context = LocalContext.current
-    var isAdding by remember { mutableStateOf(false) }
+    val pick = rememberPicker(model)
+    KeepCurrent(model)
+    if (model.isAdding) NetworkDialog(null, { model.isAdding = false }) { model.save(it, SavedWifi.Origin.WRITTEN) }
+    model.offered?.let { code -> OfferDialog(code, { model.offered = null }) { model.save(code, SavedWifi.Origin.CODE) } }
     val all = book?.all.orEmpty()
-    ToolScreen(Tool.SAVED_WIFI.title, onBack, actions = { IconButton(onClick = { isAdding = true }) { Icon(Icons.Rounded.Add, contentDescription = "Add a network") } }) {
-        item(key = "about") { About(model, { context.openSavedNetworks() }, pick) }
-        if (model.note.isNotEmpty()) item(key = "note") { Notice(model.note, Tone.INFO) }
+    return {
         fun part(name: String, title: String, networks: List<SavedWifi>) = networks(name, title, networks, current) { open(Tool.SAVED_WIFI, NETWORK + it.ssid) }
+        if (model.note.isNotEmpty()) item(key = "note") { Notice(model.note, Tone.INFO) }
         part("now", "Connected now", all.filter { it.ssid == current })
         part("used", "Used on this phone", all.filter { it.ssid != current && it.times > 0 })
         part("other", "Not used since the app is here", all.filter { it.ssid != current && it.times == 0 })
         if (book != null && all.isEmpty()) item(key = "empty") { EmptyState(Icons.Rounded.WifiPassword, "No networks yet", "Every Wi-Fi network that the phone is on while the app is open gets written down here, with its details and the times. The app needs the location permission of the Wi-Fi scanner to see its name.") }
+        item(key = "about") { About(model, { context.openSavedNetworks() }, pick) }
     }
-    if (isAdding) NetworkDialog(null, { isAdding = false }) { model.save(it, SavedWifi.Origin.WRITTEN) }
-    model.offered?.let { code -> OfferDialog(code, { model.offered = null }) { model.save(code, SavedWifi.Origin.CODE) } }
 }
 
 private fun LazyListScope.networks(name: String, title: String, networks: List<SavedWifi>, current: String, onOpen: (SavedWifi) -> Unit) {
@@ -281,10 +305,15 @@ private fun About(model: SavedWifiModel, onSettings: () -> Unit, onPick: () -> U
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SavedWifiDetails(ssid: String, network: SavedWifi?, current: String, onBack: () -> Unit, onPick: () -> Unit, model: SavedWifiModel) {
+private fun SavedWifiDetails(ssid: String, onBack: () -> Unit, model: SavedWifiModel) {
+    val book by model.memory.book.collectAsState()
+    val current by model.memory.current.collectAsState()
+    val network = book?.find(ssid)
+    val onPick = rememberPicker(model)
+    KeepCurrent(model)
     val context = LocalContext.current
     val unlock = rememberUnlock(model)
-    if (network == null) return ToolScreen(ssid, onBack) { item { EmptyState(Icons.Rounded.WifiPassword, "This network is not in the list any more", "") } }
+    if (network == null) return ToolScreen(ssid, onBack) { if (book != null) item { EmptyState(Icons.Rounded.WifiPassword, "This network is not in the list any more", "") } }
     val password by produceState("", network.secret) { value = model.memory.password(network) }
     var isShown by remember { mutableStateOf(false) }
     var isEditing by remember { mutableStateOf(false) }

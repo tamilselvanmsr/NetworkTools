@@ -10,6 +10,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Beacons
 import io.github.tamilselvanmsr.networktools.core.control.Beam
 import io.github.tamilselvanmsr.networktools.core.control.BluetoothLine
 import io.github.tamilselvanmsr.networktools.core.control.CannotDo
+import io.github.tamilselvanmsr.networktools.core.control.CountingStream
 import io.github.tamilselvanmsr.networktools.core.control.Dial
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
@@ -18,6 +19,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Hid
 import io.github.tamilselvanmsr.networktools.core.control.Host
 import io.github.tamilselvanmsr.networktools.core.control.IrButton
 import io.github.tamilselvanmsr.networktools.core.control.IrCode
+import io.github.tamilselvanmsr.networktools.core.control.IrCollection
 import io.github.tamilselvanmsr.networktools.core.control.IrFile
 import io.github.tamilselvanmsr.networktools.core.control.IrLibrary
 import io.github.tamilselvanmsr.networktools.core.control.IrLine
@@ -38,8 +40,12 @@ import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.bluetoothUuid
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -201,11 +207,68 @@ class ControlCodesTest {
 
     @Test
     fun `knows its way around the collection on the web`() {
-        val list = """{"tree":[{"path":"README.md"},{"path":"TVs/Samsung/Samsung_BN59-01315.ir"},{"path":"Fans/Dyson_AM07.ir"},{"path":"_Converted_/TVs/x.ir"},{"path":"ACs/LG/LG AC & Heat.ir"}]}"""
-        val entries = IrOnline.parseIndex(list)
+        val list = """{"tree":[{"path":"README.md"},{"path":"TVs/Samsung/Samsung_BN59-01315.ir","sha":"a1"},{"path":"Fans/Dyson_AM07.ir","sha":"b1"},{"path":"_Converted_/TVs/x.ir"},{"path":"ACs/LG/LG AC & Heat.ir","sha":"c1"}]}"""
+        val index = IrOnline.parseIndex(list)
+        assertEquals(mapOf("TVs/Samsung/Samsung_BN59-01315.ir" to "a1", "Fans/Dyson_AM07.ir" to "b1", "ACs/LG/LG AC & Heat.ir" to "c1"), index)
+        val entries = index.keys.mapNotNull(IrOnline::entry)
         assertEquals(setOf("Samsung BN59-01315", "Dyson AM07", "LG AC & Heat"), entries.map { it.title }.toSet())
         assertEquals(GadgetKind.FAN, entries.first { it.brand == "Dyson" }.kind)
-        assertTrue(entries.first { it.brand == "LG" }.url.endsWith("/ACs/LG/LG%20AC%20%26%20Heat.ir"))
+        assertTrue(IrOnline.url("ACs/LG/LG AC & Heat.ir").endsWith("/ACs/LG/LG%20AC%20%26%20Heat.ir"))
+    }
+
+    private fun signals(vararg buttons: Pair<String, String>) = "Filetype: IR signals file\nVersion: 1\n" + buttons.joinToString("") { (name, command) -> "#\nname: $name\ntype: parsed\nprotocol: NEC\naddress: 04 00 00 00\ncommand: $command 00 00 00\n" }
+
+    private fun archive(vararg files: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
+        ZipOutputStream(out).use { zip ->
+            for ((path, text) in files) {
+                zip.putNextEntry(ZipEntry("Flipper-IRDB-main/$path"))
+                zip.write(text.toByteArray())
+                zip.closeEntry()
+            }
+        }
+    }.toByteArray()
+
+    @Test
+    fun `keeps the whole collection on the phone and fetches only what is new`() {
+        val packed = archive(
+            ".github/x.ir" to signals("Power" to "01"), "ACs/readme.txt" to "nothing", "TVs/LG/LG_One.ir" to signals("Vol_up" to "02", "Power" to "08"), "TVs/LG/LG_Two.ir" to signals("Power" to "08", "=Odd" to "09"), "TVs/Sony/Broken.ir" to "no codes at all",
+            "TVs/Sony/Sony_X.ir" to signals("Something" to "11"), "_Converted_/TVs/LG/LG_Three.ir" to signals("Power" to "30"),
+        )
+        // The connection ends where nothing more is needed.
+        val end = String(packed, Charsets.ISO_8859_1).indexOf("_Converted_/TVs/LG/LG_Three.ir") + 40
+        var counted = 0L
+        val first = IrCollection.unpack(CountingStream(ByteArrayInputStream(packed, 0, end)) { counted = it })
+        assertTrue(counted in 1..end)
+        assertEquals(listOf(".github/x.ir", "TVs/LG/LG_One.ir", "TVs/LG/LG_Two.ir", "TVs/Sony/Broken.ir", "TVs/Sony/Sony_X.ir"), first.files.map { it.path })
+        val whole = ByteArrayOutputStream().also(first::write).toByteArray().let { IrCollection.read(ByteArrayInputStream(it)) }
+        assertEquals(first.files.map { Triple(it.path, it.mark, it.lines) }, whole.files.map { Triple(it.path, it.mark, it.lines) })
+        val guesses = whole.library.guesses(GadgetKind.TV, "lg")
+        assertEquals("Both have the same power button", listOf(2), guesses.map { it.entries.size })
+        assertEquals(Key.POWER, guesses.single().button.key)
+        assertEquals("One without a power button is tried with what it has", "Something", whole.library.guesses(GadgetKind.TV, "Sony").single().button.name)
+        assertEquals(listOf("Power", " =Odd"), whole.library.entries.first { it.model == "Two" }.remote.buttons.map { it.name })
+
+        // As git marks files.
+        assertEquals("c1b0730e0133447badcfd47fd144e254807b06e1", IrCollection.item("TVs/a.ir", "x".toByteArray()).mark)
+        assertEquals("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", IrCollection.item("TVs/a.ir", ByteArray(0)).mark)
+        val index = whole.files.associate { it.path to it.mark }
+        assertTrue(whole.changes(index).run { wanted.isEmpty() && gone.isEmpty() })
+        val changes = whole.changes(index - "TVs/Sony/Broken.ir" + ("TVs/LG/LG_One.ir" to "other") + ("TVs/LG/LG_Four.ir" to "new"))
+        assertEquals(Triple(listOf("TVs/LG/LG_Four.ir"), listOf("TVs/LG/LG_One.ir"), listOf("TVs/Sony/Broken.ir")), Triple(changes.added, changes.changed, changes.gone))
+        val next = whole.updated(changes, changes.wanted.map { IrCollection.item(it, signals("Power" to "40").toByteArray()) }, "W/\"2\"")
+        assertEquals(listOf(2, 1), next.library.guesses(GadgetKind.TV, "LG").map { it.entries.size })
+        assertEquals("W/\"2\"", ByteArrayOutputStream().also(next::write).toByteArray().let { IrCollection.read(ByteArrayInputStream(it)) }.version)
+        assertTrue(runCatching { IrCollection.unpack(ByteArrayInputStream(archive("README.md" to "moved"))) }.exceptionOrNull() is java.io.IOException)
+    }
+
+    @Test
+    fun `lists a remote once that is in the app and in the collection`() {
+        val own = IrLibrary.parse("=TV|LG|One\nPower\tNEC 4 8\n=TV|LG|Old\nPower\tNEC 4 8\n=NOTHING|LG|Odd\nPower\tNEC 4 8\n")
+        val more = IrCollection(listOf(IrCollection.item("TVs/LG/LG_One.ir", signals("Power" to "08", "Mute" to "09").toByteArray()))).library
+        val both = own + more
+        assertEquals(listOf("LG Old" to 1, "LG One" to 2), both.entries.map { it.title to it.count })
+        assertEquals(both.entries.indices.toList(), both.entries.map { it.index })
+        assertTrue(own + IrLibrary.Empty === own)
     }
 
     /** Takes the bits out of a signal again. */

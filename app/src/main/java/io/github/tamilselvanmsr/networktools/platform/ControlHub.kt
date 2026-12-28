@@ -13,10 +13,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.Host
 import io.github.tamilselvanmsr.networktools.core.control.HubBeam
-import io.github.tamilselvanmsr.networktools.core.control.IrFile
-import io.github.tamilselvanmsr.networktools.core.control.IrLibrary
 import io.github.tamilselvanmsr.networktools.core.control.IrLine
-import io.github.tamilselvanmsr.networktools.core.control.IrOnline
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.KeyboardLine
@@ -469,42 +466,33 @@ class ControlHub(private val context: Context, private val store: Store, private
     val book = ControlBook(context, store)
     val infrared = Infrared(context)
     val bluetooth = Bluetooth(context, store)
+    val shelf = RemoteShelf(context, store)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + Problems.handler)
     private val controls = ConcurrentHashMap<String, Control>()
 
     private val kept = MutableStateFlow<List<Held>>(emptyList())
     val held: StateFlow<List<Held>> = kept
-    private val keeping = MutableStateFlow(store.flag(KEEPS, true))
-
-    /** Whether devices stay connected after their page is closed. */
-    val keepsConnected: StateFlow<Boolean> = keeping
     private var tidying: Job? = null
 
     /** Whether headphones that Android has connected get a notification too, although nobody is looking around in the background. */
     val showsSound = MutableStateFlow(false)
 
-    fun chooseKeeping(value: Boolean) {
-        keeping.value = value
-        store.setFlag(KEEPS, value)
-        if (value) return
-        showsSound.value = false
-        for (one in kept.value) letGo(one.appliance.id)
-    }
-
     /** Keeps a device connected, and shows a notification that leads back to it. An infrared remote has no connection to keep. */
     fun hold(appliance: Appliance, control: Control) {
-        if (!keeping.value || control.gadget.way == Way.INFRARED) return
+        if (control.gadget.way == Way.INFRARED) return
         if (control.gadget.way == Way.SOUND) {
             // Android keeps these connected by itself, so there is nothing to hold.
             if (control.doing.value.on != true || showsSound.value) return
             showsSound.value = true
             return NearbyService.start(context)
         }
-        val before = kept.value.firstOrNull { it.appliance.id == appliance.id }
-        if (before?.control === control && before.appliance == appliance) return
+        // A device that has been found once more may go by another name now, but it is still one device.
+        fun isSame(one: Held) = one.appliance.id == appliance.id || one.appliance.meets(appliance)
+        val before = kept.value.filter(::isSame)
+        if (before.singleOrNull()?.let { it.control === control && it.appliance == appliance } == true) return
         control.keep()
-        kept.update { all -> all.filterNot { it.appliance.id == appliance.id } + Held(appliance, control) }
-        if (before != null && before.control !== control) before.control.letGo()
+        kept.update { all -> all.filterNot(::isSame) + Held(appliance, control) }
+        for (one in before) if (one.control !== control) one.control.letGo()
         NearbyService.start(context)
         if (tidying?.isActive != true) tidying = scope.launch {
             while (kept.value.isNotEmpty()) {
@@ -520,51 +508,6 @@ class ControlHub(private val context: Context, private val store: Store, private
         val one = kept.value.firstOrNull { it.appliance.id == id } ?: return
         kept.update { all -> all.filterNot { it.appliance.id == id } }
         one.control.letGo()
-    }
-
-    private val lock = Mutex()
-    private var ownLibrary: IrLibrary? = null
-    private var index: List<IrOnline.Entry>? = null
-
-    /** The remote controls that come with the app. */
-    suspend fun library(): IrLibrary = lock.withLock { ownLibrary ?: withContext(Dispatchers.IO) { runCatching { context.assets.open("remotes.dat").use(IrLibrary::load) }.getOrDefault(IrLibrary.Empty) }.also { ownLibrary = it } }
-
-    /** The list of the big collection on the web, kept for a month. */
-    suspend fun online(): List<IrOnline.Entry> = lock.withLock {
-        index ?: withContext(Dispatchers.IO) {
-            val file = File(context.cacheDir, "remotes-index.txt")
-            val paths = if (file.exists() && System.currentTimeMillis() - file.lastModified() < 30L * 24 * 60 * 60 * 1000) file.readLines() else IrOnline.parseIndex(fetch(IrOnline.INDEX, 24 * 1024 * 1024)).map { it.path }.also { file.writeText(it.joinToString("\n")) }
-            paths.mapNotNull(IrOnline::entry).sortedWith(compareBy({ it.kind }, { it.brand.lowercase() }, { it.model.lowercase() }))
-        }.also { index = it }
-    }
-
-    suspend fun download(entry: IrOnline.Entry): IrRemote = withContext(Dispatchers.IO) {
-        val file = File(File(context.cacheDir, "remotes").apply { mkdirs() }, "%08x.ir".format(entry.path.hashCode()))
-        val text = if (file.exists()) file.readText() else fetch(entry.url, 4 * 1024 * 1024).also { file.writeText(it) }
-        IrRemote(entry.brand, entry.model, entry.kind, IrFile.parse(text)).also { if (it.buttons.isEmpty()) throw IOException("This file holds no codes that the app can read") }
-    }
-
-    private fun fetch(address: String, most: Int): String {
-        val connection = java.net.URL(address).openConnection() as java.net.HttpURLConnection
-        try {
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 20_000
-            connection.setRequestProperty("User-Agent", "NetworkTools")
-            if (connection.responseCode != 200) throw IOException(if (connection.responseCode == 403 || connection.responseCode == 429) "GitHub takes no more questions from this address for now. Try again in an hour." else "The collection could not be read (${connection.responseCode})")
-            val out = java.io.ByteArrayOutputStream()
-            connection.inputStream.use { input ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    out.write(buffer, 0, count)
-                    if (out.size() > most) throw IOException("The answer is too long")
-                }
-            }
-            return out.toString("UTF-8")
-        } finally {
-            connection.disconnect()
-        }
     }
 
     /** What sends for an infrared remote. @param hub the key of a hub's gadget, or "" for the phone */
@@ -623,7 +566,6 @@ class ControlHub(private val context: Context, private val store: Store, private
     }
 
     private companion object {
-        const val KEEPS = "control.keeps"
         const val GONE = 150_000L
         const val FORGOTTEN = 3 * 3_600_000L
     }

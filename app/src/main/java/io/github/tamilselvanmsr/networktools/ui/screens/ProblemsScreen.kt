@@ -72,7 +72,7 @@ class ProblemsModel(application: Application) : AndroidViewModel(application) {
             val found = withContext(Dispatchers.IO) { services.problems.list() }
             all = found
             val seenAt = services.store.text(SEEN).toLongOrNull() ?: 0
-            fresh = if (isPage) null else found.firstOrNull { (it.kind == ProblemKind.CRASH || it.kind == ProblemKind.FROZEN) && it.time > seenAt }
+            fresh = if (isPage) null else found.firstOrNull { (it.kind == ProblemKind.CRASH || it.kind == ProblemKind.FROZEN) && it.time > seenAt && !it.isOld }
             if (isPage) dismiss()
         }
     }

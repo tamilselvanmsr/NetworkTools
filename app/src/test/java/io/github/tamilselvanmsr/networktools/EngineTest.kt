@@ -153,6 +153,9 @@ class EngineTest {
             assertEquals("the samples cover the whole test", udp.upload!!.bytesSent.toDouble(), samples.perSecond().sumOf { it.sentBytes }, 100_000.0)
             assertEquals(8_000_000.0, udp.upload.bitsPerSecond, 1_500_000.0)
             assertEquals(0.0, udp.upload.lossPercent, 1.0)
+            // The server writes its last report after the client has left.
+            val end = System.nanoTime() + 5_000_000_000
+            while (reports.size < 4 && System.nanoTime() < end) Thread.sleep(20)
         }
         assertEquals("$events", 4, reports.size)
         assertTrue("$events", events.none { "failed" in it })

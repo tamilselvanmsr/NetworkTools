@@ -56,6 +56,8 @@ class PathNode(
     val hidden: List<PathHop> = emptyList(),
     val onClick: (() -> Unit)? = null,
     val actionLabel: String = "",
+    /** For a stop without an address. The others are coloured by the kind of their address. */
+    val tint: Tint? = null,
 )
 
 data class PathHop(val address: String, val rttMs: Double?, val name: String = "")
@@ -84,13 +86,14 @@ private fun NodeRow(node: PathNode) {
     var open by remember { mutableStateOf(false) }
     val action = node.onClick ?: if (node.hidden.isNotEmpty()) ({ open = !open }) else null
     val label = node.actionLabel.ifEmpty { if (node.hidden.isEmpty()) "Details" else if (open) "Hide routers" else "Show routers" }
+    val tint = remember(node.address) { addressTint(node.address) } ?: node.tint ?: node.icon.tint
     Column {
         Row(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).then(if (action != null) Modifier.clickable(onClickLabel = label, onClick = action) else Modifier),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(nodeSize).background(if (node.highlighted) MaterialTheme.colorScheme.primary else node.icon.tint.background, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(node.icon, contentDescription = null, tint = if (node.highlighted) MaterialTheme.colorScheme.onPrimary else node.icon.tint.picture, modifier = Modifier.size(23.dp))
+            Box(Modifier.size(nodeSize).background(if (node.highlighted) tint.picture else tint.background, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(node.icon, contentDescription = null, tint = if (node.highlighted) tint.onPicture else tint.picture, modifier = Modifier.size(23.dp))
             }
             Column(Modifier.weight(1f).padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(node.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -113,7 +116,7 @@ private fun NodeRow(node: PathNode) {
 @Composable
 private fun HopLine(hop: PathHop) {
     val line = MaterialTheme.colorScheme.outlineVariant
-    val dot = MaterialTheme.colorScheme.outline
+    val dot = remember(hop.address) { addressTint(hop.address) }?.picture ?: MaterialTheme.colorScheme.outline
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.width(nodeSize).height(40.dp)) {
             drawLine(line, Offset(center.x, 0f), Offset(center.x, size.height), 2.dp.toPx())
