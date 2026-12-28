@@ -308,7 +308,7 @@ class LanModel(application: Application) : ToolModel(application) {
             val before = live[ip]?.takeIf { mac == null || it.mac == null || it.mac == mac }
             val device = before ?: LanDevice(ip, mac, mac?.let(vendors::lookup), isGateway = ip == target.gateway, isSelf = ip == target.selfIp, role = target.more[ip].orEmpty(), remembered = book.find(ip, mac)?.details)
             val self = if (device.isSelf && before == null) describeSelf(device, target) else if (device.role.isNotEmpty() && before == null) device.copy(dnsName = reverseName(ip, target, lan.binder).orEmpty()) else device
-            DeviceClassifier.classify(self.copy(mac = device.mac ?: mac, vendor = device.vendor ?: mac?.let(vendors::lookup), rttMs = answers[ip] ?: device.rttMs, ttl = limits[ip] ?: device.ttl))
+            DeviceClassifier.classify(self.copy(mac = device.mac ?: mac, vendor = device.vendor ?: mac?.let(vendors::lookup), rttMs = answers[ip] ?: device.rttMs, ttl = limits[ip] ?: device.ttl, isScanned = false))
         }
         val point = target.wifi?.let { point -> point.copy(vendor = (vendors.lookup(point.bssid) ?: RouterSurroundings.registered(point.bssid)?.let(vendors::lookup)).orEmpty()) }
         // A scan that began in the meantime knows better.
@@ -339,12 +339,15 @@ class LanModel(application: Application) : ToolModel(application) {
     }
 
     private suspend fun keep(devices: List<LanDevice>, checked: Set<Int>, wholeNetwork: Boolean) {
-        val updated = withContext(Dispatchers.Default) { book.record(devices, System.currentTimeMillis(), checked) }
+        val (updated, settled) = withContext(Dispatchers.Default) {
+            val next = book.record(devices, System.currentTimeMillis(), checked)
+            next to devices.associateBy { it.ip }.mapValues { (_, device) -> DeviceClassifier.classify(device.copy(remembered = next.find(device.ip, device.mac)?.details)) }
+        }
         val at = place
         withContext(Dispatchers.Main) {
             book = updated
             if (wholeNetwork) live.keys.forEach { missed[it] = (missed[it] ?: 0) + 1 }
-            live = live + devices.associateBy { it.ip }.mapValues { (_, device) -> DeviceClassifier.classify(device.copy(remembered = updated.find(device.ip, device.mac)?.details)) }
+            live = live + settled
             devices.forEach { missed[it.ip] = 0 }
             show()
         }

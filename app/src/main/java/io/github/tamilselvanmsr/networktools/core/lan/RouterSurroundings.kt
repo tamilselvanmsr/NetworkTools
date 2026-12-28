@@ -103,8 +103,8 @@ object RouterSurroundings {
                 Attachment(Attachment.What.PORT, "Port ${port.number} of ${device.name}", "The switch says that this port delivers power." + if (port.neighbour.isEmpty()) "" else " On it may be ${port.neighbour}; switches do not always number their lists alike.", power = CablePower.CERTAIN)
             }
         }
-        // A quick look asks nobody about these two, so what the last scan has found stands.
-        fun orEarlier(found: List<Attachment>, what: Attachment.What) = found.ifEmpty { if (router.isScanned) emptyList() else earlier.filter { it.what == what && (it.mac.isEmpty() || it.mac != wifi?.mac && it.ip != wifi?.ip) } }
+        // A quick look asks nobody about these two, and one of them may miss a greeting. So what the last scan has found stands.
+        fun orEarlier(found: List<Attachment>, what: Attachment.What) = found + if (router.isScanned) emptyList() else earlier.filter { old -> old.what == what && (listOfNotNull(wifi) + found).none { it.name == old.name || it.mac.isNotEmpty() && it.mac == old.mac || it.ip.isNotEmpty() && it.ip == old.ip } }
         return listOfNotNull(wifi) + (if (isKnown) emptyList() else earlier.filter { it.what == Attachment.What.WIFI }) + orEarlier(points, Attachment.What.ACCESS_POINT) + orEarlier(ports, Attachment.What.PORT)
     }
 }

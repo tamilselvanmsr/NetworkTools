@@ -259,7 +259,11 @@ class RecognitionTest {
         val switch = look(LanDevice("192.168.1.6", mdnsName = "Rack", powered = listOf(Snmp.PoweredPort(3, "Hall"))))
         val router = RouterSurroundings.arrange(listOf(look(gateway), point, switch), null).first()
         assertEquals(listOf("Hall" to CablePower.LIKELY, "Port 3 of Rack" to CablePower.CERTAIN), router.attachments.map { it.name to it.power })
-        // A quick look asks neither of them.
+        // A quick look asks neither of them, and one of them may be asleep.
+        val second = look(LanDevice("192.168.1.7", "24:5A:4C:01:02:33", "Ubiquiti", ubiquiti = Ubiquiti.Reply("192.168.1.7", "24:5A:4C:01:02:33", "Attic", "U6-Lite")))
+        val known = router.copy(remembered = router.remember())
+        assertEquals(setOf("Hall", "Attic", "Port 3 of Rack"), RouterSurroundings.arrange(listOf(known, second), null).first().attachments.map { it.name }.toSet())
+        assertEquals(2, RouterSurroundings.arrange(listOf(known, point), null).first().attachments.size)
         val book = DeviceBook.parse(DeviceBook().record(listOf(router), 1).toJson())
         assertEquals(2, RouterSurroundings.arrange(listOf(book.devices.single().toDevice()), null).single().attachments.size)
         assertEquals(0, RouterSurroundings.arrange(listOf(book.devices.single().toDevice().scanned(emptySet())), null).single().attachments.size)
