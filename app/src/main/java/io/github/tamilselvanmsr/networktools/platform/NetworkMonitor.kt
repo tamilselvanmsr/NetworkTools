@@ -17,12 +17,14 @@ import io.github.tamilselvanmsr.networktools.core.lan.LanTarget
 import io.github.tamilselvanmsr.networktools.core.lan.ScanBlock
 import io.github.tamilselvanmsr.networktools.core.lan.ScanPlan
 import io.github.tamilselvanmsr.networktools.core.lan.SelfInfo
+import io.github.tamilselvanmsr.networktools.core.lan.WifiPoint
 import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
 import io.github.tamilselvanmsr.networktools.core.net.AddressScope
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
+import io.github.tamilselvanmsr.networktools.core.wifi.BeaconParser
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiChannel
 import java.net.DatagramSocket
 import java.net.Inet4Address
@@ -311,7 +313,7 @@ class NetworkMonitor(context: Context, private val store: Store) {
         for (network in allNetworks()) {
             val link = describe(network)
             if (link.interfaceName != option.interfaceName.ifEmpty { option.id.substringAfter(' ') } || link.kind == LinkKind.NONE) continue
-            return Lan(LanTarget(option.subnet, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6, link.mac), option.block.more, option.isShared), network, link.interfaceName, isNear = option.isNear)
+            return Lan(LanTarget(option.subnet, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6, link.mac), option.block.more, option.isShared, if (option.isNear) wifiPoint(link) else null), network, link.interfaceName, isNear = option.isNear)
         }
         return ownNetworks().firstOrNull { it.first.name == option.interfaceName }?.let { (item, subnet) -> ownLan(item, subnet) } ?: main
     }
@@ -320,9 +322,17 @@ class NetworkMonitor(context: Context, private val store: Store) {
     fun lanTarget(): Lan? {
         val network = lanNetwork()
         network?.let(::describe)?.let { link ->
-            link.subnet?.let { return Lan(LanTarget(it, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6, link.mac)), network, link.interfaceName) }
+            link.subnet?.let { return Lan(LanTarget(it, link.ipv4, link.gateway.ifEmpty { null }, link.dns, self(link.ipv6, link.mac), wifi = wifiPoint(link)), network, link.interfaceName) }
         }
         return ownNetworks().firstOrNull()?.let { (item, subnet) -> ownLan(item, subnet) }
+    }
+
+    /** The access point that a connection goes through, with what its last beacon says about the box. Android only tells of it where the app may know the place. */
+    @SuppressLint("MissingPermission")
+    private fun wifiPoint(link: Connection): WifiPoint? {
+        val point = link.wifi?.takeIf { it.ssid.isNotEmpty() || it.bssid.isNotEmpty() } ?: return null
+        val beacon = runCatching { wifi.scanResults.orEmpty().firstOrNull { it.BSSID.equals(point.bssid, ignoreCase = true) }?.let { BeaconParser.parse(elementsOf(it)) } }.getOrNull()
+        return WifiPoint(point.ssid, point.bssid, name = beacon?.wpsDevice.orEmpty(), maker = beacon?.wpsManufacturer.orEmpty(), model = beacon?.wpsModel.orEmpty())
     }
 
     /** Networks that this phone makes for others: its hotspot and its tethering. */

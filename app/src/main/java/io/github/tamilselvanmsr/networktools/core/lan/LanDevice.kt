@@ -1,12 +1,14 @@
 package io.github.tamilselvanmsr.networktools.core.lan
 
+import io.github.tamilselvanmsr.networktools.core.net.AirPlay
+import io.github.tamilselvanmsr.networktools.core.net.AppleModels
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.core.net.MdnsService
 import io.github.tamilselvanmsr.networktools.core.net.NetBios
 import io.github.tamilselvanmsr.networktools.core.net.Smb
 import io.github.tamilselvanmsr.networktools.core.net.SmartDevice
-import io.github.tamilselvanmsr.networktools.core.net.SmartKind
 import io.github.tamilselvanmsr.networktools.core.net.Snmp
+import io.github.tamilselvanmsr.networktools.core.net.Ubiquiti
 import io.github.tamilselvanmsr.networktools.core.net.UpnpDevice
 import io.github.tamilselvanmsr.networktools.core.net.WsDiscovery
 import io.github.tamilselvanmsr.networktools.core.scan.PortCatalog
@@ -53,6 +55,9 @@ data class DeviceService(
     val remembered: Boolean = false,
 )
 
+/** What somebody has put right by hand. It wins over everything that the app finds out. */
+data class Correction(val name: String = "", /** Null leaves it to the app. */ val kind: DeviceKind? = null)
+
 /** What earlier scans learnt about a device, for when it is offline or a quick look finds less. */
 data class Remembered(
     val name: String = "",
@@ -62,6 +67,16 @@ data class Remembered(
     val kind: DeviceKind = DeviceKind.UNKNOWN,
     val os: String = "",
     val services: List<DeviceService> = emptyList(),
+    /** How sure the app was of the kind, in the weights of [Clue]. */
+    val strength: Int = 0,
+    /** The more exact word for the kind, such as "Mac". */
+    val type: String = "",
+    val isGuess: Boolean = false,
+    val clues: List<String> = emptyList(),
+    /** Whose connection a router serves. */
+    val provider: String = "",
+    val attached: List<Attachment> = emptyList(),
+    val correction: Correction? = null,
 )
 
 data class LanDevice(
@@ -93,19 +108,59 @@ data class LanDevice(
     val snmp: Snmp.SystemInfo? = null,
     val wsd: WsDiscovery.Reply? = null,
     val smart: SmartDevice? = null,
+    val airplay: AirPlay.Info? = null,
+    val ubiquiti: Ubiquiti.Reply? = null,
+    /** The ports with which it powers others, if it is a switch that tells. */
+    val powered: List<Snmp.PoweredPort> = emptyList(),
+    /** What the Wi-Fi in use says about its box, if this is the box. */
+    val wifi: WifiPoint? = null,
+    /** The name of the Wi-Fi in use. Only the router has it. */
+    val ssid: String = "",
+    /** What hangs on this router. Null if nobody has looked. */
+    val attached: List<Attachment>? = null,
+    /** Whether a scan has asked it everything, and not just whether it is there. */
+    val isScanned: Boolean = false,
     /** The phone or tablet that a model code in one of its names stands for. */
     val product: Product? = null,
     val remembered: Remembered? = null,
     val kind: DeviceKind = DeviceKind.UNKNOWN,
     val os: String = "",
+    /** How sure the app is of the kind, in the weights of [Clue]. */
+    val strength: Int = 0,
+    /** The more exact word for the kind, such as "Mac". Empty if there is none. */
+    val type: String = "",
+    /** Whether [type], or the kind without it, is no more than likely. */
+    val isGuess: Boolean = false,
+    /** What speaks for the kind, in sentences. The best comes first. */
+    val clues: List<String> = emptyList(),
 ) {
+    val correction: Correction? get() = remembered?.correction
+
+    /** The kind as exactly as the evidence allows: "MacBook Air", "Probably phone or tablet". */
+    val typeLabel: String get() = type.ifEmpty { kind.label }.let { if (isGuess && kind != DeviceKind.UNKNOWN) "Probably ${if (it in brands || it.drop(1).any(Char::isUpperCase)) it else it.replaceFirstChar(Char::lowercase)}" else it }
+
+    /** Whether it belongs to the network itself, so that its maker says more about it than its name. */
+    private val isRouting: Boolean get() = isGateway || kind == DeviceKind.ROUTER || kind == DeviceKind.ACCESS_POINT
+
+    /** Whose router it is. Empty for everything else. */
+    val router: RouterIdentity by lazy(LazyThreadSafetyMode.PUBLICATION) { if (isRouting) RouterBrands.identify(this) else RouterIdentity() }
+
+    /** What hangs on this router, as of now or of the last scan. */
+    val attachments: List<Attachment> get() = attached ?: remembered?.attached.orEmpty()
+
+    /** What it announces about itself, without the printers that it only shares. */
+    private val own: List<MdnsService> by lazy(LazyThreadSafetyMode.PUBLICATION) { services - PrintQueues.shared(services) }
+
+    /** Apple's code for it, such as "Mac16,12", or "". */
+    val appleModel: String get() = (listOf(airplay?.model.orEmpty()) + own.flatMap { service -> listOf("model", "rpMd", "am").mapNotNull { service.txt[it] } }).firstOrNull { AppleModels.family(it) != null }.orEmpty()
+
     val hasPrivateMac: Boolean get() = mac != null && vendor == null && Mac.isRandomized(mac)
 
     /** Who made it, from what the device says. Falls back to the MAC address, which can name the chip maker instead. */
     val manufacturer: String
         get() = listOf(
-            apiMaker, product?.brand.orEmpty(), smart?.brand.orEmpty(), upnp.firstOrNull { it.manufacturer.isNotBlank() }?.manufacturer.orEmpty(),
-            if (services.any { it.typeName in appleTypes || it.txt["model"].orEmpty().contains(appleModel) }) "Apple" else "",
+            apiMaker, router.maker, product?.brand.orEmpty(), smart?.brand.orEmpty(), airplay?.manufacturer.orEmpty(), if (ubiquiti != null) "Ubiquiti" else "", upnp.firstOrNull { it.manufacturer.isNotBlank() }?.manufacturer.orEmpty(),
+            if (appleModel.isNotEmpty() || own.any { it.typeName in appleTypes } || type in appleKinds) "Apple" else "",
             txt("manufacturer", "mf", "usb_MFG", "vendor"), remembered?.manufacturer.orEmpty(), vendor.orEmpty(),
         ).firstOrNull { it.isNotBlank() }.orEmpty()
 
@@ -114,51 +169,71 @@ data class LanDevice(
             product?.let { "${it.name} (${it.code})" }.orEmpty(),
             apiModel,
             smart?.model.orEmpty(),
+            appleModel.let { code -> AppleModels.nameOf(code)?.let { "$it ($code)" } }.orEmpty(),
+            airplay?.model.orEmpty(),
+            ubiquiti?.model.orEmpty(),
             upnp.firstOrNull { it.model.isNotBlank() }?.model.orEmpty(),
             txt("md", "model", "ty", "am", "rpMd", "modelid", "usb_MDL"),
             wsd?.hardware.orEmpty(),
+            wifi?.model.orEmpty(),
             remembered?.model.orEmpty(),
         ).firstOrNull { it.isNotBlank() }.orEmpty()
 
-    private fun txt(vararg keys: String): String = keys.firstNotNullOfOrNull { key -> services.firstNotNullOfOrNull { it.txt[key]?.takeIf(String::isNotBlank) } }.orEmpty()
+    private fun txt(vararg keys: String): String = keys.firstNotNullOfOrNull { key -> own.firstNotNullOfOrNull { it.txt[key]?.takeIf(String::isNotBlank) } }.orEmpty()
 
     /** Every name the device goes by, the most human first. */
     val names: List<String>
         get() = (
-            listOf(apiName, smart?.name.orEmpty()) +
-                services.mapNotNull { it.txt["fn"] } +
+            listOf(apiName, smart?.name.orEmpty(), airplay?.name.orEmpty(), ubiquiti?.name.orEmpty()) +
+                own.mapNotNull { it.txt["fn"] } +
                 QuickShare.nameOf(services) +
                 upnp.map { it.friendlyName }.filterNot { it.contains(ip) } +
-                services.filter { service -> friendlyTypes.any { service.type.startsWith(it) } }.map { it.label.substringAfter('@') } +
-                services.filter { it.typeName !in machineTypes }.map { it.label.substringAfter('@') } +
+                own.filter { service -> friendlyTypes.any { service.type.startsWith(it) } }.map { it.label.substringAfter('@') } +
+                own.filter { it.typeName !in machineTypes }.map { it.label.substringAfter('@') } +
                 listOf(mdnsName, netbios?.name.orEmpty(), smb?.computer.orEmpty(), snmp?.name.orEmpty(), if (role.isEmpty()) dnsName.substringBefore('.') else dnsName, wsd?.name.orEmpty())
             ).map { it.trim() }.filter { it.isNotEmpty() && !looksGenerated(it) && !it.equals("_gateway", ignoreCase = true) }.distinctBy { it.lowercase() }
 
     /** Its own name, or what it is sold as when its name is only a code. Null when it has told nobody. */
     val givenName: String?
         get() {
-            val own = names.firstOrNull { !isGeneric(it) }
+            val own = names.firstOrNull { !isGeneric(it) && !isOnlyAWord(it) }
             if (product != null && (own == null || own.contains(product.code, ignoreCase = true))) return product.name
-            return own ?: remembered?.name?.takeIf { it.isNotEmpty() }
+            return own ?: remembered?.name?.takeIf { it.isNotEmpty() && !isOnlyAWord(it) }
         }
 
+    /** Routers go by names such as "Unit" or "Airtel-CPE-0001", or by that of their model. Those say less than whose they are. */
+    private fun isOnlyAWord(name: String): Boolean = isRouting && (RouterBrands.isNoName(name) || upnp.any { it.friendlyName.trim() == name && (RouterBrands.makerIn(name) != null || it.model.isNotEmpty() && name.contains(it.model, ignoreCase = true)) })
+
     /** The best title for it. */
-    val name: String get() = givenName ?: fallbackName
+    val name: String get() = correction?.name?.ifEmpty { null } ?: givenName ?: fallbackName
 
     private val fallbackName: String
         get() = when {
             smart != null -> smart.label
+            isGateway && router.provider.isNotEmpty() -> "${router.provider} router"
+            appleModel.isNotEmpty() -> AppleModels.nameOf(appleModel).orEmpty()
             model.isNotEmpty() -> if (manufacturer.isEmpty() || model.contains(manufacturer.substringBefore(' '), ignoreCase = true)) model else "$manufacturer $model"
             role.isNotEmpty() && role != ScanPlan.BEHIND_VPN -> role
-            isGateway -> if (vendor != null) "$shortVendor router" else "Router"
+            isGateway -> if (router.maker.isNotEmpty()) "${router.maker} router" else "Router"
+            kind == DeviceKind.ACCESS_POINT && router.maker.isNotEmpty() -> "${router.maker} access point"
+            kind == DeviceKind.PHONE && type == Evidence.TABLET -> if (vendor != null) "$shortVendor tablet" else "Tablet"
             kind == DeviceKind.PHONE && os.startsWith("Android") -> if (vendor != null) "$shortVendor phone" else "Android phone"
-            kind == DeviceKind.PHONE && os.startsWith("iOS") -> "iPhone or iPad"
+            type.isNotEmpty() && !isGuess -> type
             vendor != null -> "$shortVendor device"
-            else -> pageTitle ?: names.firstOrNull() ?: if (kind != DeviceKind.UNKNOWN) kind.label else "Unnamed device"
+            else -> pageTitle ?: names.firstOrNull() ?: if (kind != DeviceKind.UNKNOWN) typeLabel else "Unnamed device"
         }
 
     /** "Xiaomi" for "Xiaomi Communications". */
-    private val shortVendor: String get() = vendor.orEmpty().replace(corporate, "").ifEmpty { vendor.orEmpty() }
+    private val shortVendor: String get() = RouterBrands.short(vendor.orEmpty())
+
+    /** One line to go under the title: who made a router, or else what the device is and what else it is called. */
+    val subtitle: String
+        get() {
+            fun isNews(text: String) = text.isNotEmpty() && !name.contains(text, ignoreCase = true) && !text.contains(name, ignoreCase = true)
+            if (isGateway) return listOf(router.maker.takeUnless { model.contains(it, ignoreCase = true) }.orEmpty(), model.takeIf(::isNews).orEmpty()).filter { it.isNotEmpty() && !name.contains(it, ignoreCase = true) }.joinToString(" ")
+            val what = typeLabel.takeIf { kind != DeviceKind.UNKNOWN && isNews(type.ifEmpty { kind.label }) }.orEmpty()
+            return listOf(what, listOf(router.maker.takeIf(::isNews).orEmpty(), aliases.firstOrNull().orEmpty(), model.takeIf(::isNews).orEmpty()).firstOrNull { it.isNotEmpty() }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" · ")
+        }
 
     private val pageTitle: String?
         get() = ports.firstNotNullOfOrNull { result -> result.service?.takeIf { it.name.startsWith("http") && !it.detail.startsWith("→") }?.detail?.takeIf(String::isNotBlank) }
@@ -193,14 +268,18 @@ data class LanDevice(
     private fun linkTo(port: Int, protocol: Protocol, name: String, detected: Boolean): ServiceLink? = ServiceLinks.of(ip, port, name, protocol, detected)
 
     /** What is worth keeping for the next time. [checked] are the ports this scan looked at, so what it did not find there is gone. */
-    fun remember(checked: Set<Int> = emptySet()): Remembered = Remembered(
+    fun remember(checked: Set<Int> = emptySet()): Remembered = if (correction?.kind != null) DeviceClassifier.classify(copy(remembered = remembered?.copy(correction = null))).remember(checked).copy(correction = correction) else Remembered(
         givenName.orEmpty(), aliases, manufacturer.takeIf { it != vendor }.orEmpty(), model, kind, os.takeUnless { it.startsWith("Probably") }.orEmpty(),
         offers.filterNot { it.remembered && it.port in checked }.map { DeviceService(it.port, it.protocol, it.name, it.title, it.software) },
+        strength, type, isGuess, clues, router.provider, attachments, correction,
     )
+
+    /** After a scan: what was open earlier and is not any more says nothing about the device now. */
+    fun scanned(checked: Set<Int>): LanDevice = DeviceClassifier.classify(copy(isScanned = true, remembered = remembered?.let { old -> old.copy(services = old.services.filterNot { it.port in checked && ports.none { port -> port.port == it.port } }) }))
 
     /** Every text in which a model code might turn up. */
     fun identityTexts(): List<String> = listOf(apiName, apiModel, dnsName.substringBefore('.'), mdnsName, netbios?.name.orEmpty(), wsd?.hardware.orEmpty()) +
-        services.flatMap { service -> listOf(service.label) + service.txt.values.filter { it.length < 80 } } +
+        own.flatMap { service -> listOf(service.label) + service.txt.values.filter { it.length < 80 } } +
         upnp.flatMap { listOf(it.model, it.friendlyName, it.server) } + ports.mapNotNull { it.service }.flatMap { listOf(it.product, it.detail) }
 
     companion object {
@@ -209,11 +288,11 @@ data class LanDevice(
         /** Their instance names are codes for programs, not names for people. */
         private val machineTypes = setOf("FC9F5ED42C8A", "adb", "adb-tls-connect", "adb-tls-pairing", "googlecast", "googlezone", "googlerpc", "matter", "matterc", "matterd", "meshcop", "sleep-proxy", "apple-mobdev2", "remotepairing", "rdlink", "trel", "ewelink", "tuya", "miio", "amzn-wplay", "amzn-alexa")
         private val appleTypes = setOf("companion-link", "apple-mobdev2", "remotepairing", "touch-able", "rdlink", "homekit")
-        private val appleModel = Regex("^(Mac|iMac|iPhone|iPad|AppleTV|AudioAccessory|Watch|RealityDevice)")
+        /** Words that keep their capital letter within a sentence. */
+        private val brands = setOf(Evidence.MAC)
+        private val appleKinds = setOf(Evidence.MAC, Evidence.APPLE_PHONE, "iPhone", "iPad", "Apple TV", "HomePod", "MacBook", "MacBook Air", "MacBook Pro", "iMac", "Mac mini", "Mac Studio", "Mac Pro")
         private val generated = Regex("""[0-9a-fA-F]{12,}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-|^(ip-)?\d+([-.]\d+){3}|^[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}$""")
         private val generic = Regex("""^(android|android[-_ ][0-9a-z]{6,}|android\.local|localhost|unknown|null|none|default|linux|esp[-_]?[0-9a-f]{4,6}|wlan\d|lwip\d?|espressif|device)(\.local|\.lan)?$""", RegexOption.IGNORE_CASE)
-
-        private val corporate = Regex(""",? \(?(Communications?|Technolog(y|ies)|Electronics?|Solutions|Systems|Networks?|Networking|Mobile|Mobility|Telecom(munications?)?|International|Precision|Semiconductors?|Microelectronics|Industr(y|ies|ial)|Group|Holdings?|India|China|Shenzhen|Trading|Digital|Devices|Information|Intelligent)\b.*$""", RegexOption.IGNORE_CASE)
 
         private fun looksGenerated(name: String) = generated.containsMatchIn(name)
 
@@ -244,111 +323,32 @@ object QuickShare {
     private fun info(service: MdnsService): ByteArray? = service.txt["n"]?.let { text -> runCatching { Base64.getUrlDecoder().decode(text.trimEnd('=')) }.getOrNull() }?.takeIf { it.isNotEmpty() }
 }
 
-/** Guesses what a device is from everything it has said about itself, weighing the clearest evidence most. */
+/** Decides what a device is by weighing the [Evidence]. */
 object DeviceClassifier {
-    fun classify(device: LanDevice): LanDevice = device.copy(kind = kind(device)).let { it.copy(os = os(it)) }
-
-    private fun kind(device: LanDevice): DeviceKind {
-        val scores = HashMap<DeviceKind, Int>()
-        fun vote(kind: DeviceKind, weight: Int) {
-            scores[kind] = (scores[kind] ?: 0) + weight
+    /** What a person says counts. After that, what an earlier look has learnt from strong evidence stands until something convincing speaks against it. */
+    fun classify(device: LanDevice): LanDevice {
+        val clues = Evidence.of(device)
+        val (best, strength) = clues.groupBy { it.kind }.mapValues { (_, all) -> all.sumOf { it.weight } }.maxByOrNull { it.value }?.takeIf { it.value >= FAINTEST }?.toPair() ?: (DeviceKind.UNKNOWN to 0)
+        val known = device.remembered?.takeIf { it.kind != DeviceKind.UNKNOWN }
+        val isKnownBetter = known != null && (strength == 0 || known.strength > strength && (known.kind == best || strength < Evidence.CONVINCING))
+        val found = if (known != null && isKnownBetter) {
+            device.copy(kind = known.kind, strength = known.strength, type = known.type, isGuess = known.isGuess, clues = known.clues)
+        } else {
+            val reasons = clues.filter { it.kind == best }.sortedByDescending { it.weight }
+            // A model or a name is more exact than what the open ports suggest, even if those weigh more.
+            val type = reasons.filter { it.type.isNotEmpty() }.groupBy { it.type }.maxWithOrNull(compareBy({ (_, all) -> all.any { it.isExact } }, { (_, all) -> all.sumOf { it.weight } }))
+            device.copy(kind = best, strength = strength, type = type?.key.orEmpty(), isGuess = isGuess(best, strength, type?.key.orEmpty(), type?.value?.sumOf { it.weight } ?: 0), clues = reasons.map { it.text }.distinct())
         }
-
-        if (device.isGateway || device.role == ScanPlan.ROUTER) vote(DeviceKind.ROUTER, 100)
-        if (device.role == ScanPlan.DNS) vote(DeviceKind.SERVER, 60)
-        device.product?.let { product -> vote(if (television.containsMatchIn(product.name)) DeviceKind.TV else DeviceKind.PHONE, 60) }
-        QuickShare.kindOf(device.services)?.let { vote(it, 45) }
-        device.smart?.let {
-            vote(when (it.kind) {
-                SmartKind.LIGHT -> DeviceKind.LIGHT
-                SmartKind.PLUG -> DeviceKind.PLUG
-                SmartKind.OTHER -> DeviceKind.SMART_HOME
-            }, 120)
-        }
-        val types = device.services.map { it.type }
-        fun offers(vararg names: String) = names.any { name -> types.any { it.startsWith("$name.") } }
-        if (offers("_ipp", "_ipps", "_printer", "_pdl-datastream", "_scanner", "_uscan")) vote(DeviceKind.PRINTER, 60)
-        if (offers("_androidtvremote2", "_viziocast", "_philipstv_rpc")) vote(DeviceKind.TV, 50)
-        if (offers("_googlecast")) vote(DeviceKind.STREAMER, 35)
-        if (offers("_sonos", "_spotify-connect")) vote(DeviceKind.SPEAKER, 35)
-        if (offers("_apple-mobdev2")) vote(DeviceKind.PHONE, 50)
-        if (offers("_companion-link")) vote(DeviceKind.PHONE, 5)
-        if (offers("_hap", "_hue", "_esphomelib", "_shelly", "_miio", "_matter", "_matterc", "_meshcop", "_wled", "_tuya", "_ewelink", "_home-assistant")) vote(DeviceKind.SMART_HOME, 45)
-        if (offers("_axis-video", "_rtsp")) vote(DeviceKind.CAMERA, 45)
-        if (offers("_workstation", "_rfb", "_sftp-ssh")) vote(DeviceKind.COMPUTER, 20)
-        if (offers("_afpovertcp", "_nfs", "_plexmediasvr")) vote(DeviceKind.STORAGE, 20)
-        if (offers("_adb", "_adb-tls-connect")) vote(DeviceKind.PHONE, 20)
-
-        val open = device.ports.map { it.port }.toSet()
-        if (9100 in open || 515 in open) vote(DeviceKind.PRINTER, 40)
-        if (631 in open) vote(DeviceKind.PRINTER, 15)
-        if (62078 in open) vote(DeviceKind.PHONE, 60)
-        if (554 in open || 34567 in open || 37777 in open) vote(DeviceKind.CAMERA, 30)
-        if (8009 in open) vote(DeviceKind.STREAMER, 25)
-        if (6466 in open || 8001 in open && 8002 in open || 9197 in open) vote(DeviceKind.TV, 45)
-        if (8060 in open) vote(DeviceKind.STREAMER, 40)
-        if (1400 in open) vote(DeviceKind.SPEAKER, 50)
-        if (3389 in open || 135 in open || 5357 in open || 7680 in open) vote(DeviceKind.COMPUTER, 30)
-        if (445 in open) vote(DeviceKind.COMPUTER, 10)
-        if (6668 in open || 9999 in open || 55443 in open || 6053 in open || 8123 in open) vote(DeviceKind.SMART_HOME, 40)
-        if (5060 in open) vote(DeviceKind.PHONE_VOIP, 25)
-        if (8291 in open || 7547 in open || 53 in open) vote(DeviceKind.ROUTER, 20)
-        if (3306 in open || 5432 in open || 6379 in open || 8006 in open) vote(DeviceKind.SERVER, 25)
-        if (22 in open) vote(DeviceKind.SERVER, 10)
-        if (5000 in open && 5001 in open || 32400 in open) vote(DeviceKind.STORAGE, 25)
-        if (10001 in open) vote(DeviceKind.ACCESS_POINT, 15)
-
-        device.wsd?.let {
-            if (it.isCamera) vote(DeviceKind.CAMERA, 60)
-            if (it.isPrinter) vote(DeviceKind.PRINTER, 50)
-            if (it.isComputer) vote(DeviceKind.COMPUTER, 40)
-        }
-        for (upnp in device.upnp) {
-            when (upnp.deviceType) {
-                "InternetGatewayDevice", "WANDevice" -> vote(DeviceKind.ROUTER, 45)
-                "WLANAccessPointDevice" -> vote(DeviceKind.ACCESS_POINT, 50)
-                "MediaRenderer" -> vote(DeviceKind.TV, 20)
-                "MediaServer" -> vote(DeviceKind.STORAGE, 12)
-                "Printer" -> vote(DeviceKind.PRINTER, 50)
-                "ZonePlayer" -> vote(DeviceKind.SPEAKER, 60)
-                "dial" -> vote(DeviceKind.STREAMER, 25)
-            }
-        }
-
-        val words = buildString {
-            append(device.names.joinToString(" ")).append(' ').append(device.model).append(' ').append(device.vendor.orEmpty()).append(' ')
-            append(device.snmp?.description.orEmpty()).append(' ').append(device.dnsName).append(' ').append(device.mdnsName).append(' ')
-            device.upnp.forEach { append(it.manufacturer).append(' ').append(it.modelDescription).append(' ').append(it.friendlyName).append(' ') }
-            device.ports.forEach { result -> result.service?.let { append(it.product).append(' ').append(it.detail).append(' ') } }
-        }.lowercase()
-        for ((pattern, kind, weight) in wordRules) if (pattern.containsMatchIn(words)) vote(kind, weight)
-        if (device.hasPrivateMac && open.isEmpty()) vote(DeviceKind.PHONE, 12)
-        if (device.isSelf) vote(DeviceKind.PHONE, 200)
-
-        val best = scores.maxByOrNull { it.value }?.takeIf { it.value >= 10 }?.key
-        return best ?: device.remembered?.kind ?: DeviceKind.UNKNOWN
+        val wanted = device.correction?.kind
+        val settled = if (wanted == null || wanted == found.kind) found.copy(isGuess = found.isGuess && wanted == null) else found.copy(kind = wanted, type = "", isGuess = false, clues = listOf("You said so"))
+        return settled.copy(os = os(settled))
     }
 
-    private val television = Regex("""\b(tv|bravia|set.?top|stb|android tv|google tv)\b""", RegexOption.IGNORE_CASE)
+    private fun isGuess(kind: DeviceKind, strength: Int, type: String, typeWeight: Int): Boolean = kind != DeviceKind.UNKNOWN && if (type.isEmpty()) strength < LIKELY else typeWeight < LIKELY_TYPE
 
-    private val wordRules = listOf(
-        Triple(Regex("""iphone|ipad|\bpixel\b|galaxy|oneplus|redmi|\bpoco\b|\bvivo\b|\boppo\b|realme|\bandroid(?!.?tv)|motorola|\bhonor\b"""), DeviceKind.PHONE, 35),
-        Triple(Regex("""macbook|imac|\bmac ?mini|desktop|laptop|thinkpad|\blenovo\b|\bdell\b|windows|asustek|micro-star|gigabyte|\bintel\b|\bliteon\b|azurewave|workstation"""), DeviceKind.COMPUTER, 20),
-        Triple(Regex("""printer|laserjet|officejet|deskjet|envy|\bepson|\bcanon\b|brother|kyocera|lexmark|xerox|ricoh"""), DeviceKind.PRINTER, 35),
-        Triple(Regex("""android ?tv|google ?tv|bravia|\bsmart ?tv|\b\[tv]|webos|tizen|\bvizio\b|hisense|\btcl\b|\bqled|\boled"""), DeviceKind.TV, 40),
-        Triple(Regex("""chromecast|\broku\b|fire ?tv|\baftt|apple ?tv|mi ?box|nvidia shield"""), DeviceKind.STREAMER, 45),
-        Triple(Regex("""sonos|\bbose\b|homepod|\becho\b|google home|nest (mini|audio)|soundbar|harman|denon|yamaha"""), DeviceKind.SPEAKER, 40),
-        Triple(Regex("""camera|hikvision|dahua|ezviz|\breolink|\bwyze|\barlo\b|\bring\b|ipcam|webcam|\bnvr\b|\bdvr\b|onvif|cp ?plus"""), DeviceKind.CAMERA, 40),
-        Triple(Regex("""playstation|\bps[45]\b|xbox|nintendo|sony interactive"""), DeviceKind.CONSOLE, 50),
-        Triple(Regex("""synology|\bqnap|diskstation|truenas|freenas|\bunraid|western digital|my ?cloud|netapp|\bnas\b"""), DeviceKind.STORAGE, 40),
-        Triple(Regex("""\brouter\b|mikrotik|openwrt|dd-wrt|\btp-link|netgear|d-link|zyxel|\bzte\b|gateway|\btenda\b|\blinksys|eero|fritz!?box|gpon|\bont\b|keenetic|arris|sagemcom|technicolor"""), DeviceKind.ROUTER, 15),
-        Triple(Regex("""ubiquiti|\bunifi|aruba|ruckus|cambium|access point|aironet|\bmeraki"""), DeviceKind.ACCESS_POINT, 25),
-        Triple(Regex("""smart ?(bulb|light|lamp)|\blifx|yeelight|philips lighting|signify|\bwiz\b"""), DeviceKind.LIGHT, 40),
-        Triple(Regex("""smart ?(plug|socket)"""), DeviceKind.PLUG, 40),
-        Triple(Regex("""espressif|tuya|shelly|sonoff|\bhue\b|xiaomi.*(home|light)|smart ?switch|\btasmota|wled|kasa|\btapo\b|thermostat|nest\b|ecobee|aqara|itead|home ?assistant"""), DeviceKind.SMART_HOME, 35),
-        Triple(Regex("""yealink|grandstream|polycom|snom|\bvoip|sip-t\d"""), DeviceKind.PHONE_VOIP, 45),
-        Triple(Regex("""proxmox|vmware|ubuntu|debian|centos|raspberry|supermicro|\besxi|\bserver\b"""), DeviceKind.SERVER, 15),
-    )
+    private const val FAINTEST = 10
+    private const val LIKELY = 30
+    private const val LIKELY_TYPE = 35
 
     /** Android's API levels, which debugging announcements give in place of a version. */
     private val androidVersions = mapOf(26 to "8.0", 27 to "8.1", 28 to "9", 29 to "10", 30 to "11", 31 to "12", 32 to "12L", 33 to "13", 34 to "14", 35 to "15", 36 to "16")
@@ -374,29 +374,29 @@ object DeviceClassifier {
         device.smb?.osVersion?.takeIf { it.isNotEmpty() }?.let { return Smb.osName(it) }
         for (service in device.services) {
             service.txt["api"]?.toIntOrNull()?.let { api -> androidVersions[api] }?.let { return "Android $it" }
-            val apple = service.txt["model"] ?: service.txt["rpMd"] ?: service.txt["am"]
-            val version = service.txt["osvers"].orEmpty()
-            when {
-                apple == null -> Unit
-                apple.startsWith("AppleTV") -> return "tvOS $version".trim()
-                apple.startsWith("AudioAccessory") -> return "HomePod software $version".trim()
-                apple.startsWith("Mac") || apple.startsWith("iMac") -> return "macOS $version".trim()
-                apple.startsWith("iPhone") -> return "iOS $version".trim()
-                apple.startsWith("iPad") -> return "iPadOS $version".trim()
-            }
         }
+        val apple = when (AppleModels.family(device.appleModel)) {
+            AppleModels.Family.TV -> "tvOS"
+            AppleModels.Family.SPEAKER -> "HomePod software"
+            AppleModels.Family.MAC -> "macOS"
+            AppleModels.Family.IPHONE -> "iOS"
+            AppleModels.Family.IPAD -> "iPadOS"
+            else -> null
+        }
+        if (apple != null) return "$apple ${device.services.firstNotNullOfOrNull { it.txt["osvers"] }.orEmpty()}".trim()
         val text = listOf(device.snmp?.description.orEmpty(), device.ports.joinToString(" ") { "${it.service?.product.orEmpty()} ${it.service?.detail.orEmpty()} ${it.service?.banner.orEmpty()}" }, device.upnp.joinToString(" ") { it.server }, device.model, device.names.joinToString(" ")).joinToString(" ")
         for ((pattern, name) in versioned) pattern.find(text)?.let { match -> return listOf(name, match.groupValues.getOrNull(1).orEmpty()).filter { it.isNotEmpty() }.joinToString(" ") }
         val types = device.services.map { it.typeName }
         return when {
             text.contains("iPhone") -> "iOS"
             text.contains("iPad") -> "iPadOS"
-            text.contains("MacBook") || text.contains("iMac") -> "macOS"
+            text.contains("MacBook") || text.contains("iMac") || device.type == Evidence.MAC && !device.isGuess -> "macOS"
+            device.type == "Apple TV" -> "tvOS"
             device.ports.any { it.port == 62078 } || "apple-mobdev2" in types -> "iOS or iPadOS"
             device.product != null || "androidtvremote2" in types || text.contains("Android", ignoreCase = true) -> "Android"
             "FC9F5ED42C8A" in types && device.kind != DeviceKind.COMPUTER -> "Android"
             text.contains("Chromecast") -> "Google Cast"
-            text.contains("Windows") || text.contains("Microsoft") || device.wsd?.isComputer == true -> "Windows"
+            text.contains("Windows") || text.contains("Microsoft") || device.wsd?.isComputer == true || device.type == Evidence.WINDOWS && !device.isGuess -> "Windows"
             else -> Regex("""Linux[ /]?([\d.]+)?""").find(text)?.value?.replace('/', ' ')?.trim() ?: device.remembered?.os?.takeIf { it.isNotEmpty() } ?: guess(device)
         }
     }

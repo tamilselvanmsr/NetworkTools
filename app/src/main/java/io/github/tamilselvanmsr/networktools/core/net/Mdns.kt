@@ -33,7 +33,7 @@ object Mdns {
 
     val commonTypes = listOf(
         "_http._tcp", "_https._tcp", "_workstation._tcp", "_device-info._tcp", "_smb._tcp", "_afpovertcp._tcp", "_nfs._tcp", "_ssh._tcp", "_sftp-ssh._tcp",
-        "_rfb._tcp", "_googlecast._tcp", "_airplay._tcp", "_raop._tcp", "_companion-link._tcp", "_apple-mobdev2._tcp", "_homekit._tcp", "_hap._tcp",
+        "_rfb._tcp", "_googlecast._tcp", "_airplay._tcp", "_raop._tcp", "_companion-link._tcp", "_apple-mobdev2._tcp", "_remotepairing._tcp", "_homekit._tcp", "_hap._tcp",
         "_ipp._tcp", "_ipps._tcp", "_printer._tcp", "_pdl-datastream._tcp", "_scanner._tcp", "_uscan._tcp", "_spotify-connect._tcp", "_sonos._tcp",
         "_androidtvremote2._tcp", "_amzn-wplay._tcp", "_amzn-alexa._tcp", "_hue._tcp", "_esphomelib._tcp", "_shelly._tcp", "_miio._udp", "_mqtt._tcp",
         "_matter._tcp", "_matterc._udp", "_meshcop._udp", "_home-assistant._tcp", "_plexmediasvr._tcp", "_rtsp._tcp", "_axis-video._tcp", "_nvstream._tcp",

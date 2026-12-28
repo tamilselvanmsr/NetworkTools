@@ -24,6 +24,12 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
+/** Everything an access point has announced. Empty before Android 11. */
+internal fun elementsOf(result: ScanResult): List<BeaconElement> = if (Build.VERSION.SDK_INT < 30) emptyList() else result.informationElements.orEmpty().filterNotNull().map { element ->
+    val buffer = element.bytes
+    BeaconElement(element.id, element.idExt, ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) })
+}
+
 data class WifiSnapshot(val networks: List<WifiNetwork>, val throttled: Boolean, val scans: Int, val refused: Int)
 
 class WifiSource(private val context: Context, private val vendors: suspend () -> OuiDatabase) {
@@ -99,14 +105,7 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
             ScanResult.CHANNEL_WIDTH_320MHZ -> 320
             else -> 20
         }
-        val elements = if (Build.VERSION.SDK_INT >= 30) {
-            result.informationElements.orEmpty().filterNotNull().map { element ->
-                val buffer = element.bytes
-                BeaconElement(element.id, element.idExt, ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) })
-            }
-        } else {
-            emptyList()
-        }
+        val elements = elementsOf(result)
         val details = if (Build.VERSION.SDK_INT >= 30) BeaconParser.parse(elements) else BeaconDetails(wpsEnabled = result.capabilities.contains("WPS"))
         val center = if (width > 20 && result.centerFreq0 > 0) (if (result.channelWidth == ScanResult.CHANNEL_WIDTH_160MHZ && result.centerFreq1 > 0) result.centerFreq1 else result.centerFreq0) else result.frequency
         return WifiNetwork(
