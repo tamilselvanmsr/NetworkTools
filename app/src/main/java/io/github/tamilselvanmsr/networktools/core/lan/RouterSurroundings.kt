@@ -54,7 +54,9 @@ object RouterSurroundings {
     /** Tells the router and the box of the Wi-Fi what they are to each other. Leaves everybody else as they are. */
     fun arrange(devices: List<LanDevice>, wifi: WifiPoint?): List<LanDevice> {
         val gateway = devices.firstOrNull { it.isGateway }
-        val point = wifi?.takeIf { it.bssid.isNotEmpty() }
+        // Many boxes only carry the name of their chip there, or a row of digits.
+        fun useful(text: String) = text.takeUnless(RouterBrands::isJunk).orEmpty()
+        val point = wifi?.takeIf { it.bssid.isNotEmpty() }?.let { it.copy(name = useful(it.name), maker = useful(it.maker), model = useful(it.model)) }
         val others = devices.filter { !it.isGateway && !it.isSelf }
         fun kin(device: LanDevice) = if (point == null) Kinship.UNKNOWN else kinship(device.mac, device.vendor, point.bssid, point.vendor)
         val own = gateway?.let(::kin) ?: Kinship.UNKNOWN
@@ -89,8 +91,7 @@ object RouterSurroundings {
                 router.router.provider == "Airtel" && areTwoMakers -> CablePower.LIKELY
                 else -> CablePower.NONE
             }
-            val model = it.model.takeUnless(RouterBrands::isJunk).orEmpty()
-            val name = box?.name ?: listOf(maker.takeUnless { model.contains(it, ignoreCase = true) }.orEmpty(), model.ifEmpty { "Wi-Fi point" }).filter(String::isNotEmpty).joinToString(" ")
+            val name = box?.name ?: listOf(maker.takeUnless { word -> it.model.contains(word, ignoreCase = true) }.orEmpty(), it.model.ifEmpty { "Wi-Fi point" }).filter(String::isNotEmpty).joinToString(" ")
             val why = if (areTwoMakers) "The Wi-Fi comes from this box by $maker, while the router is by $routerMaker." else "The Wi-Fi comes from this box, not from the router itself."
             Attachment(Attachment.What.WIFI, name, why + if (power == CablePower.LIKELY && box?.ubiquiti == null) " With Airtel AirFiber, one cable carries the data and the power between the box outside and the one inside." else "", box?.ip.orEmpty(), it.bssid, power)
         }

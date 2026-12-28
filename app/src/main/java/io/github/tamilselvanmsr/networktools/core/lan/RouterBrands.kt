@@ -69,7 +69,7 @@ object RouterBrands {
     fun isNoName(name: String): Boolean = (providers + makers).fold(name) { left, brand -> brand.without(left) }.split(Regex("[^\\p{L}]+")).none { it.length > 1 && !placeholder.matches(it) }
 
     /** WPS names that come from the maker of the chip, or from nobody. */
-    fun isJunk(text: String): Boolean = text.length < 2 || Regex("^(?:ralink.*|realtek.*|rtl.*|broadcom.*|mediatek.*|atheros.*|qualcomm.*|wps.*|manufacturer|model|n/?a|[0-9.: -]+|wireless ap|wap)$", RegexOption.IGNORE_CASE).matches(text) || isNoName(text) && makerIn(text) == null
+    fun isJunk(text: String): Boolean = text.length < 2 || Regex("^(?:ralink.*|realtek.*|rtl.*|broadcom.*|mediatek.*|atheros.*|qualcomm.*|wps.*|manufacturer|model|n/?a|[0-9.: -]+|wireless ap|wap)$", RegexOption.IGNORE_CASE).matches(text) || text.none(Char::isDigit) && isNoName(text) && makerIn(text) == null
 
     fun providerIn(text: String): String? = providers.firstOrNull { it.isIn(text) }?.name
     fun makerIn(text: String): String? = makers.firstOrNull { it.isIn(text) }?.name

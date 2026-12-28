@@ -101,7 +101,24 @@ The colours follow the phone's light or dark theme. The dark one is truly black,
 - **Phones, tablets and TVs** by their model code, looked up in Google Play's list: `RMX3853` becomes *realme GT 6T*. The
   names they announce are shown too.
 - **Smart bulbs and plugs** by their own protocols: WiZ, Kasa, Tapo, LIFX, Xiaomi, Yeelight, Govee, Tuya and Magic Home.
+- **Macs, iPhones, iPads and Apple TVs** by the model that they tell over AirPlay or Bonjour, by the ports that only they have open, and by
+  Apple's own version of screen sharing. A printer that a computer shares no longer turns the computer into a printer.
+- **Routers** by provider and maker: *Airtel router*, by Nokia. The app reads the certificate, the web page and its headers, UPnP, SNMP, the
+  signal and the name of the Wi-Fi, and the maker of the MAC address. A name that you gave the router comes first.
 - **Everything else** by what it announces (mDNS, UPnP, NetBIOS, SNMP), its open ports and the maker of its MAC address.
+
+Each clue has a weight, and what an earlier scan has learnt from strong ones is not lost in a quick look. A device's page lists them under
+**How the app knows**, and says *Probably* where it is a guess. **Correct** there sets the name and the type by hand. That always wins.
+
+The router's page shows what is **connected to the router**, if there is anything to show:
+
+- the box that the Wi-Fi comes from, if that is not the router itself. The app compares their MAC addresses, for which it needs the location
+  permission and the first of the two builds.
+- access points by Ubiquiti, which answer a question of their own.
+- the ports of managed switches that deliver power, if the switch answers to SNMP with the community `public`. *Aggressive* asks for this.
+
+Power over the network cable (PoE) cannot be seen over Wi-Fi. Only such a switch knows for certain. Elsewhere the app says *Probably*, and only
+for access points that are sold with no other supply and for an Airtel connection whose router and Wi-Fi box have two makers.
 
 The app remembers the devices of each network on the phone, so it can say when each was first and last seen.
 
@@ -257,7 +274,8 @@ whole and compared there. A capture leaves the app only when you share or save i
 - The messages between the phone and a tower are out of reach for apps. Reading them takes root and a chipset that has a
   diagnostic port. What Android tells about cells and connections is all there.
 - A 5G cell ID does not say how it is divided. The app assumes a 24-bit gNodeB number, the most common choice.
-- Phones and laptops often use a random MAC address, which names no maker.
+- Phones and laptops often use a random MAC address, which names no maker. Their open ports and names still tell some of them apart. One that
+  keeps everything closed is *Probably phone or tablet*.
 - Since version 11, Android tells no app the phone's own MAC address. You can copy it from the Wi-Fi settings once per
   network, and the app remembers it.
 - Infrared is a one-way street: no device answers, so the app cannot tell whether a command has arrived, and it cannot search for

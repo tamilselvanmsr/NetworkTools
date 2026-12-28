@@ -81,6 +81,9 @@ class RecognitionTest {
     fun aMacTellsItsModel() {
         val air = look(LanDevice(ip, made, airplay = AirPlay.Info("Asha's Mac", "Mac16,12"), services = listOf(sharedQueue)))
         assertEquals(listOf("Asha's Mac", "MacBook Air", "MacBook Air 13 (M4, 2025) (Mac16,12)", "Apple", "macOS"), listOf(air.name, air.typeLabel, air.model, air.manufacturer, air.os))
+        val nameless = look(LanDevice(ip, made, airplay = AirPlay.Info(model = "Mac16,12")))
+        val later = DeviceBook.parse(DeviceBook().record(listOf(nameless), 1).toJson()).devices.single().toDevice()
+        assertEquals("The same now and later", listOf("MacBook Air 13 (M4, 2025)", "MacBook Air 13 (M4, 2025)"), listOf(nameless.name, later.name))
         assertEquals("Mac", AppleModels.nameOf("Mac99,1"))
         assertEquals("MacBook Pro", AppleModels.nameOf("MacBookPro15,2"))
         for (fake in listOf("MacSamba", "MacPro7,1@ECOLOR=226,226,224", "Xserve", "")) assertNull(fake, AppleModels.family(fake))
@@ -246,6 +249,8 @@ class RecognitionTest {
         val other = RouterSurroundings.arrange(listOf(look(LanDevice("192.168.1.1", "2C:C1:F4:01:02:03", nokia, isGateway = true))), zyxel.copy(ssid = "Asha's home")).single()
         assertEquals("Without the provider, nothing is said about power", CablePower.NONE, other.attachments.single().power)
         assertTrue(RouterSurroundings.arrange(listOf(router), null).single().attachments.isEmpty())
+        val chip = RouterSurroundings.arrange(listOf(router), WifiPoint("Asha's home", "2E:C1:F4:01:02:05", "", "RalinkAPS", "Ralink Technology, Corp.", "RT2860")).single()
+        assertEquals("The maker of the chip did not make the router", "Airtel router" to "Nokia", chip.name to chip.router.maker)
     }
 
     @Test

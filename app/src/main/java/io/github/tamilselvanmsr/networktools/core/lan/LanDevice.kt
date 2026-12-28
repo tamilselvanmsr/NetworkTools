@@ -211,7 +211,7 @@ data class LanDevice(
         get() = when {
             smart != null -> smart.label
             isGateway && router.provider.isNotEmpty() -> "${router.provider} router"
-            appleModel.isNotEmpty() -> AppleModels.nameOf(appleModel).orEmpty()
+            type in appleKinds && !isGuess && model.startsWith(type) -> model.replace(appleCode, "")
             model.isNotEmpty() -> if (manufacturer.isEmpty() || model.contains(manufacturer.substringBefore(' '), ignoreCase = true)) model else "$manufacturer $model"
             role.isNotEmpty() && role != ScanPlan.BEHIND_VPN -> role
             isGateway -> if (router.maker.isNotEmpty()) "${router.maker} router" else "Router"
@@ -287,6 +287,7 @@ data class LanDevice(
 
         /** Their instance names are codes for programs, not names for people. */
         private val machineTypes = setOf("FC9F5ED42C8A", "adb", "adb-tls-connect", "adb-tls-pairing", "googlecast", "googlezone", "googlerpc", "matter", "matterc", "matterd", "meshcop", "sleep-proxy", "apple-mobdev2", "remotepairing", "rdlink", "trel", "ewelink", "tuya", "miio", "amzn-wplay", "amzn-alexa")
+        private val appleCode = Regex(""" \([A-Za-z]+\d+,\d+\)$""")
         private val appleTypes = setOf("companion-link", "apple-mobdev2", "remotepairing", "touch-able", "rdlink", "homekit")
         /** Words that keep their capital letter within a sentence. */
         private val brands = setOf(Evidence.MAC)
