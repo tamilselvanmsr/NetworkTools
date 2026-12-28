@@ -152,6 +152,10 @@ class ControlModel(application: Application) : ToolModel(application) {
     /** Why there was nothing to search on the network. */
     var note by mutableStateOf("")
         private set
+
+    /** Whether the phone was on a network with others when it last looked. */
+    var isOnNetwork by mutableStateOf(true)
+        private set
     var bluetooth by mutableStateOf(BluetoothState.NOT_ALLOWED)
         private set
     private var place: String? = null
@@ -225,7 +229,13 @@ class ControlModel(application: Application) : ToolModel(application) {
         }
         place = chosen
         val network = withContext(Dispatchers.IO) { services.network.lanTarget(chosen) }
-        note = if (network == null) "This phone is on no local network, so only Bluetooth was searched. TVs and lights are usually on the Wi-Fi." else if (network.target.isShared) "A mobile network has no devices of yours. Join your Wi-Fi to find TVs and lights." else ""
+        isOnNetwork = network != null && !network.target.isShared
+        note = when {
+            network == null && hub.bluetooth.state != BluetoothState.READY -> "This phone is on no local network, and it cannot look with Bluetooth either. Join your Wi-Fi to find TVs and lights, or turn on Bluetooth."
+            network == null -> "This phone is on no local network, so only Bluetooth was searched. TVs and lights are usually on the Wi-Fi."
+            network.target.isShared -> "A mobile network has no devices of yours. Join your Wi-Fi to find TVs and lights."
+            else -> ""
+        }
         if (network == null || network.target.isShared) return
         val own = network.target.selfIp
         val known = lan.online.map { it.device.ip }.filter { it in network && it != own }.mapNotNull(Ip::parseV4)
@@ -386,7 +396,7 @@ private fun ScanPanel(model: ControlModel, onNetwork: Int, onBluetooth: Int, isA
             }
         }
         Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Sense(Icons.Rounded.Wifi, "Wi-Fi", if (onNetwork > 0) "$onNetwork found" else if (model.running) "Searching" else "Ready", true, Modifier.weight(1f))
+            Sense(Icons.Rounded.Wifi, "Wi-Fi", if (!model.isOnNetwork) "Not joined" else if (onNetwork > 0) "$onNetwork found" else if (model.running) "Searching" else "Ready", model.isOnNetwork, Modifier.weight(1f))
             val bluetooth = when (model.bluetooth) {
                 BluetoothState.READY -> if (onBluetooth > 0) "$onBluetooth around" else if (model.running) "Searching" else "Ready"
                 BluetoothState.OFF -> "Turn on"

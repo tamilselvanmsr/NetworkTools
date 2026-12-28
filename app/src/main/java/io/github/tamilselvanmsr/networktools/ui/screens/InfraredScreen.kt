@@ -131,6 +131,10 @@ class InfraredModel(application: Application) : ToolModel(application) {
     var library by mutableStateOf(IrLibrary.Empty)
         private set
 
+    /** Whether the remotes on this phone have been read. */
+    var isReady by mutableStateOf(false)
+        private set
+
     /** How many remotes of the collection on the web are saved on this phone. */
     var fromWeb by mutableIntStateOf(0)
         private set
@@ -195,6 +199,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
         }
         fromWeb = stock.fromWeb
         checkedAt = stock.checkedAt
+        isReady = true
     }
 
     /** @param argument "for" a device that gets a remote, or "via" a hub that sends */
@@ -455,6 +460,11 @@ private val offered = listOf(GadgetKind.TV, GadgetKind.AIR, GadgetKind.FAN, Gadg
 
 private fun androidx.compose.foundation.lazy.LazyListScope.kinds(model: InfraredModel) {
     item(key = "what") { SectionTitle("What do you want to control?") }
+    // Tiles that appear one after the other would move away from under the finger.
+    if (!model.isReady) {
+        item(key = "reading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        return
+    }
     val known = offered.filter { kind -> kind == GadgetKind.AIR || model.library.entries.any { it.kind == kind } }
     items(known.chunked(2), key = { it.first().name }) { row ->
         Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -490,7 +500,7 @@ private fun WebRow(model: InfraredModel) {
                 if (model.news.isNotEmpty()) Text(model.news, style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = model::renew, enabled = !model.isLoading, shape = MaterialTheme.shapes.medium) {
                     if (model.isLoading) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                    Text(if (!model.isLoading) (if (isHere) "Check for new remotes" else "Get the collection") else if (model.loaded > 0) "${bytesText(model.loaded)} so far" else if (isHere) "Checking" else "Connecting")
+                    Text(if (!model.isLoading) (if (isHere) "Check for new remotes" else "Get the collection") else if (model.loaded > 0) "${bytesText(model.loaded)} of about ${bytesText(RemoteShelf.SIZE)}" else if (isHere) "Checking" else "Connecting")
                 }
             }
         }
