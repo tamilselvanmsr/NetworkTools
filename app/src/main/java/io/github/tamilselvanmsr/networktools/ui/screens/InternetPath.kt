@@ -55,7 +55,7 @@ fun internetPath(overview: OverviewModel, router: LanEntry?, open: Open, device:
     val radio = wifi?.let { link -> listOf(link.generation, if (link.frequency > 0) (if (link.frequency >= 5925) "6 GHz" else if (link.frequency >= 4900) "5 GHz" else "2.4 GHz") else "", if (link.downMbps > 0) "${link.downMbps} Mbps" else "").filter { it.isNotEmpty() }.joinToString(" · ") }.orEmpty()
     when (connection.kind) {
         LinkKind.WIFI, LinkKind.ETHERNET -> if (connection.gateway.isNotEmpty()) {
-            val maker = router?.device?.takeIf { it.vendor != null || it.model.isNotEmpty() || it.names.isNotEmpty() }?.name.orEmpty()
+            val maker = router?.device?.name?.takeIf { it != "Router" }.orEmpty()
             val title = wifi?.ssid?.takeIf { it.isNotEmpty() } ?: maker.ifEmpty { "Router" }
             nodes += PathNode(
                 Icons.Rounded.Router, title, connection.gateway, maker.takeIf { it != title }.orEmpty(), highlighted = device?.device?.isGateway == true, subnet = connection.subnet,

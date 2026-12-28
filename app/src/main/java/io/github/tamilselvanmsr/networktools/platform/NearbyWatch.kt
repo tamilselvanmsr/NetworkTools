@@ -202,7 +202,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
                 if (device == null) return@mapIndexed plain(ip, mac, network)
                 val title = appliance?.ways?.firstNotNullOfOrNull { way -> way.name.ifEmpty { null } } ?: device.name.takeIf { it != ip } ?: appliance?.title ?: device.vendor ?: ip
                 val kind = appliance?.kind?.takeIf { it != GadgetKind.OTHER } ?: device.kind.likeness
-                val what = listOf(device.kind.label.takeIf { device.kind != DeviceKind.UNKNOWN } ?: kind.label.takeIf { kind != GadgetKind.OTHER }.orEmpty(), device.vendor.orEmpty().takeIf { !title.contains(it, ignoreCase = true) }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" by ")
+                val what = listOf(device.typeLabel.takeIf { device.kind != DeviceKind.UNKNOWN } ?: kind.label.takeIf { kind != GadgetKind.OTHER }.orEmpty(), device.vendor.orEmpty().takeIf { !title.contains(it, ignoreCase = true) }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" by ")
                 Sighting(
                     macs[ip] ?: ip, title, kind,
                     listOfNotNull(what.ifEmpty { null }, ip, "On $network", mac?.let { "MAC address $it" }, appliance?.let { all -> "Can be controlled: ${all.ways.joinToString { it.way.label }}" }, device.ports.takeIf { it.isNotEmpty() }?.let { ports -> "Open ports: ${ports.take(8).joinToString { "${it.port}" }}" }),

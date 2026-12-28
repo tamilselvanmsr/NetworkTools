@@ -21,12 +21,16 @@ data class ServiceInfo(
     val detail: String = "",
     val banner: String = "",
     val tls: TlsInfo? = null,
+    /** What a page that asks for a login calls itself. */
+    val realm: String = "",
+    /** Other hosts that a web page refers to in its headers. They often belong to the maker or the provider. */
+    val hosts: List<String> = emptyList(),
 )
 
 /** Works out what is really listening on an open port, whatever its number suggests. */
 object ServiceDetector {
     private val tlsPorts = setOf(443, 465, 636, 853, 990, 992, 993, 995, 2083, 2087, 2376, 3001, 4433, 4443, 5001, 5061, 5223, 5671, 5986, 6443, 6467, 7443, 8002, 8006, 8009, 8443, 8729, 8834, 8883, 9443, 10250, 16993)
-    private val silentPorts = setOf(135, 139, 445, 515, 1433, 1883, 3389, 5432, 5555, 6379, 9100, 11211, 27017, 62078)
+    private val silentPorts = setOf(135, 139, 445, 515, 1433, 1883, 3283, 3389, 5432, 5555, 6379, 9100, 11211, 27017, 62078)
 
     fun detect(host: String, port: Int, timeoutMs: Int = 2500, binder: NetBinder = NetBinder.Default, hostHeader: String = host): ServiceInfo? {
         special(host, port, timeoutMs, binder)?.let { return it }
@@ -73,7 +77,16 @@ object ServiceDetector {
             else -> "http"
         }
         val detail = listOf(reply.title, realm, redirect).firstOrNull { it.isNotEmpty() }.orEmpty()
-        return ServiceInfo(name, product.replace('/', ' '), detail, "${reply.protocol} ${reply.status} ${reply.reason}".trim(), reply.tls)
+        return ServiceInfo(name, product.replace('/', ' '), detail, "${reply.protocol} ${reply.status} ${reply.reason}".trim(), reply.tls, realm, hostsIn(reply))
+    }
+
+    private val hostName = Regex("""(?:[a-z0-9_-]+\.)+[a-z]{2,}(?![a-z0-9.(-])""", RegexOption.IGNORE_CASE)
+
+    /** The host names in a page's security policy and in where it sends its visitors. */
+    internal fun hostsIn(reply: HttpReply): List<String> {
+        val target = reply.header("Location").orEmpty().let { if (it.contains("://")) it.substringAfter("://").substringBefore('/') else "" }
+        val policies = reply.headers.filter { it.first.startsWith("Content-Security-Policy", ignoreCase = true) }.map { it.second }
+        return (policies + target).flatMap { text -> hostName.findAll(text).map { it.value } }.distinctBy { it.lowercase() }.take(20)
     }
 
     private fun tlsOnly(host: String, port: Int, timeoutMs: Int, binder: NetBinder, hostHeader: String): ServiceInfo? = runCatching {

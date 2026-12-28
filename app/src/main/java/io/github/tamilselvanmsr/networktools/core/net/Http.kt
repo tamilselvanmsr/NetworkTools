@@ -16,7 +16,7 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
-data class HttpReply(val status: Int, val reason: String, val protocol: String, val headers: List<Pair<String, String>>, val body: String, val tls: TlsInfo?) {
+data class HttpReply(val status: Int, val reason: String, val protocol: String, val headers: List<Pair<String, String>>, val body: String, val tls: TlsInfo?, /** The body as it came. */ val bytes: ByteArray = ByteArray(0)) {
     fun header(name: String): String? = headers.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
 
     val title: String
@@ -154,6 +154,8 @@ object HttpProbe {
         method: String = "GET",
         headers: Map<String, String> = emptyMap(),
         content: ByteArray = ByteArray(0),
+        /** "RTSP/1.0" for AirPlay, which looks just the same. */
+        version: String = "HTTP/1.1",
     ): HttpReply {
         val raw = Socket()
         try {
@@ -166,14 +168,14 @@ object HttpProbe {
             val name = if (hostHeader.contains(':')) "[$hostHeader]" else hostHeader
             socket.getOutputStream().write(
                 buildString {
-                    append("$method $path HTTP/1.1\r\nHost: $name$suffix\r\nUser-Agent: Mozilla/5.0 (Android) NetworkTools\r\nAccept: */*\r\nConnection: close\r\n")
+                    append("$method $path $version\r\nHost: $name$suffix\r\nUser-Agent: Mozilla/5.0 (Android) NetworkTools\r\nAccept: */*\r\nConnection: close\r\n")
                     for ((key, value) in headers) append("$key: $value\r\n")
                     if (content.isNotEmpty()) append("Content-Length: ${content.size}\r\n")
                     append("\r\n")
                 }.toByteArray() + content,
             )
             socket.getOutputStream().flush()
-            return parse(readLimited(socket.getInputStream(), maxBytes), info)
+            return parse(readLimited(socket.getInputStream(), maxBytes), info, version.substringBefore('/'))
         } finally {
             raw.closeQuietly()
         }
@@ -204,9 +206,9 @@ object HttpProbe {
         return out.toByteArray()
     }
 
-    internal fun parse(bytes: ByteArray, tls: TlsInfo?): HttpReply {
+    internal fun parse(bytes: ByteArray, tls: TlsInfo?, protocol: String = "HTTP"): HttpReply {
         val text = String(bytes, Charsets.ISO_8859_1)
-        if (!text.startsWith("HTTP/")) throw java.io.IOException("This is not an HTTP server")
+        if (!text.startsWith("$protocol/") && !text.startsWith("HTTP/")) throw java.io.IOException("This is not an HTTP server")
         val split = text.indexOf("\r\n\r\n").let { if (it < 0) text.length else it }
         val lines = text.substring(0, split).split("\r\n")
         val status = lines[0].split(' ', limit = 3)
@@ -214,7 +216,7 @@ object HttpProbe {
         val start = minOf(split + 4, bytes.size)
         var body = bytes.copyOfRange(start, bytes.size)
         if (headers.any { it.first.equals("Transfer-Encoding", ignoreCase = true) && it.second.contains("chunked", ignoreCase = true) }) body = unchunk(body)
-        return HttpReply(status.getOrNull(1)?.toIntOrNull() ?: 0, status.getOrNull(2).orEmpty(), status[0], headers, String(body, Charsets.UTF_8), tls)
+        return HttpReply(status.getOrNull(1)?.toIntOrNull() ?: 0, status.getOrNull(2).orEmpty(), status[0], headers, String(body, Charsets.UTF_8), tls, body)
     }
 
     private fun unchunk(bytes: ByteArray): ByteArray {

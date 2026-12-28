@@ -2,6 +2,7 @@ package io.github.tamilselvanmsr.networktools.core.lan
 
 import io.github.tamilselvanmsr.networktools.core.net.AddressRanges
 import io.github.tamilselvanmsr.networktools.core.net.AddressScope
+import io.github.tamilselvanmsr.networktools.core.net.AirPlay
 import io.github.tamilselvanmsr.networktools.core.net.DnsClient
 import io.github.tamilselvanmsr.networktools.core.net.HttpProbe
 import io.github.tamilselvanmsr.networktools.core.net.Ip
@@ -15,6 +16,7 @@ import io.github.tamilselvanmsr.networktools.core.net.Smb
 import io.github.tamilselvanmsr.networktools.core.net.Snmp
 import io.github.tamilselvanmsr.networktools.core.net.Ssdp
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
+import io.github.tamilselvanmsr.networktools.core.net.Ubiquiti
 import io.github.tamilselvanmsr.networktools.core.net.WsDiscovery
 import io.github.tamilselvanmsr.networktools.core.net.openUdp
 import io.github.tamilselvanmsr.networktools.core.net.unescapeXml
@@ -66,6 +68,8 @@ data class LanTarget(
     val more: Map<String, String> = emptyMap(),
     /** Whether the others are strangers, as on a mobile network. They are greeted, and their ports are left alone. */
     val isShared: Boolean = false,
+    /** The Wi-Fi that the phone is on, if this network is the one behind it. */
+    val wifi: WifiPoint? = null,
 ) {
     operator fun contains(address: Int): Boolean = address in subnet || Ip.format(address) in more
 
@@ -128,8 +132,12 @@ class LanScanner(
         val now = System.nanoTime()
         if (!force && now - publishedAt < 150_000_000) return
         publishedAt = now
-        onDevices(devices.values.sortedWith(compareBy(Ip.comparator) { it.ip }))
+        onDevices(everybody())
     }
+
+    private val wifi: WifiPoint? = target.wifi?.let { point -> point.copy(vendor = point.vendor.ifEmpty { (vendors.lookup(point.bssid) ?: RouterSurroundings.registered(point.bssid)?.let(vendors::lookup)).orEmpty() }) }
+
+    private fun everybody(): List<LanDevice> = RouterSurroundings.arrange(devices.values.sortedWith(compareBy(Ip.comparator) { it.ip }), wifi)
 
     private fun setMac(ip: String, mac: String?) {
         val clean = mac?.let { Mac.normalize(it) }?.takeIf { Mac.isUsable(it) && Ip.parseV4(ip)?.let { value -> value in target } == true } ?: return
@@ -169,7 +177,7 @@ class LanScanner(
             identifyNew(identified).joinAll()
             publish(force = true)
             onProgress(LanProgress("Done", 1f))
-            return@withContext devices.values.sortedWith(compareBy(Ip.comparator) { it.ip })
+            return@withContext everybody()
         }
 
         val listening = if (aggressive) 9000L else 6000L
@@ -210,6 +218,14 @@ class LanScanner(
             link.greetIpv6(1500)
             readNeighbours()
         }
+        announcements += launch(io) {
+            val likely = devices.values.filter { it.isGateway || it.vendor.orEmpty().startsWith("Ubiquiti") }.map { it.ip }
+            val addresses = (likely + Ip.format(target.subnet.broadcast)).mapNotNull(Ip::parseV4).map(Ip::toInet) + InetAddress.getByName("255.255.255.255")
+            Ubiquiti.discover(addresses, 3000, binder, isActive = alive) { found ->
+                update(found.address, "Ubiquiti discovery") { it.copy(ubiquiti = found) }
+                if (devices[found.address]?.mac == null) setMac(found.address, found.mac)
+            }
+        }
         onProgress(LanProgress("Asking devices for their names", if (aggressive) 0.2f else 0.4f))
         identifyNew(identified).joinAll()
 
@@ -225,6 +241,10 @@ class LanScanner(
                 }.join()
             }
         }
+        // Only switches that somebody has set up to be managed answer this.
+        if (aggressive) announcements += launch(io) {
+            for (device in devices.values.filter { it.snmp != null }) Snmp.poweredPorts(device.ip, binder = binder).takeIf { it.isNotEmpty() }?.let { ports -> update(device.ip) { it.copy(powered = ports) } }
+        }
         probePorts(if (aggressive) 0.25f else 0.45f, 0.9f)
 
         onProgress(LanProgress("Waiting for slow devices", 0.92f))
@@ -234,9 +254,11 @@ class LanScanner(
         identifyNew(identified).joinAll()
         probePorts(0.93f, 0.97f)
         verifyAnnounced()
+        askAirPlay()
+        synchronized(devices) { devices.replaceAll { _, device -> device.scanned(checkedPorts) } }
         publish(force = true)
         onProgress(LanProgress("Done", 1f))
-        devices.values.sortedWith(compareBy(Ip.comparator) { it.ip })
+        everybody()
     }
 
     private val identified: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -388,6 +410,19 @@ class LanScanner(
             }
         }.joinAll()
         detect(targets.mapNotNull { devices[it.first.hostAddress.orEmpty()] }) {}
+    }
+
+    /** Asks whoever takes AirPlay for its name and model. Some only answer their owner, and that is respected. */
+    private suspend fun askAirPlay() = coroutineScope {
+        devices.values.filter { it.airplay == null }.mapNotNull { device ->
+            val port = device.services.firstOrNull { it.typeName == "airplay" && it.port > 0 }?.port ?: device.ports.firstOrNull { it.service?.product.orEmpty().startsWith("AirTunes") }?.port ?: return@mapNotNull null
+            launch(io) {
+                AirPlay.info(device.ip, port, binder = binder)?.let { info ->
+                    update(device.ip) { it.copy(airplay = info) }
+                    if (devices[device.ip]?.mac == null) setMac(device.ip, info.mac)
+                }
+            }
+        }.joinAll()
     }
 
     /** Several product families describe themselves on a local page that needs no login. */

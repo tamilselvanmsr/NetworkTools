@@ -17,6 +17,12 @@ object Snmp {
     private val sysName = oid("1.3.6.1.2.1.1.5.0")
     private val sysLocation = oid("1.3.6.1.2.1.1.6.0")
     private val arpTable = oid("1.3.6.1.2.1.4.22.1.2")
+    private val powerStatus = oid("1.3.6.1.2.1.105.1.1.1.6")
+    private val neighbourNames = oid("1.0.8802.1.1.2.1.4.1.1.9")
+    private val neighbourDescriptions = oid("1.0.8802.1.1.2.1.4.1.1.10")
+
+    /** The state of a port that powers something. */
+    private const val DELIVERS = 3
 
     /** The question sent by the UDP port scan too. */
     val probe: ByteArray = encode(GET, 1, listOf(sysDescr, sysName, sysLocation, sysContact, sysUpTime))
@@ -37,16 +43,35 @@ object Snmp {
     }
 
     /** Address to MAC for everything in a router's ARP table, when the router allows reading it. */
-    fun arpTable(address: String, timeoutMs: Int = 800, limit: Int = 512, binder: NetBinder = NetBinder.Default): Map<String, String> {
-        val result = LinkedHashMap<String, String>()
+    fun arpTable(address: String, timeoutMs: Int = 800, limit: Int = 512, binder: NetBinder = NetBinder.Default): Map<String, String> =
+        walk(address, arpTable, timeoutMs, limit, binder).filter { (oid, value) -> oid.size >= arpTable.size + 5 && value.size == 6 }.associate { (oid, value) -> oid.takeLast(4).joinToString(".") to Mac.format(value) }
+
+    /** A port of a switch that gives its power to whatever is plugged in. [neighbour] is what a neighbour on a port of the same number calls itself. */
+    data class PoweredPort(val number: Int, val neighbour: String = "")
+
+    /** The ports that deliver power over the cable, as far as a switch tells. */
+    fun poweredPorts(address: String, timeoutMs: Int = 800, limit: Int = 256, binder: NetBinder = NetBinder.Default, port: Int = 161): List<PoweredPort> {
+        val delivering = walk(address, powerStatus, timeoutMs, limit, binder, port).filter { (_, value) -> value.size == 1 && value[0].toInt() == DELIVERS }.map { it.first.last() }.distinct()
+        if (delivering.isEmpty()) return emptyList()
+        // Rows are numbered by time, port and neighbour.
+        fun neighbours(column: List<Int>) = walk(address, column, timeoutMs, limit, binder, port).filter { it.first.size == column.size + 3 }.associate { (oid, value) -> oid[oid.size - 2] to String(value, Charsets.UTF_8).trim().take(60) }.filterValues { it.isNotEmpty() }
+        val names = neighbours(neighbourNames)
+        val about = if (delivering.all { it in names }) emptyMap() else neighbours(neighbourDescriptions)
+        return delivering.map { PoweredPort(it, names[it] ?: about[it].orEmpty()) }
+    }
+
+    /** Every value below [root], one question at a time. Ends at the first one that lies elsewhere or does not move on. */
+    private fun walk(address: String, root: List<Int>, timeoutMs: Int, limit: Int, binder: NetBinder, port: Int = 161): List<Pair<List<Int>, ByteArray>> {
+        val result = mutableListOf<Pair<List<Int>, ByteArray>>()
         runCatching {
             binder.openUdp(timeoutMs).use { socket ->
-                socket.connect(InetAddress.getByName(address), 161)
-                var next = arpTable
+                socket.connect(InetAddress.getByName(address), port)
+                val seen = HashSet<List<Int>>()
+                var next = root
                 for (step in 1..limit) {
                     val bind = decode(exchange(socket, encode(GET_NEXT, step, listOf(next)))).firstOrNull() ?: break
-                    if (bind.oid.size < arpTable.size + 5 || bind.oid.subList(0, arpTable.size) != arpTable || bind.oid == next) break
-                    if (bind.value.size == 6) result[bind.oid.takeLast(4).joinToString(".")] = Mac.format(bind.value)
+                    if (bind.oid.size <= root.size || bind.oid.subList(0, root.size) != root || !seen.add(bind.oid) || bind.type and 0x80 != 0) break
+                    result += bind.oid to bind.value
                     next = bind.oid
                 }
             }
