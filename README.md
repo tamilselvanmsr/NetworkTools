@@ -58,7 +58,8 @@ too.
 
 The top of the page says how many devices are **connected** and how many are **available**, for the Wi-Fi and for Bluetooth.
 Below that, the page lists them in this order: *Connected now*, *My devices*, *Available, not connected*, and *Paired, not
-connected*. Each device appears once, and each connected or paired one has a button to connect or disconnect it.
+connected*. Each device appears once. *Disconnect* is on the page of the device, and for those without a battery level or a power
+button also in the list.
 
 **Look around in the background**, at the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
 closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification

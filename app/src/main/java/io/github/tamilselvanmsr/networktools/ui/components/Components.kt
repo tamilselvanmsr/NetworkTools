@@ -48,6 +48,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -57,12 +59,14 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -166,6 +170,27 @@ fun ToolScreen(
 fun Panel(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(16.dp), content: @Composable ColumnScope.() -> Unit) {
     Surface(modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(padding), content = content)
+    }
+}
+
+/**
+ * A collection that the app can fetch from the web. Icon, words and button stand below each other and use the whole width, like the other cards.
+ *
+ * @param isHere whether it is on this phone already
+ * @param news what the last look has brought, or ""
+ */
+@Composable
+fun CollectionPanel(title: String, text: String, isHere: Boolean, news: String, button: String, isBusy: Boolean, onClick: () -> Unit, more: @Composable ColumnScope.() -> Unit = {}) {
+    Panel(padding = PaddingValues(14.dp)) {
+        IconTile(if (isHere) Icons.Rounded.DownloadDone else Icons.Rounded.CloudDownload, tint = if (isHere) Tint.GREEN else Tint.BLUE)
+        Text(title, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+        Text(text, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (news.isNotEmpty()) Text(news, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        OutlinedButton(onClick, Modifier.fillMaxWidth().padding(top = 14.dp).height(48.dp), enabled = !isBusy, shape = MaterialTheme.shapes.medium) {
+            if (isBusy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+            Text(button)
+        }
+        more()
     }
 }
 

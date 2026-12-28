@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -164,6 +166,11 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     val sender = gadget.details["hub"]?.takeIf { it.isNotEmpty() }?.let { key -> saved.orEmpty().firstOrNull { appliance -> appliance.ways.any { it.key == key } }?.title ?: "A hub that is not here any more" }
     var isRenaming by remember { mutableStateOf(false) }
     var isRemoving by remember { mutableStateOf(false) }
+    fun leave() {
+        hasLetGo = true
+        model.hub.letGo(id)
+        onBack()
+    }
     ToolScreen(appliance.title, onBack, actions = {
         var isOpen by remember { mutableStateOf(false) }
         Box {
@@ -180,11 +187,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                     Entry("Add or change buttons") { open(Tool.LEARN, "edit $id ${own.id}") }
                     Entry("Share as a file") { context.shareRemote(own.remote) }
                 }
-                if (isHeld) Entry("Disconnect") {
-                    hasLetGo = true
-                    model.hub.letGo(id)
-                    onBack()
-                }
+                if (isHeld) Entry("Disconnect", ::leave)
                 if (mine != null) Entry("Remove") { isRemoving = true }
             }
         }
@@ -205,6 +208,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
         remote?.takeIf { it.scheme == null }?.let { own -> item(key = "codes") { CodePanel(own.remote) } }
+        if (isHeld) item(key = "leave") { OutlinedButton(onClick = ::leave, Modifier.fillMaxWidth().height(48.dp), shape = MaterialTheme.shapes.medium) { Text("Disconnect") } }
         item(key = "facts") {
             FactPanel(
                 "About it", fact("Way", gadget.way.label), fact("Sent by", sender), fact("Address", gadget.address.takeIf { it.isNotEmpty() }?.let { if (gadget.port > 0 && !gadget.way.isNear) "$it:${gadget.port}" else it }, true), fact("MAC address", gadget.details["mac"], true), fact("Maker", gadget.maker.takeIf { it != appliance.title }), fact("Model", gadget.model),

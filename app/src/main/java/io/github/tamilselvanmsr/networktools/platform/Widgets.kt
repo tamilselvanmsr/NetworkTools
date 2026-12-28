@@ -372,7 +372,8 @@ class Widgets(private val context: Context, private val services: Services) {
         val times = ConcurrentHashMap<Int, Double>()
         if (now.kind != LinkKind.NONE) attempt { AndroidLinkLayer(monitor.defaultNetwork()).sweep(listOfNotNull(router) + anchors, 1_200) { address, rtt, _ -> times[address] = rtt } }
         val lan = attempt { monitor.lanTarget() }?.takeIf { !it.target.isShared }
-        val online = lan?.let { attempt { services.nearby.present(it).size } } ?: 0
+        // Together with this phone and the router, as everywhere else in the app.
+        val online = lan?.let { attempt { services.nearby.present(it).size + 1 + if (router != null && times.containsKey(router)) 1 else 0 } } ?: 0
         store.setText(NETWORK, NetworkLook(name, now.kind, now.ipv4, router?.let(times::get), anchors.firstNotNullOfOrNull(times::get), online, System.currentTimeMillis()).toJson().toString())
     }
 

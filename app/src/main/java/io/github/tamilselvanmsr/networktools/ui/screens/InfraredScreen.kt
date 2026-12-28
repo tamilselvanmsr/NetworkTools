@@ -30,12 +30,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.ui.components.CollectionPanel
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.AcScheme
 import io.github.tamilselvanmsr.networktools.core.control.AcState
@@ -85,7 +83,6 @@ import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
-import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
@@ -100,7 +97,6 @@ import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
-import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -487,24 +483,14 @@ private fun androidx.compose.foundation.lazy.LazyListScope.kinds(model: Infrared
 @Composable
 private fun WebRow(model: InfraredModel) {
     val isHere = model.fromWeb > 0
-    Panel {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconTile(if (isHere) Icons.Rounded.DownloadDone else Icons.Rounded.CloudDownload, tint = if (isHere) Tint.GREEN else Tint.BLUE)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isHere) "%,d remotes saved for offline use".format(model.fromWeb) else "Not in the list?", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (isHere) "They are part of the lists here, with all their codes. People add new ones to the collection on the web (Flipper-IRDB) all the time. Last checked ${ago(model.checkedAt)}."
-                    else "A public collection on GitHub (Flipper-IRDB) has about 2,000 more. The app fetches it once, about ${bytesText(RemoteShelf.SIZE)}, and keeps it on this phone, so that it works without the internet afterwards. Nobody learns what you look for.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (model.news.isNotEmpty()) Text(model.news, style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(onClick = model::renew, enabled = !model.isLoading, shape = MaterialTheme.shapes.medium) {
-                    if (model.isLoading) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                    Text(if (!model.isLoading) (if (isHere) "Check for new remotes" else "Get the collection") else if (model.loaded > 0) "${bytesText(model.loaded)} of about ${bytesText(RemoteShelf.SIZE)}" else if (isHere) "Checking" else "Connecting")
-                }
-            }
-        }
-    }
+    CollectionPanel(
+        if (isHere) "%,d remotes saved for offline use".format(model.fromWeb) else "Not in the list?",
+        if (isHere) "They are part of the lists here, with all their codes. People add new ones to the collection on the web (Flipper-IRDB) all the time. Last checked ${ago(model.checkedAt)}."
+        else "A public collection on GitHub (Flipper-IRDB) has about 2,000 more. The app fetches it once, about ${bytesText(RemoteShelf.SIZE)}, and keeps it on this phone, so that it works without the internet afterwards. Nobody learns what you look for.",
+        isHere, model.news,
+        if (!model.isLoading) (if (isHere) "Check for new remotes" else "Get the collection") else if (model.loaded > 0) "${bytesText(model.loaded)} of about ${bytesText(RemoteShelf.SIZE)}" else if (isHere) "Checking" else "Connecting",
+        model.isLoading, model::renew,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

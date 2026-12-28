@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
+import android.content.Intent
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import android.widget.Toast
@@ -39,6 +40,8 @@ import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Shows the widgets the way they would look right now, and puts them on the home screen. */
 @Composable
@@ -47,9 +50,18 @@ fun WidgetsScreen(onBack: () -> Unit) {
     val widgets = remember { (context.applicationContext as NetworkToolsApp).services.widgets }
     // The home screen may have got another one while this page was away.
     var visit by remember { mutableIntStateOf(0) }
+    // Which one has been offered, and how many of it there were before.
+    var offered by remember { mutableStateOf<Pair<WidgetKind, Int>?>(null) }
     LifecycleResumeEffect(Unit) {
         visit++
         onPauseOrDispose { }
+    }
+    // The home screen only finds a place for a new widget once it is in front. With several of them waiting, the one of Android 17 crashes and loses them all.
+    LaunchedEffect(visit) {
+        val (kind, before) = offered ?: return@LaunchedEffect
+        offered = null
+        val isAdded = withTimeoutOrNull(2_000) { while (widgets.ids(kind).size <= before) delay(100) } != null
+        if (isAdded) attempt { context.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     ToolScreen(Tool.WIDGETS.title, onBack) {
         if (!widgets.canOffer) item(key = "how") { Notice("This home screen does not let apps add widgets. Hold a finger on an empty place of it, choose “Widgets”, and look for Network Tools.") }
@@ -81,7 +93,10 @@ fun WidgetsScreen(onBack: () -> Unit) {
                         attempt { frame.addView(views.apply(frame.context, frame)) }
                     }
                 }
-                if (widgets.canOffer) Button(onClick = { if (!widgets.offer(kind)) Toast.makeText(context, "The home screen did not take it", Toast.LENGTH_SHORT).show() }, Modifier.padding(top = 12.dp), shape = MaterialTheme.shapes.medium) { Text(if (count > 0) "Add another one" else "Add to the home screen") }
+                if (widgets.canOffer) Button(onClick = {
+                    offered = kind to count
+                    if (!widgets.offer(kind)) Toast.makeText(context, "The home screen did not take it", Toast.LENGTH_SHORT).show()
+                }, Modifier.padding(top = 12.dp), shape = MaterialTheme.shapes.medium) { Text(if (count > 0) "Add another one" else "Add to the home screen") }
             }
         }
         item(key = "note") { Text("A button acts within a second or two, also while the app is closed. Android lets widgets look by themselves every half an hour. While the app runs, they are always up to date. The arrow looks right away.", Modifier.padding(4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

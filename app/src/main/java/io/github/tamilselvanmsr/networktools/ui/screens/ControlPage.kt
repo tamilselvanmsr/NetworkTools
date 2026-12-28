@@ -37,8 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Bluetooth
-import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -51,7 +49,6 @@ import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +84,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.tamilselvanmsr.networktools.ui.components.CollectionPanel
+import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
@@ -367,6 +366,8 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val held by model.hub.held.collectAsState()
     // Headphones and speakers belong to Android, which connects them. They are listed while they are connected, or among the others.
     val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
+    // Whoever is connected already stands above, with the same button.
+    val resting = mine.filter { own -> held.none { it.appliance.id == own.id || it.appliance.meets(own) } }
     val near = (model.found + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } && held.none { it.appliance.meets(seen) } }
     // What the app holds on to, or lists as one of the devices, may be known to Android as well, but it is still one device.
     val roster = remember(beacons, book, held, saved) {
@@ -375,7 +376,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val others = near.map { Reachable(appliance = it) } + roster.available.map { Reachable(beacon = it) }
     val onNetwork = Standing(held.count { !it.appliance.best.way.isNear }, model.found.count { seen -> held.none { it.appliance.meets(seen) } })
     val overBluetooth = Standing(roster.connected.size + held.count { it.appliance.best.way.medium == "Bluetooth" }, others.count { it.isBluetooth })
-    val connected = held.map { it.appliance.title } + roster.connected.map { it.title }
+    val connected = held.size + roster.connected.size
     var reach by rememberSaveable { mutableStateOf(Reach.ALL) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
     var showsPaired by rememberSaveable { mutableStateOf(false) }
@@ -397,20 +398,20 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                 if (more != null) item(key = "$name-more") { ListRow(first = false, last = true) { more() } }
             }
             item(key = "scan") {
-                ScanPanel(model, connected, onNetwork, overBluetooth, online, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, open) { model.search(lan, everyone = true) }
+                ScanPanel(model, onNetwork, overBluetooth, online, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, open) { model.search(lan, everyone = true) }
             }
             model.error?.let { item(key = "error") { Notice(it, Tone.WARNING) } }
             if (model.outcome.isNotEmpty()) item(key = "outcome") { Notice(model.outcome, Tone.WARNING) }
-            if (connected.isNotEmpty()) {
-                item(key = "connected") { SectionTitle("Connected now", trailing = "${connected.size}") }
+            if (connected > 0) {
+                item(key = "connected") { SectionTitle("Connected now", trailing = "$connected") }
                 itemsIndexed(held, key = uniqueKeys(held) { one -> "held-${one.appliance.id}" }) { index, one -> ListRow(index == 0, index == held.lastIndex && roster.connected.isEmpty()) { HeldRow(one, { model.hub.letGo(one.appliance.id) }) { open(Tool.GADGET, one.appliance.id) } } }
                 itemsIndexed(roster.connected, key = uniqueKeys(roster.connected) { beacon -> "connected-${beacon.address}" }) { index, beacon -> ListRow(index == 0 && held.isEmpty(), index == roster.connected.lastIndex) { ConnectedRow(beacon, model) { show(beacon) } } }
             }
-            if (mine.isNotEmpty()) {
-                item(key = "mine") { SectionTitle("My devices", trailing = "${mine.size}") }
-                items(mine.chunked(2), key = { row -> "row-" + row.joinToString { it.id } }) { row ->
+            if (resting.isNotEmpty()) {
+                item(key = "mine") { SectionTitle(if (resting.size < mine.size) "My other devices" else "My devices", trailing = "${resting.size}") }
+                items(resting.chunked(2), key = { row -> "row-" + row.joinToString { it.id } }) { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        for (appliance in row) ApplianceTile(appliance, model, held.any { it.appliance.id == appliance.id }, Modifier.weight(1f)) { open(Tool.GADGET, appliance.id) }
+                        for (appliance in row) ApplianceTile(appliance, model, Modifier.weight(1f)) { open(Tool.GADGET, appliance.id) }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
@@ -484,17 +485,13 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
 
 /** Who is connected and how many could be, what the phone has to look and to speak with, and the button to look again. */
 @Composable
-private fun ScanPanel(model: ControlModel, connected: List<String>, network: Standing, bluetooth: Standing, online: Int, isAllowed: Boolean, onBluetoothWanted: () -> Unit, open: Open, onScan: () -> Unit) {
+private fun ScanPanel(model: ControlModel, network: Standing, bluetooth: Standing, online: Int, isAllowed: Boolean, onBluetoothWanted: () -> Unit, open: Open, onScan: () -> Unit) {
     Panel(padding = PaddingValues(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Sweep(model.running, Modifier.size(64.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val available = network.available + bluetooth.available
-                Text(if (connected.isNotEmpty() || available > 0) "${connected.size} connected, $available available" else if (model.running) "Looking around…" else "Remote control", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    if (connected.isNotEmpty()) Roster.some(connected) else if (model.running) "On the network and over Bluetooth" else if (available > 0) "Nothing is connected right now" else "For TVs, lights, speakers, fans and more",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+            Column(Modifier.weight(1f)) {
+                Text(if (model.running) "Looking around…" else "Remote control", style = MaterialTheme.typography.titleLarge)
+                Text(if (model.running) "On the network and over Bluetooth" else "For TVs, lights, speakers, fans and more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         fun state(tally: Standing) = if (model.hasSearched || model.running || tally.connected + tally.available > 0) "${tally.connected} connected" else "Ready"
@@ -561,7 +558,7 @@ private fun Sweep(isOn: Boolean, modifier: Modifier = Modifier) {
 
 /** A device on the front page. A touch opens its page, and the button in the corner turns it on and off right away. */
 @Composable
-private fun ApplianceTile(appliance: Appliance, model: ControlModel, isHeld: Boolean, modifier: Modifier, onOpen: () -> Unit) {
+private fun ApplianceTile(appliance: Appliance, model: ControlModel, modifier: Modifier, onOpen: () -> Unit) {
     val gadget = appliance.best
     // The control is shared with the device's page, so both know the same.
     val control = remember(gadget) { model.hub.control(gadget) }
@@ -574,21 +571,24 @@ private fun ApplianceTile(appliance: Appliance, model: ControlModel, isHeld: Boo
     val skills by control.skills.collectAsState()
     val isOn = doing.on == true || doing.climate?.on == true
     val isGone = gadget.way.tells && state is ControlState.Failed
-    val text = if (isGone) "Does not answer" else doing.brief().ifEmpty { if (isHeld) "Connected" else gadget.way.label }
+    val text = if (isGone) "Does not answer" else doing.brief().ifEmpty { gadget.way.label }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.clip(MaterialTheme.shapes.large).clickable(onClick = onOpen)) {
         Column(Modifier.heightIn(min = 124.dp).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.Top) {
                 KindTile(appliance.kind, size = 42.dp, dimmed = isGone)
                 Spacer(Modifier.weight(1f))
-                if (gadget.way != Way.SOUND && !(gadget.way == Way.BROADLINK && gadget.kind == GadgetKind.HUB) && (!gadget.way.tells || skills.keys.isEmpty() || skills.keys.any { it == Key.POWER || it == Key.POWER_ON || it == Key.POWER_OFF })) QuickPower(control, isOn, gadget.way.tells)
+                if (gadget.turnsOn(skills)) QuickPower(control, isOn, gadget.way.tells)
             }
             Column(Modifier.padding(top = 10.dp)) {
                 Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(text, style = MaterialTheme.typography.bodySmall, color = if (isOn || isHeld && !isGone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(text, style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
+
+/** Whether one touch can turn it on and off. */
+private fun Gadget.turnsOn(skills: Skills): Boolean = way != Way.SOUND && !(way == Way.BROADLINK && kind == GadgetKind.HUB) && (!way.tells || skills.keys.isEmpty() || skills.keys.any { it == Key.POWER || it == Key.POWER_ON || it == Key.POWER_OFF })
 
 @Composable
 private fun QuickPower(control: Control, isOn: Boolean, isHeld: Boolean) {
@@ -679,39 +679,43 @@ private fun Counted(icon: ImageVector, count: String, names: String, onClick: ((
     }
 }
 
-/** Something that the app itself keeps connected. */
+/** Something that the app itself keeps connected. There is room for one button, so where one touch turns it on and off, "Disconnect" is on its page. */
 @Composable
 private fun HeldRow(held: Held, onLetGo: () -> Unit, onOpen: () -> Unit) {
     val state by held.control.state.collectAsState()
+    val doing by held.control.doing.collectAsState()
+    val skills by held.control.skills.collectAsState()
     val appliance = held.appliance
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val hasPower = state == ControlState.Ready && appliance.best.turnsOn(skills)
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(start = 14.dp, end = if (hasPower) 14.dp else 4.dp, top = 10.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(appliance.kind.icon, active = state is ControlState.Ready, size = 46.dp, tint = appliance.kind.tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(appliance.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val text = when (state) {
-                ControlState.Ready -> "Connected over ${appliance.best.way.medium}"
+                ControlState.Ready -> doing.brief().let { if (it.isEmpty()) "Connected over ${appliance.best.way.medium}" else "$it, over ${appliance.best.way.medium}" }
                 ControlState.Connecting -> "Connecting…"
                 is ControlState.Failed -> "Connection lost, trying again"
             }
             Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = onLetGo) { Text("Disconnect") }
+        if (hasPower) QuickPower(held.control, doing.on == true || doing.climate?.on == true, isHeld = true) else TextButton(onClick = onLetGo) { Text("Disconnect") }
     }
 }
 
-/** Something that is connected to this phone over Bluetooth right now. */
+/** Something that is connected to this phone over Bluetooth right now. The battery takes the room of the button, and then "Disconnect" is on its page. */
 @Composable
 private fun ConnectedRow(beacon: Beacon, model: ControlModel, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(start = 14.dp, end = if (beacon.battery != null) 14.dp else 4.dp, top = 10.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(beacon.kind.icon, active = true, size = 46.dp, tint = beacon.kind.tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(beacon.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // What it is matters more than how it is connected, and the headphones say both.
             val purpose = beacon.links.filter { it != "Data" && it != "Input" }.joinToString(" and ") { it.lowercase() }
             Text(listOf(beacon.summary, if (purpose.isEmpty()) "" else "for $purpose").filter { it.isNotEmpty() }.joinToString(", ").ifEmpty { "Connected over Bluetooth" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            beacon.battery?.let { Battery(it) }
+            beacon.battery?.let { Battery(it, Modifier.padding(top = 2.dp)) }
         }
-        LinkButton(beacon, model)
+        if (beacon.battery == null) LinkButton(beacon, model)
+        else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -784,23 +788,12 @@ private fun NamesPanel(model: ControlModel) {
     val stock by model.names.stock.collectAsState()
     val renews by model.names.renewsItself.collectAsState()
     val isHere = stock.names > 0
-    Panel {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            IconTile(if (isHere) Icons.Rounded.DownloadDone else Icons.Rounded.CloudDownload, tint = if (isHere) Tint.GREEN else Tint.BLUE)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(if (isHere) "%,d names of makers and models".format(stock.names) else "Know more devices by name", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    if (isHere) "They tell who made a device, which model it is and what it offers. Last compared with GitHub ${ago(stock.checkedAt)}."
-                    else "Two public collections on GitHub list who makes what: the official numbers of Bluetooth, and those of USB devices. The app fetches them, about ${bytesText(NameShelf.SIZE)}, and keeps them on this phone. Nobody learns what you own.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (model.namesNews.isNotEmpty()) Text(model.namesNews, style = MaterialTheme.typography.bodyMedium)
-                OutlinedButton(onClick = model::renewNames, enabled = !model.isRenewing, shape = MaterialTheme.shapes.medium) {
-                    if (model.isRenewing) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                    Text(if (model.isRenewing) "Checking" else if (isHere) "Check for new names" else "Get the names")
-                }
-            }
-        }
+    CollectionPanel(
+        if (isHere) "%,d names of makers and models".format(stock.names) else "Know more devices by name",
+        if (isHere) "They tell who made a device, which model it is and what it offers. Last compared with GitHub ${ago(stock.checkedAt)}."
+        else "Two public collections on GitHub list who makes what: the official numbers of Bluetooth, and those of USB devices. The app fetches them, about ${bytesText(NameShelf.SIZE)}, and keeps them on this phone. Nobody learns what you own.",
+        isHere, model.namesNews, if (model.isRenewing) "Checking" else if (isHere) "Check for new names" else "Get the names", model.isRenewing, model::renewNames,
+    ) {
         if (isHere) Toggle("Check by itself, once a week", "Names and infrared remotes, on Wi-Fi only", renews) { model.names.renewItself(it) }
     }
 }
