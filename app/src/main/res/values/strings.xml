@@ -2,4 +2,22 @@
     <string name="app_name">Network Tools</string>
     <!-- In the list of apps that take a picture. -->
     <string name="read_wifi_code">Read Wi-Fi QR code</string>
+    <!-- For the widgets on the home screen, which take their first words from here. -->
+    <string name="widget_devices">My devices</string>
+    <string name="widget_devices_about">Who is connected and who is available, with the buttons that each device needs most</string>
+    <string name="widget_remote">Remote</string>
+    <string name="widget_remote_about">The remote control of one device</string>
+    <string name="widget_network">Network</string>
+    <string name="widget_network_about">The connection, the delay to the router and the internet, and how many devices are online</string>
+    <string name="widget_no_devices">Nothing yet. Touch here to look for devices.</string>
+    <string name="widget_no_remote">Connect a device in the app first. Touch here to find one.</string>
+    <string name="widget_refresh">Look again</string>
+    <string name="widget_next">Next device</string>
+    <string name="widget_router">Router</string>
+    <string name="widget_internet">Internet</string>
+    <string name="widget_online">Online</string>
+    <string name="widget_panel">Internet settings</string>
+    <string name="widget_lan">Devices on the network</string>
+    <string name="widget_speed">Speed test</string>
+    <string name="widget_control">Remote control</string>
 </resources>

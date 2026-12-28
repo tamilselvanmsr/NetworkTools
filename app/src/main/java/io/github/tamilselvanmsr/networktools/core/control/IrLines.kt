@@ -48,7 +48,10 @@ class IrLine(gadget: Gadget, private val remote: IrRemote, private val beam: Bea
         can(Skills(remote.keys, switches = Key.POWER_ON in remote.keys && Key.POWER_OFF in remote.keys, choices = remote.others(remote.keys).map { Choice("${remote.buttons.indexOf(it)}", it.label, BUTTONS) }))
     }
 
-    private fun send(code: IrCode, isHeld: Boolean = false) = if (code is RadioCode) beam.send(code) else beam.send(if (isHeld) code.hold(turn) else code.press(turn))
+    private fun send(code: IrCode, isHeld: Boolean = false) {
+        Journal.sent(gadget.place, if (code is RadioCode) "Radio" else "Infrared ${code.carrier / 1000} kHz", if (isHeld) "Still held: ${code.summary}" else code.summary) { code.write() }
+        if (code is RadioCode) beam.send(code) else beam.send(if (isHeld) code.hold(turn) else code.press(turn))
+    }
 
     override fun press(key: Key, touch: Touch) {
         if (touch == Touch.UP) return
@@ -87,6 +90,7 @@ class AirLine(gadget: Gadget, private val scheme: AcScheme, start: AcState, priv
 
     override fun cool(state: AcState) {
         now { it.copy(climate = state) }
+        Journal.sent(gadget.place, "Infrared ${scheme.signal(state).carrier / 1000} kHz", "${scheme.label}: ${if (state.on) "${state.mode.label}, ${state.temperature}°, fan ${state.fan}, swing ${if (state.swing) "on" else "off"}" else "off"}") { "Mark and space in microseconds: " + scheme.signal(state).times.joinToString(" ") }
         beam.send(scheme.signal(state))
         onSent(state)
     }

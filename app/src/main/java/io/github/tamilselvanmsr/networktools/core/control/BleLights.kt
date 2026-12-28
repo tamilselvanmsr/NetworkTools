@@ -238,7 +238,8 @@ class BluetoothLine(gadget: Gadget, private val connect: (Gadget) -> Gatt) : Lin
     private fun facts(gatt: Gatt): List<Pair<String, String>> {
         fun text(short: Int) = gatt.values.firstOrNull { it.id.short == short && it.canRead }?.let { value -> runCatching { gatt.read(value) }.getOrNull() }
         val battery = text(0x2A19)?.firstOrNull()?.let { "Battery" to "${it.toInt()} %" }
-        return listOfNotNull(battery) + listOf("Maker" to 0x2A29, "Model" to 0x2A24, "Firmware" to 0x2A26, "Hardware" to 0x2A27, "Serial number" to 0x2A25).mapNotNull { (name, short) -> text(short)?.let { String(it).trim { char -> char <= ' ' } }?.takeIf { it.isNotEmpty() }?.let { name to it } }
+        val exact = text(0x2A50)?.let(Names::ofModel)?.let { "Exact model" to it }
+        return listOfNotNull(battery, exact) + listOf("Maker" to 0x2A29, "Model" to 0x2A24, "Firmware" to 0x2A26, "Hardware" to 0x2A27, "Serial number" to 0x2A25).mapNotNull { (name, short) -> text(short)?.let { String(it).trim { char -> char <= ' ' } }?.takeIf { it.isNotEmpty() }?.let { name to it } }
     }
 
     override fun refresh() {

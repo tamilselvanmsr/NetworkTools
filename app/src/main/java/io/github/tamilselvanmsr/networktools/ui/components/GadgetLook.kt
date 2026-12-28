@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DevicesOther
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Eject
 import androidx.compose.material.icons.rounded.EmojiObjects
 import androidx.compose.material.icons.rounded.Equalizer
@@ -44,28 +46,35 @@ import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Speaker
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material.icons.rounded.Videocam
@@ -129,7 +138,16 @@ val GadgetKind.icon: ImageVector
         GadgetKind.COMPUTER -> Icons.Rounded.Computer
         GadgetKind.PHONE -> Icons.Rounded.Smartphone
         GadgetKind.WATCH -> Icons.Rounded.Watch
-        GadgetKind.INPUT -> Icons.Rounded.Keyboard
+        GadgetKind.INPUT, GadgetKind.KEYBOARD -> Icons.Rounded.Keyboard
+        GadgetKind.MOUSE -> Icons.Rounded.Mouse
+        GadgetKind.TRACKPAD -> Icons.Rounded.TouchApp
+        GadgetKind.GAMEPAD -> Icons.Rounded.SportsEsports
+        GadgetKind.PEN -> Icons.Rounded.Draw
+        GadgetKind.CAR -> Icons.Rounded.DirectionsCar
+        GadgetKind.PRINTER -> Icons.Rounded.Print
+        GadgetKind.LOCK -> Icons.Rounded.Lock
+        GadgetKind.SENSOR -> Icons.Rounded.Sensors
+        GadgetKind.TRACKER -> Icons.Rounded.LocationOn
         GadgetKind.HUB -> Icons.Rounded.Hub
         GadgetKind.OTHER -> Icons.Rounded.DevicesOther
     }
@@ -143,7 +161,13 @@ val GadgetKind.tint: Tint
         GadgetKind.PHONE -> Tint.GREEN
         GadgetKind.WATCH -> Tint.PINK
         GadgetKind.COMPUTER -> Tint.INDIGO
-        GadgetKind.INPUT -> Tint.TEAL
+        GadgetKind.INPUT, GadgetKind.KEYBOARD, GadgetKind.MOUSE, GadgetKind.TRACKPAD, GadgetKind.PEN -> Tint.TEAL
+        GadgetKind.GAMEPAD -> Tint.PINK
+        GadgetKind.CAR -> Tint.ORANGE
+        GadgetKind.PRINTER -> Tint.OLIVE
+        GadgetKind.LOCK -> Tint.RED
+        GadgetKind.SENSOR -> Tint.ORANGE
+        GadgetKind.TRACKER -> Tint.LIME
         GadgetKind.LIGHT -> Tint.YELLOW
         GadgetKind.PLUG -> Tint.GREEN
         GadgetKind.FAN -> Tint.TEAL

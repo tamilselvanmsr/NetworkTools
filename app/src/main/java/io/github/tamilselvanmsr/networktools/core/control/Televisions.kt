@@ -177,12 +177,14 @@ internal class SamsungOld(private val gadget: Gadget, private val binder: NetBin
         }
         socket = line
         val payload = byteArrayOf(0x64, 0) + field(line.localAddress.hostAddress.orEmpty()) + field("network-tools") + field(PHONE)
+        Journal.sent(gadget.address, Journal.path(line), "Pairing: may this phone control you?") { Journal.show(packet(payload)) }
         line.getOutputStream().write(packet(payload))
         host.hint("Choose “Allow” on the TV.")
         try {
             line.soTimeout = 45_000
             while (true) {
                 val answer = read(line)
+                Journal.heard(gadget.address, Journal.path(line), "Answer to the pairing") { Journal.show(answer) }
                 when (answer.take(3).map { it.toInt() }) {
                     listOf(0x64, 0, 1) -> return
                     listOf(0x64, 0, 0), listOf(0x65, 0, 0) -> throw NotAllowed("The TV has not let this phone in.")
@@ -200,6 +202,7 @@ internal class SamsungOld(private val gadget: Gadget, private val binder: NetBin
     fun press(name: String) {
         val line = socket ?: throw IOException("Not connected")
         try {
+            Journal.sent(gadget.address, Journal.path(line), "Key $name") { Journal.show(packet(byteArrayOf(0, 0, 0) + field(name))) }
             line.getOutputStream().write(packet(byteArrayOf(0, 0, 0) + field(name)))
         } catch (error: IOException) {
             line.closeQuietly()
@@ -801,6 +804,7 @@ class CastLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
     private fun tell(to: String, channel: String, message: JSONObject) {
         val body = ProtoWriter().number(1, 0).text(2, "network-tools").text(3, to).text(4, channel).number(5, 0).text(6, message.toString()).bytes
         val line = socket ?: throw IOException("Not connected")
+        tellOf(Note.SENT, line, channel, message)
         synchronized(writing) {
             try {
                 line.getOutputStream().write(byteArrayOf((body.size shr 24).toByte(), (body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()) + body)
@@ -810,6 +814,12 @@ class CastLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
                 throw error
             }
         }
+    }
+
+    private fun tellOf(kind: Note, line: Socket, channel: String, message: JSONObject) {
+        val title = "${message.optString("type", "Message")} on ${channel.substringAfter("com.google.cast.")}"
+        fun write() = if (kind == Note.SENT) Journal.sent(gadget.address, Journal.path(line), title) { message.toString() } else Journal.heard(gadget.address, Journal.path(line), title) { message.toString() }
+        if (channel == HEARTBEAT) Journal.routinely(::write) else write()
     }
 
     private fun ask(to: String, channel: String, message: JSONObject, timeoutMs: Int = PATIENCE): JSONObject {
@@ -830,6 +840,7 @@ class CastLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
 
     private fun hear(message: ProtoReader) {
         val body = runCatching { JSONObject(message.text(6)) }.getOrNull() ?: return
+        socket?.let { tellOf(Note.HEARD, it, message.text(4), body) }
         when (body.optString("type")) {
             "PING" -> tell(message.text(2), HEARTBEAT, JSONObject().put("type", "PONG"))
             "CLOSE" -> if (message.text(2) == transport) {

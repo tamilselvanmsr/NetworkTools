@@ -14,6 +14,9 @@ import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.Host
 import io.github.tamilselvanmsr.networktools.core.control.HubBeam
 import io.github.tamilselvanmsr.networktools.core.control.IrLine
+import io.github.tamilselvanmsr.networktools.core.control.Journal
+import io.github.tamilselvanmsr.networktools.core.control.ToldLine
+import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.KeyboardLine
@@ -119,13 +122,14 @@ class ControlBook(context: Context, private val store: Store) {
     private fun secretsOf(key: String): MutableMap<String, String> = secrets.getOrPut(key) {
         val text = store.text("$SECRET$key").takeIf { it.isNotEmpty() }?.let(vault::reveal)
         val json = runCatching { JSONObject(text ?: "{}") }.getOrDefault(JSONObject())
-        ConcurrentHashMap(json.keys().asSequence().associateWith { json.optString(it) })
+        ConcurrentHashMap(json.keys().asSequence().associateWith { json.optString(it) }).also { all -> all.values.forEach(Journal::hide) }
     }
 
     fun secret(key: String, name: String): String? = secretsOf(key)[name]
 
     fun setSecret(key: String, name: String, value: String?) {
         val all = secretsOf(key)
+        Journal.hide(value)
         if (value == null) all.remove(name) else all[name] = value
         store.setText("$SECRET$key", vault.hide(JSONObject(all.toMap()).toString()))
     }
@@ -226,6 +230,10 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
     private var job: Job? = null
     private var ending: Job? = null
 
+    init {
+        Journal.call(gadget.place, gadget.title)
+    }
+
     /** Nobody is looking at the device's own page, so nobody can answer questions. */
     @Volatile
     private var isQuiet = true
@@ -313,7 +321,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
                     }
                     next != null -> follow(next)
                     else -> try {
-                        line.refresh()
+                        Journal.routinely { line.refresh() }
                         silent = 0
                     } catch (_: CannotDo) {
                     } catch (cancelled: CancellationException) {
@@ -332,9 +340,11 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
     private suspend fun connect(): Boolean {
         line?.let { runCatching { it.close() } }
         state.value = ControlState.Connecting
+        Journal.step(gadget.place, gadget.way.label, "Connecting to ${gadget.title}") { listOf("Kind" to gadget.kind.label, "Maker" to gadget.maker, "Model" to gadget.model, "Address" to gadget.address, "Port" to if (gadget.port > 0) "${gadget.port}" else "").plus(gadget.details.toList()).filter { it.second.isNotEmpty() }.joinToString("\n") { "${it.first}: ${it.second}" } }
         val fresh = try {
             make()
         } catch (error: Exception) {
+            Journal.failed(gadget.place, gadget.way.label, "Not connected: ${error.friendly()}", error)
             state.value = ControlState.Failed(error.friendly())
             return false
         }
@@ -350,11 +360,13 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             // Tells the list of devices that it can be used without anybody's help from now on.
             if (book.secret(gadget.key, SETTLED) == null) book.setSecret(gadget.key, SETTLED, "yes")
             state.value = ControlState.Ready
+            Journal.step(gadget.place, gadget.way.label, "Ready") { fresh.skills.value.describe() }
             return true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             state.value = ControlState.Failed(error.friendly())
+            Journal.failed(gadget.place, gadget.way.label, "Not connected: ${error.friendly()}", error)
             return false
         } finally {
             hint.value = ""
@@ -366,21 +378,24 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
 
     private suspend fun follow(order: Order) {
         // Nobody wants a button to act long after it was pressed.
-        if (now() - order.made > 6000) return
+        if (now() - order.made > 6000) return Journal.step(gadget.place, gadget.way.label, "Left out an order that had waited for more than 6 seconds")
         val line = line ?: return
         try {
             try {
-                order.act(line)
+                order.act(ToldLine(line))
             } catch (error: IOException) {
                 if (error is CannotDo || error is NotAllowed) throw error
                 // The device may have hung up in the meantime.
-                if (connect()) order.act(this.line ?: return) else return
+                Journal.failed(gadget.place, gadget.way.label, "The order did not get through, so the connection is opened once more", error)
+                if (connect()) order.act(ToldLine(this.line ?: return)) else return
             }
             if (order.slot != null) delay(line.pace)
         } catch (error: IOException) {
             problem.value = error.friendly()
+            Journal.failed(gadget.place, gadget.way.label, "It did not work: ${error.friendly()}", error)
         } catch (error: RuntimeException) {
             problem.value = "The device answered with something unexpected."
+            Journal.failed(gadget.place, gadget.way.label, "The device answered with something unexpected", error)
         }
     }
 
@@ -435,16 +450,18 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
     private val host = object : Host {
         override fun hint(text: String) {
             this@Control.hint.value = text
+            if (text.isNotEmpty()) Journal.step(gadget.place, gadget.way.label, "Waits for you: $text")
         }
 
         private fun ask(question: Ask): List<String>? {
             if (isQuiet) return null
+            Journal.step(gadget.place, gadget.way.label, "Asks you: ${question.title}")
             this@Control.ask.value = question
             return question.await().also { this@Control.ask.value = null }
         }
 
         override fun code(title: String, text: String, length: Int, isHex: Boolean): String? = ask(Ask(title, text, length, isHex))?.firstOrNull()
-        override fun login(title: String, text: String): Pair<String, String>? = ask(Ask(title, text, 0, false))?.let { it[0] to it[1] }
+        override fun login(title: String, text: String): Pair<String, String>? = ask(Ask(title, text, 0, false))?.let { it[0] to it[1] }?.also { (name, password) -> listOf(name, password).forEach(Journal::hide) }
         override fun get(name: String): String? = book.secret(gadget.key, name)
         override fun set(name: String, value: String?) = book.setSecret(gadget.key, name, value)
     }
@@ -473,6 +490,14 @@ class ControlHub(private val context: Context, private val store: Store, private
     private val kept = MutableStateFlow<List<Held>>(emptyList())
     val held: StateFlow<List<Held>> = kept
     private var tidying: Job? = null
+
+    /** When each device has last been used, by the id of its appliance, so that the widgets put those in front. */
+    val used = MutableStateFlow(runCatching { JSONObject(store.text(USED, "{}")).let { all -> all.keys().asSequence().associateWith(all::optLong) } }.getOrDefault(emptyMap()))
+
+    fun use(id: String) {
+        used.update { all -> (all + (id to System.currentTimeMillis())).entries.sortedByDescending { it.value }.take(60).associate { it.key to it.value } }
+        store.setText(USED, JSONObject(used.value).toString())
+    }
 
     /** Whether headphones that Android has connected get a notification too, although nobody is looking around in the background. */
     val showsSound = MutableStateFlow(false)
@@ -560,12 +585,14 @@ class ControlHub(private val context: Context, private val store: Store, private
         if (gadget.way.isNear) return false
         scope.launch(Dispatchers.IO) {
             val lan = runCatching { network.lanTarget() }.getOrNull()
+            Journal.sent(gadget.place, "UDP 9", "Wake-on-LAN for $mac") { "FF FF FF FF FF FF, then 16 times ${mac.replace(':', ' ')}" }
             for (address in listOfNotNull("255.255.255.255", lan?.target?.subnet?.let { Ip.format(it.broadcast) }, gadget.address)) runCatching { WakeOnLan.send(mac, address, binder = lan?.binder ?: NetBinder.Default) }
         }
         return true
     }
 
     private companion object {
+        const val USED = "devices.used"
         const val GONE = 150_000L
         const val FORGOTTEN = 3 * 3_600_000L
     }

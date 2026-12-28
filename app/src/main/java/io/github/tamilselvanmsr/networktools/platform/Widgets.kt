@@ -1,0 +1,384 @@
+package io.github.tamilselvanmsr.networktools.platform
+
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.widget.RemoteViews
+import io.github.tamilselvanmsr.networktools.core.Problems
+import io.github.tamilselvanmsr.networktools.core.attempt
+import io.github.tamilselvanmsr.networktools.core.control.Appliance
+import io.github.tamilselvanmsr.networktools.core.control.Beacons
+import io.github.tamilselvanmsr.networktools.core.control.Doing
+import io.github.tamilselvanmsr.networktools.core.control.Journal
+import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.LastState
+import io.github.tamilselvanmsr.networktools.core.control.Quick
+import io.github.tamilselvanmsr.networktools.core.control.Roster
+import io.github.tamilselvanmsr.networktools.core.control.Tile
+import io.github.tamilselvanmsr.networktools.core.control.Tiles
+import io.github.tamilselvanmsr.networktools.core.control.Way
+import io.github.tamilselvanmsr.networktools.core.control.brief
+import io.github.tamilselvanmsr.networktools.core.control.isNear
+import io.github.tamilselvanmsr.networktools.core.control.place
+import io.github.tamilselvanmsr.networktools.core.control.tells
+import io.github.tamilselvanmsr.networktools.core.net.Ip
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
+
+/** The widgets for the home screen. */
+enum class WidgetKind(val receiver: Class<out AppWidgetProvider>, val title: String, val summary: String) {
+    DEVICES(DevicesWidget::class.java, "My devices", "Who is connected, who is available, and the buttons that each of them needs most. The last used ones come first."),
+    REMOTE(RemoteWidget::class.java, "Remote", "The remote control of one device. The arrow goes on to the next one."),
+    NETWORK(NetworkWidget::class.java, "Network", "Where the phone is connected, how fast the router and the internet answer, and how many devices are online."),
+}
+
+/** Android calls it when somebody adds, resizes or removes a widget, and every half an hour. */
+abstract class HomeWidget : AppWidgetProvider() {
+    private val kind get() = WidgetKind.entries.first { it.receiver == javaClass }
+
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = later(context) { widgets ->
+        widgets.count()
+        widgets.paint(kind)
+        widgets.renew(kind, isAsked = false)
+    }
+
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle?) = later(context) { it.paint(kind) }
+
+    override fun onDeleted(context: Context, ids: IntArray) = later(context) { widgets ->
+        ids.forEach { widgets.choose(it, "") }
+        widgets.count()
+    }
+}
+
+class DevicesWidget : HomeWidget()
+class RemoteWidget : HomeWidget()
+class NetworkWidget : HomeWidget()
+
+/** Hears the buttons of the widgets. */
+class WidgetOrders : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val argument = intent.getStringExtra(ARGUMENT).orEmpty()
+        when (intent.action) {
+            PRESS -> Quick.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA) }?.let { quick -> later(context) { it.press(argument, quick) } }
+            RENEW -> WidgetKind.entries.firstOrNull { it.name == argument }?.let { kind -> later(context) { it.renew(kind, isAsked = true) } }
+            NEXT -> argument.toIntOrNull()?.let { id -> later(context) { it.goOn(id) } }
+        }
+    }
+
+    companion object {
+        const val PRESS = "press"
+        const val RENEW = "renew"
+        const val NEXT = "next"
+        const val ARGUMENT = "argument"
+        const val EXTRA = "extra"
+    }
+}
+
+/** Hears from Android when something connects or leaves over Bluetooth, also while the app is not running. It is only awake as long as there are widgets. */
+class LinkReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != BluetoothDevice.ACTION_ACL_CONNECTED && intent.action != BluetoothDevice.ACTION_ACL_DISCONNECTED) return
+        later(context) { widgets ->
+            // What the connection is for only turns out a moment later.
+            delay(2_000)
+            widgets.lookAtBluetooth()
+            widgets.paint(WidgetKind.DEVICES)
+            widgets.paint(WidgetKind.REMOTE)
+        }
+    }
+}
+
+/** Android ends an app that keeps it waiting for ten seconds. */
+private const val LIMIT = 8_500L
+
+private fun BroadcastReceiver.later(context: Context, work: suspend (Widgets) -> Unit) {
+    val pending = goAsync()
+    val widgets = (context.applicationContext as NetworkToolsApp).services.widgets
+    widgets.scope.launch(Problems.handler) {
+        try {
+            withTimeoutOrNull(LIMIT) { work(widgets) }
+        } finally {
+            pending?.finish()
+        }
+    }
+}
+
+/** How the phone's own connection is, as the widget shows it. @param router and [internet] are delays in milliseconds. Null when nobody has answered */
+data class NetworkLook(val name: String, val kind: LinkKind, val address: String, val router: Double?, val internet: Double?, val online: Int, val time: Long) {
+    fun toJson(): JSONObject = JSONObject().put("name", name).put("kind", kind.name).put("address", address).put("router", router).put("internet", internet).put("online", online).put("time", time)
+
+    companion object {
+        fun parse(text: String): NetworkLook? = runCatching {
+            val json = JSONObject(text)
+            fun number(name: String) = json.optDouble(name).takeIf { !it.isNaN() }
+            NetworkLook(json.getString("name"), LinkKind.entries.first { it.name == json.getString("kind") }, json.optString("address"), number("router"), number("internet"), json.optInt("online"), json.optLong("time"))
+        }.getOrNull()
+    }
+}
+
+/** Fills the widgets, does what their buttons say, and keeps them right while the app is running. */
+class Widgets(private val context: Context, private val services: Services) {
+    private val manager: AppWidgetManager? = runCatching { AppWidgetManager.getInstance(context) }.getOrNull()
+    private val hub get() = services.controls
+    private val store get() = services.store
+    private val views = WidgetViews(context)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + Problems.handler)
+
+    /** Whether there are any on the home screen. */
+    private val present = MutableStateFlow(false)
+
+    /** Which of them are looking for news right now. */
+    private val busy = MutableStateFlow(emptySet<WidgetKind>())
+    private val states: ConcurrentHashMap<String, LastState> by lazy {
+        val json = runCatching { JSONObject(store.text(STATES, "{}")) }.getOrDefault(JSONObject())
+        ConcurrentHashMap(json.keys().asSequence().mapNotNull { id -> json.optJSONObject(id)?.let { id to LastState.fromJson(it) } }.toMap())
+    }
+
+    fun ids(kind: WidgetKind): List<Int> = runCatching { manager?.getAppWidgetIds(ComponentName(context, kind.receiver))?.toList() }.getOrNull().orEmpty()
+
+    /** Whether this home screen lets an app offer its widgets. */
+    val canOffer: Boolean get() = runCatching { manager?.isRequestPinAppWidgetSupported }.getOrNull() == true
+
+    fun offer(kind: WidgetKind): Boolean = runCatching { manager?.requestPinAppWidget(ComponentName(context, kind.receiver), null, null) }.getOrNull() == true
+
+    /** Looks how many widgets there are. Without any, nothing of this costs anything. */
+    fun count() {
+        present.value = WidgetKind.entries.any { ids(it).isNotEmpty() }
+        val state = if (present.value) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        runCatching { context.packageManager.setComponentEnabledSetting(ComponentName(context, LinkReceiver::class.java), state, PackageManager.DONT_KILL_APP) }
+    }
+
+    /** Runs as long as the app. */
+    suspend fun keep() {
+        count()
+        present.collectLatest { isPresent ->
+            if (!isPresent) return@collectLatest
+            coroutineScope {
+                launch {
+                    changes().conflate().collect {
+                        paint(WidgetKind.DEVICES)
+                        paint(WidgetKind.REMOTE)
+                        // Android slows down whoever repaints all the time.
+                        delay(1_200)
+                    }
+                }
+                launch {
+                    services.network.changes().map { all -> all.firstOrNull { it.isActive }?.let { Triple(it.kind, it.ipv4, it.validated) } }.distinctUntilChanged().collectLatest {
+                        // A connection changes many times while it comes up.
+                        delay(3_000)
+                        renew(WidgetKind.NETWORK, isAsked = false)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Emits whenever a device has changed in a way that a widget would show. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun changes(): Flow<Any> {
+        val held = hub.held.flatMapLatest { all -> if (all.isEmpty()) flowOf(emptyList()) else combine(all.map { one -> one.control.doing.map { one.appliance.id to it.brief() } }) { it.toList() } }
+        val linked = hub.bluetooth.beacons.map { all -> all.filter { it.isPaired || it.isConnected }.map { listOf(it.address, it.title, it.isConnected, it.battery, it.kind) }.toSet() }
+        return combine(held, hub.book.all, linked, hub.used) { a, b, c, d -> listOf(a, b, c, d) }.distinctUntilChanged()
+    }
+
+    suspend fun lookAtBluetooth() {
+        if (hub.bluetooth.state == BluetoothState.READY) attempt { hub.bluetooth.lookAtPaired() }
+    }
+
+    /** Every device that a widget could show, in the order of the list. */
+    suspend fun tiles(): List<Tile> {
+        val mine = hub.book.load().filter { it.best.way != Way.SOUND }
+        if (hub.bluetooth.beacons.value.isEmpty()) lookAtBluetooth()
+        val beacons = hub.bluetooth.beacons.value
+        val held = hub.held.value.map { it.appliance to it.control.doing.value }
+        val roster = Roster.of(beacons, emptyList(), System.currentTimeMillis()) { beacon -> beacon.obeys || held.any { Beacons.isSame(beacon, it.first) } || !beacon.isConnected && mine.any { Beacons.isSame(beacon, it) } }
+        for (beacon in roster.connected) if (beacon.kind.isSound) hub.book.keepForNow(Appliance("sound:${beacon.address}", listOf(beacon.toSound())))
+        return Tiles.of(held, roster, mine, states, hub.used.value, System.currentTimeMillis())
+    }
+
+    /** Makes the widget with this number the remote control for one device. @param device its id, or "" for whichever was used last */
+    fun choose(id: Int, device: String) = store.setText(DEVICE + id, device)
+
+    /** The device of one remote control, and what the app knows about it. */
+    private suspend fun chosen(id: Int, tiles: List<Tile>): Pair<Appliance, Tile>? {
+        val wanted = store.text(DEVICE + id)
+        val tile = tiles.firstOrNull { it.id == wanted && wanted.isNotEmpty() } ?: tiles.firstOrNull { it.quick.isNotEmpty() && wanted.isEmpty() }
+        if (tile != null) return hub.book.find(tile.id)?.let { it to tile }
+        // Headphones that are switched off are not in the list, but they are still what this widget is for.
+        return hub.book.find(wanted)?.let { it to Tile(it.id, it.title, it.kind, "Not connected", isOn = false, isConnected = false, quick = Quick.few(it.best)) } ?: tiles.firstOrNull { it.quick.isNotEmpty() }?.let { other -> hub.book.find(other.id)?.let { it to other } }
+    }
+
+    /** Goes on to the next device that can be controlled. */
+    suspend fun goOn(id: Int) {
+        val tiles = tiles()
+        val all = tiles.filter { it.quick.isNotEmpty() && it.id.isNotEmpty() }
+        if (all.isEmpty()) return
+        val now = chosen(id, tiles)?.second?.id
+        choose(id, all[(all.indexOfFirst { it.id == now } + 1) % all.size].id)
+        paint(WidgetKind.REMOTE)
+    }
+
+    /** Draws all widgets of one kind anew, from what is known. */
+    suspend fun paint(kind: WidgetKind) {
+        val ids = ids(kind)
+        if (ids.isEmpty()) return
+        val tiles = if (kind == WidgetKind.NETWORK) emptyList() else tiles()
+        for (id in ids) {
+            val options = runCatching { manager?.getAppWidgetOptions(id) }.getOrNull() ?: Bundle()
+            fun size(name: String, usual: Int) = options.getInt(name).takeIf { it > 0 } ?: usual
+            val chosen = if (kind == WidgetKind.REMOTE) chosen(id, tiles) else null
+            // Turned on its side, the home screen gives a widget another shape.
+            val upright = views(kind, id, tiles, chosen, size(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 300), size(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 180))
+            val sideways = views(kind, id, tiles, chosen, size(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 400), size(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 120))
+            attempt { manager?.updateAppWidget(id, RemoteViews(sideways, upright)) }
+        }
+    }
+
+    private fun views(kind: WidgetKind, id: Int, tiles: List<Tile>, chosen: Pair<Appliance, Tile>?, width: Int, height: Int): RemoteViews = when (kind) {
+        WidgetKind.DEVICES -> views.devices(tiles, width, height, kind in busy.value)
+        WidgetKind.REMOTE -> views.remote(id, chosen?.first, chosen?.second, height)
+        WidgetKind.NETWORK -> views.network(NetworkLook.parse(store.text(NETWORK)), store.speedHistory().firstOrNull(), height, kind in busy.value)
+    }
+
+    /** The same picture for the app's own page. */
+    suspend fun sample(kind: WidgetKind): RemoteViews {
+        val tiles = if (kind == WidgetKind.NETWORK) emptyList() else tiles()
+        return views(kind, 0, tiles, if (kind == WidgetKind.REMOTE) chosen(0, tiles) else null, 330, if (kind == WidgetKind.NETWORK) 170 else 220)
+    }
+
+    /** Asks around for news, and shows that it does. @param isAsked whether a person wants it right now, so that it may take more effort */
+    suspend fun renew(kind: WidgetKind, isAsked: Boolean) {
+        if (kind in busy.value) return
+        busy.update { it + kind }
+        try {
+            if (isAsked) paint(kind)
+            withTimeoutOrNull(LIMIT - 2_000) {
+                when (kind) {
+                    WidgetKind.DEVICES -> coroutineScope {
+                        launch {
+                            lookAtBluetooth()
+                            if (isAsked && hub.bluetooth.state == BluetoothState.READY) attempt { hub.bluetooth.scan(4_000, isQuiet = true) }
+                        }
+                        val shown = tiles().filter { !it.isConnected && it.id.isNotEmpty() }.take(8).mapTo(HashSet()) { it.id }
+                        for (appliance in hub.book.load()) if (appliance.id in shown && appliance.best.way.tells && (!appliance.best.way.isNear)) launch { ask(appliance) }
+                    }
+                    WidgetKind.REMOTE -> {
+                        lookAtBluetooth()
+                        val tiles = tiles()
+                        coroutineScope { for (id in ids(kind)) chosen(id, tiles)?.first?.takeIf { it.best.way.tells && !it.best.way.isNear }?.let { launch { ask(it) } } }
+                    }
+                    WidgetKind.NETWORK -> measure()
+                }
+            }
+        } finally {
+            busy.update { it - kind }
+        }
+        paint(kind)
+    }
+
+    /** Has a device say how it is. */
+    private suspend fun ask(appliance: Appliance) {
+        val control = hub.control(appliance.best)
+        control.begin(quiet = true)
+        try {
+            if (control.state.value is ControlState.Failed) control.retry()
+            val state = withTimeoutOrNull(4_500) { control.state.first { it !is ControlState.Connecting } }
+            if (state != ControlState.Ready) return note(appliance.id, LastState("Does not answer", null, System.currentTimeMillis(), isTrouble = true))
+            withTimeoutOrNull(1_500) { control.doing.first { it != Doing() } }
+            note(appliance.id, control.doing.value.let { LastState(it.brief(), it.on ?: it.climate?.on, System.currentTimeMillis()) })
+        } finally {
+            control.end(quiet = true)
+        }
+    }
+
+    private fun note(id: String, state: LastState) {
+        states[id] = state
+        store.setText(STATES, JSONObject(states.entries.sortedByDescending { it.value.time }.take(60).associate { it.key to it.value.toJson() }).toString())
+    }
+
+    /** Does what a button says. */
+    suspend fun press(id: String, quick: Quick) {
+        val appliance = hub.book.find(id) ?: id.takeIf { it.startsWith("sound:") }?.let {
+            // After the app has been closed, only Android knows the headphones.
+            lookAtBluetooth()
+            tiles()
+            hub.book.find(id)
+        } ?: return
+        hub.use(id)
+        val control = hub.control(appliance.best)
+        Journal.step(control.gadget.place, "Widget", "Somebody has touched “${quick.label}”")
+        control.begin(quiet = true)
+        try {
+            if (control.state.value is ControlState.Failed) control.retry()
+            val state = withTimeoutOrNull(5_500) { control.state.first { it !is ControlState.Connecting } }
+            if (state != ControlState.Ready) {
+                // A TV that sleeps hears nothing but its own name.
+                val canWake = quick == Quick.POWER && "mac" in control.gadget.details
+                if (canWake) control.press(Key.POWER)
+                note(id, LastState(if (canWake) "Waking it up" else "Does not answer", null, System.currentTimeMillis(), isTrouble = true))
+            } else {
+                control.problem.value = null
+                val done = CompletableDeferred<Unit>()
+                control.run { quick.perform(it) }
+                control.run { done.complete(Unit) }
+                val isDone = withTimeoutOrNull(2_200) { done.await() } != null
+                // The device answers a moment later.
+                if (control.gadget.way.tells) delay(300)
+                val now = System.currentTimeMillis()
+                val trouble = control.problem.value ?: if (isDone) null else "Does not answer"
+                note(id, if (trouble != null) LastState(trouble, null, now, isTrouble = true) else control.doing.value.let { LastState(it.brief().ifEmpty { "Sent “${quick.label}”" }, it.on ?: it.climate?.on, now) })
+            }
+        } finally {
+            control.end(quiet = true)
+        }
+        paint(WidgetKind.DEVICES)
+        paint(WidgetKind.REMOTE)
+    }
+
+    /** Looks at the phone's own connection. */
+    private suspend fun measure() = withContext(Dispatchers.IO) {
+        val monitor = services.network
+        val now = monitor.active()
+        val name = services.networks.current.value.takeIf { it.isNotEmpty() && now.kind == LinkKind.WIFI } ?: now.title
+        val router = Ip.parseV4(now.gateway)?.takeIf { now.kind != LinkKind.VPN && now.kind != LinkKind.NONE }
+        val anchors = ANCHORS.mapNotNull(Ip::parseV4)
+        val times = ConcurrentHashMap<Int, Double>()
+        if (now.kind != LinkKind.NONE) attempt { AndroidLinkLayer(monitor.defaultNetwork()).sweep(listOfNotNull(router) + anchors, 1_200) { address, rtt, _ -> times[address] = rtt } }
+        val lan = attempt { monitor.lanTarget() }?.takeIf { !it.target.isShared }
+        val online = lan?.let { attempt { services.nearby.present(it).size } } ?: 0
+        store.setText(NETWORK, NetworkLook(name, now.kind, now.ipv4, router?.let(times::get), anchors.firstNotNullOfOrNull(times::get), online, System.currentTimeMillis()).toJson().toString())
+    }
+
+    private companion object {
+        const val STATES = "widget.states"
+        const val DEVICE = "widget.device."
+        const val NETWORK = "widget.network"
+    }
+}

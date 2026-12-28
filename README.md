@@ -3,7 +3,9 @@
 An Android app for looking at networks: what is on your Wi-Fi, which ports are open, how fast and how stable the
 connection is, which cell towers the phone can hear, and which app talks to whom. It also connects to what it finds: SSH
 terminals and files over SMB, FTP, SFTP and WebDAV. The phone can be such a server too. And it is a remote control for TVs,
-lights, speakers, fans and air conditioners. No ads, no accounts, no tracking.
+lights, speakers, fans and air conditioners, with widgets for the home screen. No ads, no accounts, no tracking.
+
+The app has four pages: *Overview*, *Servers*, *Control* and *Tools*. Tap their names at the bottom, or swipe from one to the next.
 
 Needs Android 8.0 or later.
 
@@ -27,11 +29,36 @@ The second page keeps the servers you have saved, those found on your network, o
 | **FTP server** | Offers a folder of this phone to computers on the same network, read-only unless you allow changes, with TLS if you like. |
 | **SSH keys** | Makes Ed25519, ECDSA and RSA keys, or takes in yours. Shares the public key, puts it on a server for you, and keeps the private one encrypted. |
 
+## Widgets
+
+Three widgets for the home screen. *Home screen widgets*, at the end of the Control page, shows how they look and adds them.
+
+| Widget | What it shows and does |
+|---|---|
+| **My devices** | How many devices are connected and available. One line for each, with its state, its battery and the buttons it needs most |
+| **Remote** | The remote control of one device. The arrow goes on to the next one |
+| **Network** | The connection, the delay to the router and to the internet, how many devices are online, and the last speed test |
+
+The buttons also work while the app is closed. While it runs, the widgets are always up to date. Otherwise they look every half an
+hour, or when you touch the arrow.
+
+## Developer log
+
+At the end of the Control page and of every device's page, the app writes down what goes back and forth: searches, pairing and
+connecting, each order, the exact bytes, codes and messages, the port and the way they went, and what came back. *Open* leads to
+the whole log, where you can search, filter by device or kind, pause it, and share it as a file.
+
+Passwords, keys and typed text are never written down. The log stays in memory: it holds the last 2,000 lines and ends with the app.
+
 ## Control
 
 The third page makes the phone a remote control. **Scan everything nearby** looks on the Wi-Fi and over Bluetooth at the same
 time. Tap a device to get the buttons, sliders, colour wheel or touchpad that fit it. The volume keys of the phone work there,
-too. Whatever is connected stands first, each device once, and then those that you have used, with a power button each.
+too.
+
+The top of the page says how many devices are **connected** and how many are **available**, for the Wi-Fi and for Bluetooth.
+Below that, the page lists them in this order: *Connected now*, *My devices*, *Available, not connected*, and *Paired, not
+connected*. Each device appears once, and each connected or paired one has a button to connect or disconnect it.
 
 **Look around in the background**, at the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
 closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
@@ -59,9 +86,13 @@ A device stays connected after you leave its page, and has a notification of its
   send infrared, not receive it, so a Broadlink hub has to listen. Its larger models record radio remotes of 315 and 433 MHz, too.
 - **Import a remote** reads the `.ir` files of the Flipper Zero, Pronto codes and Broadlink codes. Every remote can be shared as
   such a file.
-- The number next to *Bluetooth* is that of the devices in range that are not paired with this phone. **Others around with
-  Bluetooth** has them all: first those in range, then those that are paired with it, then those that were here earlier. Each has
-  a page with its signal, distance, battery, services and history, and with *Connect*, *Pair* or *Forget*.
+- **Bluetooth devices** each have a page with their signal, distance, battery, services and history. Mice, keyboards,
+  trackpads, gamepads, pens, cars, printers, locks and trackers are told apart by their class, their name and what Android makes
+  of their buttons. For a keyboard, mouse or gamepad, the page also names the exact model and has a field to try it.
+- Android keeps disconnecting a mouse, keyboard or gamepad to itself. *Disconnect* therefore opens Android's page for that very
+  device, where one more touch does it.
+- **Know more devices by name** fetches two public lists from GitHub (about 1.1 MB): the official numbers of Bluetooth, and those
+  of USB devices. With them, the app names more makers, services and models. It can check for new ones once a week.
 - **Headsets and speakers** get a page with volume, playback and battery. Both addresses of a headset that speaks the old and the new
   kind of Bluetooth, such as those by Jabra, appear as one device.
 - Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.
@@ -89,7 +120,7 @@ confirmation or a login gets one from you.
 | **Firewall** | Keeps apps offline on Wi-Fi or mobile data, and blocks hosts, addresses and ports. *Has to be unlocked.* |
 | **Malware detection** | Warns when an app contacts a host known for malware, phishing or crime, and blocks it. *Has to be unlocked.* |
 | **More** | DNS lookup (also over HTTPS), Whois, web and TLS inspector, subnet calculator, Wake-on-LAN. |
-| **Problem reports** | If something goes wrong inside the app, it writes down what and where. You can read the report, share it or delete it. Nothing is sent by itself. |
+| **Problem reports** | Appears among the tools once the app has crashed, and says what went wrong and where. You can read the report, share it or delete it. Nothing is sent by itself. |
 
 Addresses have a colour for what they are: public ones are blue, CGNAT is yellow, and each private block has its own, with the letter
 of its class: *Private A* (`10.x`) is pink, *B* (`172.16` to `172.31`) teal, and *C* (`192.168.x`) green. Tap the tag to read more.
@@ -257,7 +288,7 @@ for your public address and measure the delay to the internet while they are ope
 | Whois servers | Whois |
 | BeaconDB | Locating cell towers, after you press the button |
 | GitLab, Spamhaus, GitHub | Lists of harmful hosts, once a day while the malware detection is on |
-| GitHub | The list of infrared remotes, and each remote you try from it, after you ask for them |
+| GitHub | The list of infrared remotes, and each remote you try from it, after you ask for them. The names of makers and models too, and once a week if you turn that on |
 
 Terminals and file servers connect straight to the server you enter, and to nobody else. What you save about them stays on
 the phone. The same goes for the devices you control: commands go straight to them, and never through a maker's cloud. What a
@@ -313,6 +344,18 @@ A pushed tag also publishes the APK as a GitHub release.
   [MBassador](https://github.com/bennidi/mbassador) and [SLF4J](https://www.slf4j.org/) (MIT licence)
 - [Apache MINA SSHD](https://mina.apache.org/sshd-project/) for the SSH server (Apache License 2.0)
 - [Bouncy Castle](https://www.bouncycastle.org/) for the ciphers that Android lacks (MIT licence)
+
+## Names of makers and models
+
+Downloaded only when you ask for them, and then kept on your phone:
+
+- [bluetooth-numbers-database](https://github.com/NordicSemiconductor/bluetooth-numbers-database) by Nordic Semiconductor
+- [usb.ids](https://github.com/usbids/usbids), the list of USB vendors and devices
+
+## Pictures
+
+The pictures in widgets and notifications are [Material icons](https://github.com/google/material-design-icons) by Google
+(Apache License 2.0).
 
 ## Infrared codes
 

@@ -75,11 +75,16 @@ object Finder {
      * @param onChecked counts the ports that have been looked at. There are [portCount] on every device
      */
     suspend fun search(broadcasts: List<InetAddress>, hosts: List<InetAddress>, binder: NetBinder = NetBinder.Default, durationMs: Long = 7000, onChecked: () -> Unit = {}, onStranger: (Stranger) -> Unit = {}, onFound: (Gadget) -> Unit) = coroutineScope {
+        Journal.step("", "Network", "Looks for devices, and asks ${hosts.size} addresses one by one") {
+            "mDNS: all services, to 224.0.0.251 port 5353\nSSDP: ${targets.joinToString()}, to 239.255.255.250 port 1900\nLights and plugs: UDP 38899 (WiZ), 9999 (Kasa), 20002 (Tapo), 56700 (LIFX), 54321 (Xiaomi), 48899 (Magic Home), 4001 (Govee), 1982 (Yeelight); hears UDP 6666, 6667 and 7000 (Tuya)\n" +
+                "Hubs and receivers: UDP 80 (Broadlink), 60128 (Onkyo)\nTCP: ${ports.joinToString()}\nTo everybody at ${broadcasts.joinToString { it.hostAddress.orEmpty() }}"
+        }
         launch(Dispatchers.IO) {
             val told = ConcurrentHashMap.newKeySet<String>()
             Mdns.browse(durationMs, binder, { isActive }) { result ->
                 for (service in result.services) {
                     if (Ip.parseV4(service.address) == null || service.port <= 0 || !told.add("${service.type} ${service.instance} ${service.address} ${service.port}")) continue
+                    Journal.heard(service.address, "mDNS 5353", "Announces ${service.type} at port ${service.port}: ${service.instance}") { service.txt.entries.joinToString("\n") { "${it.key}=${it.value}" } }
                     announced(service)?.let(onFound)
                     stranger(service)?.let(onStranger)
                 }
@@ -87,12 +92,14 @@ object Finder {
         }
         launch(Dispatchers.IO) {
             val replies = Ssdp.discover(durationMs * 2 / 3, binder, { isActive }, targets)
+            for ((from, reply) in replies) Journal.heard("$from".removePrefix("/").substringBefore(':'), "SSDP 1900", "Answers as ${reply["st"] ?: reply["server"] ?: "somebody"}") { reply.entries.joinToString("\n") { "${it.key}: ${it.value}" } }
             for (reply in replies.values.filter { it["location"].orEmpty().isNotEmpty() }.distinctBy { it["location"] }) launch(Dispatchers.IO) { described(Ssdp.describe(reply, binder)).forEach { confirm(it, binder)?.let(onFound) } }
         }
         launch { SmartHome.discover(broadcasts, hosts, durationMs - 1000, binder) { device -> smart(device)?.let(onFound) ?: stranger(device)?.let(onStranger) } }
         launch(Dispatchers.IO) { ask(broadcasts, hosts, durationMs - 1000, binder, onFound) }
         if (hosts.isNotEmpty()) PortScanner.multi(hosts, ports, connections = 256, timeoutMs = 1200, retries = 1, binder = binder) { result ->
             onChecked()
+            if (result.state == PortState.OPEN) Journal.heard(result.host, "TCP ${result.port}", "Port ${result.port} is open")
             if (result.state == PortState.OPEN) launch(Dispatchers.IO) { look(result.host, result.port, binder).forEach(onFound) }
         }
     }

@@ -28,7 +28,7 @@ class NearbyTest {
         for (name in listOf("JBL Flip 6", "SRS-XB13", "Echo Dot")) assertEquals(name, GadgetKind.SPEAKER, Beacons.kindOf(name))
         assertEquals(GadgetKind.WATCH, Beacons.kindOf("Galaxy Watch6"))
         assertEquals(GadgetKind.PHONE, Beacons.kindOf("realme GT 6T"))
-        assertEquals(GadgetKind.INPUT, Beacons.kindOf("MX Keys Mini"))
+        assertEquals(GadgetKind.KEYBOARD, Beacons.kindOf("MX Keys Mini"))
         assertEquals("Jabra", Beacons.makerOf("Jabra Evolve2 55"))
         // Without a name, only the number of the maker tells.
         val silent = Beacons.read("70:BF:92:00:00:01", "", Advert.parse(byteArrayOf(5, 0xFF.toByte(), 0x67, 0, 1, 2)), -50, canConnect = true, seen = 1)

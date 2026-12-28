@@ -278,6 +278,7 @@ class DenonLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
     private fun tell(command: String, waitMs: Int = 250) {
         val line = socket ?: throw IOException("Not connected")
         try {
+            Journal.sent(gadget.address, Journal.path(line), "Order $command")
             line.getOutputStream().write("$command\r".toByteArray())
             val answer = StringBuilder()
             val end = System.nanoTime() + waitMs * 1_000_000L
@@ -289,7 +290,7 @@ class DenonLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
                     break
                 }
                 if (byte < 0) throw IOException("The receiver has closed the connection")
-                if (byte == '\r'.code) hear(answer.toString()).also { answer.clear() } else answer.append(byte.toChar())
+                if (byte == '\r'.code) hear(answer.toString().also { text -> Journal.heard(gadget.address, Journal.path(line), text) }).also { answer.clear() } else answer.append(byte.toChar())
             }
         } catch (error: IOException) {
             line.closeQuietly()
@@ -428,6 +429,7 @@ class OnkyoLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
     private fun tell(command: String, waitMs: Int = 200) {
         val line = socket ?: throw IOException("Not connected")
         try {
+            Journal.sent(gadget.address, Journal.path(line), "Order $command") { Journal.hex(packet(command)) }
             line.getOutputStream().write(packet(command))
             val input = DataInputStream(line.getInputStream())
             val end = System.nanoTime() + waitMs * 1_000_000L
@@ -445,7 +447,7 @@ class OnkyoLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
                 val size = input.readInt()
                 if (head !in 16..64 || size !in 0..100_000) throw IOException("The receiver sent something that makes no sense")
                 input.readFully(ByteArray(head - 12))
-                hear(String(ByteArray(size).also(input::readFully)).trimEnd('\r', '\n', '\u001A', '\u0000').removePrefix("!1"))
+                hear(String(ByteArray(size).also(input::readFully)).trimEnd('\r', '\n', '\u001A', '\u0000').removePrefix("!1").also { text -> Journal.heard(gadget.address, Journal.path(line), text) })
             }
         } catch (error: IOException) {
             line.closeQuietly()

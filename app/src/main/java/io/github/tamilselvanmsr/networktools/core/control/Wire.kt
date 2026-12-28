@@ -87,10 +87,28 @@ class ProtoReader(bytes: ByteArray) {
     fun data(field: Int): ByteArray? = fields[field]?.lastOrNull() as? ByteArray
     fun text(field: Int): String = data(field)?.let { String(it) }.orEmpty()
     fun message(field: Int): ProtoReader? = data(field)?.let(::ProtoReader)
+
+    /** For people: "1 = {1 = 622, 2 = "Living room"}". The numbers have no names, because the messages do not carry them. */
+    fun describe(): String = fields.toSortedMap().entries.joinToString(", ") { (field, values) ->
+        values.joinToString(", ") { value ->
+            "$field = " + when (value) {
+                is ByteArray -> words(value) ?: runCatching { "{${ProtoReader(value).describe()}}" }.getOrElse { Journal.hex(value, 64) }
+                else -> "$value"
+            }
+        }
+    }
+
+    private fun words(value: ByteArray): String? = String(value).takeIf { text -> text.length > 1 && text.all { it in ' '..'~' } }?.let { "\"$it\"" }
+
+    companion object {
+        /** What a message says, and the bytes themselves. */
+        fun show(bytes: ByteArray): String = (runCatching { ProtoReader(bytes).describe() }.getOrNull()?.let { "$it\n" } ?: "") + "${bytes.size} bytes: ${Journal.hex(bytes)}"
+    }
 }
 
 /** Messages back and forth over one connection that begins like a web page. Just as much of RFC 6455 as TVs use. */
-class WebSocket private constructor(private val socket: Socket) : AutoCloseable {
+class WebSocket private constructor(private val socket: Socket, private val host: String) : AutoCloseable {
+    private val path = "WebSocket ${socket.port}" + if (socket is javax.net.ssl.SSLSocket) " · TLS" else ""
     private val input = DataInputStream(socket.getInputStream().buffered())
     private val random = SecureRandom()
 
@@ -98,7 +116,10 @@ class WebSocket private constructor(private val socket: Socket) : AutoCloseable 
     var isOpen = true
         private set
 
-    fun send(text: String) = send(1, text.toByteArray())
+    fun send(text: String) {
+        Journal.sent(host, path, "Message, ${text.length} characters") { text }
+        send(1, text.toByteArray())
+    }
 
     @Synchronized
     private fun send(kind: Int, body: ByteArray) {
@@ -149,13 +170,16 @@ class WebSocket private constructor(private val socket: Socket) : AutoCloseable 
                 val body = ByteArray(size).also(input::readFully)
                 if (mask != null) for (index in body.indices) body[index] = (body[index].toInt() xor mask[index % 4].toInt()).toByte()
                 when (first and 0x0F) {
-                    8 -> throw EOFException("The device has closed the connection")
+                    8 -> {
+                        Journal.step(host, path, "The device has closed the connection") { if (body.size >= 2) "Reason ${((body[0].toInt() and 0xFF) shl 8) or (body[1].toInt() and 0xFF)} ${String(body, 2, body.size - 2)}" else "" }
+                        throw EOFException("The device has closed the connection")
+                    }
                     9 -> send(10, body)
                     10 -> Unit
                     else -> {
                         whole.write(body)
                         if (whole.size() > MOST) throw IOException("The message is too long")
-                        if (first and 0x80 != 0) return whole.toString("UTF-8")
+                        if (first and 0x80 != 0) return whole.toString("UTF-8").also { text -> Journal.heard(host, path, "Message, ${text.length} characters") { text } }
                     }
                 }
             } catch (error: IOException) {
@@ -174,7 +198,14 @@ class WebSocket private constructor(private val socket: Socket) : AutoCloseable 
         private const val MOST = 4L * 1024 * 1024
 
         fun open(host: String, port: Int, path: String, tls: Boolean, binder: NetBinder, timeoutMs: Int = Line.PATIENCE): WebSocket {
-            val plain = binder.openTcp(host, port, timeoutMs)
+            val way = "WebSocket $port" + if (tls) " · TLS" else ""
+            Journal.step(host, way, "Opening ${if (tls) "wss" else "ws"}://$host:$port$path")
+            val plain = try {
+                binder.openTcp(host, port, timeoutMs)
+            } catch (error: IOException) {
+                Journal.failed(host, way, "No connection", error)
+                throw error
+            }
             try {
                 val socket = if (tls) Tls.wrap(plain, host, port, timeoutMs) else plain
                 val key = Base64.getEncoder().encodeToString(ByteArray(16).also(SecureRandom()::nextBytes))
@@ -183,10 +214,12 @@ class WebSocket private constructor(private val socket: Socket) : AutoCloseable 
                 // Byte by byte, so that nothing of the first message is lost.
                 val head = readHead(socket.getInputStream())
                 val status = head.lineSequence().first().split(' ').getOrNull(1)?.toIntOrNull()
+                Journal.heard(host, way, if (status == 101) "Connection accepted" else "Connection refused (${status ?: "no HTTP"})") { head.trim() }
                 if (status != 101) throw IOException("The device refuses the connection (${status ?: "no HTTP"})")
-                return WebSocket(socket)
+                return WebSocket(socket, host)
             } catch (error: IOException) {
                 plain.closeQuietly()
+                Journal.failed(host, way, "No connection", error)
                 throw error
             }
         }
@@ -209,7 +242,8 @@ internal object Talk {
     fun udp(address: String, port: Int, question: ByteArray, binder: NetBinder, timeoutMs: Int = 900, tries: Int = 3, fits: (ByteArray) -> Boolean = { true }): ByteArray {
         binder.openUdp(timeoutMs).use { socket ->
             val to = InetAddress.getByName(address)
-            repeat(tries) {
+            repeat(tries) { count ->
+                Journal.sent(address, "UDP $port", if (count == 0) "Question, ${question.size} bytes" else "The same question again, number ${count + 1}") { if (count == 0) Journal.show(question) else "" }
                 socket.send(DatagramPacket(question, question.size, to, port))
                 val end = System.nanoTime() + timeoutMs * 1_000_000L
                 while (true) {
@@ -221,18 +255,35 @@ internal object Talk {
                         break
                     }
                     val answer = packet.data.copyOf(packet.length)
-                    if (packet.address == to && fits(answer)) return answer
+                    val isRight = packet.address == to && fits(answer)
+                    Journal.heard(address, "UDP $port", if (isRight) "Answer, ${answer.size} bytes" else "Something else, ${answer.size} bytes from ${packet.address.hostAddress}") { Journal.show(answer) }
+                    if (isRight) return answer
                     if (System.nanoTime() > end) break
                 }
             }
         }
+        Journal.failed(address, "UDP $port", "No answer after $tries tries of $timeoutMs ms")
         throw IOException("The device does not answer")
     }
 
-    fun tell(address: String, port: Int, message: ByteArray, binder: NetBinder) = binder.openUdp().use { it.send(DatagramPacket(message, message.size, InetAddress.getByName(address), port)) }
+    fun tell(address: String, port: Int, message: ByteArray, binder: NetBinder) = binder.openUdp().use {
+        Journal.sent(address, "UDP $port", "Order, ${message.size} bytes, without waiting for an answer") { Journal.show(message) }
+        it.send(DatagramPacket(message, message.size, InetAddress.getByName(address), port))
+    }
 
-    fun http(address: String, port: Int, path: String, binder: NetBinder, method: String = "GET", body: String = "", type: String = "application/json", tls: Boolean = false, headers: Map<String, String> = emptyMap(), timeoutMs: Int = Line.PATIENCE): HttpReply =
-        HttpProbe.fetch(address, port, tls, path, timeoutMs, binder, maxBytes = 1024 * 1024, method = method, headers = (if (body.isEmpty()) emptyMap() else mapOf("Content-Type" to type)) + (if (body.isEmpty() && method != "GET") mapOf("Content-Length" to "0") else emptyMap()) + headers, content = body.toByteArray())
+    fun http(address: String, port: Int, path: String, binder: NetBinder, method: String = "GET", body: String = "", type: String = "application/json", tls: Boolean = false, headers: Map<String, String> = emptyMap(), timeoutMs: Int = Line.PATIENCE): HttpReply {
+        val way = if (tls) "HTTPS $port" else "HTTP $port"
+        val all = (if (body.isEmpty()) emptyMap() else mapOf("Content-Type" to type)) + (if (body.isEmpty() && method != "GET") mapOf("Content-Length" to "0") else emptyMap()) + headers
+        Journal.sent(address, way, "$method $path") { (all.map { (name, value) -> "$name: $value" } + body).filter { it.isNotEmpty() }.joinToString("\n") }
+        val reply = try {
+            HttpProbe.fetch(address, port, tls, path, timeoutMs, binder, maxBytes = 1024 * 1024, method = method, headers = all, content = body.toByteArray())
+        } catch (error: IOException) {
+            Journal.failed(address, way, "No answer to $method $path", error)
+            throw error
+        }
+        Journal.heard(address, way, "${reply.status} ${reply.reason}".trim()) { (reply.headers.filter { (name) -> name.lowercase() in listOf("content-type", "content-length", "server", "set-cookie", "www-authenticate") }.map { (name, value) -> "$name: $value" } + reply.body.trim()).filter { it.isNotEmpty() }.joinToString("\n") }
+        return reply
+    }
 
     fun HttpReply.good(): HttpReply = apply { if (status !in 200..299) throw IOException(if (status == 401 || status == 403) "The device wants a login" else "The device says no ($status)") }
 

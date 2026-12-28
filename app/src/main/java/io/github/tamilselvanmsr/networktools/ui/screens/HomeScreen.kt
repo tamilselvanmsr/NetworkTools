@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -47,7 +49,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +67,7 @@ import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.ServiceHealth
 import io.github.tamilselvanmsr.networktools.core.net.WebService
 import io.github.tamilselvanmsr.networktools.platform.LinkKind
+import io.github.tamilselvanmsr.networktools.platform.ProblemKind
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.OverviewModel
 import io.github.tamilselvanmsr.networktools.ui.Tool
@@ -84,6 +89,9 @@ import io.github.tamilselvanmsr.networktools.ui.components.color
 import io.github.tamilselvanmsr.networktools.ui.components.millisText
 import io.github.tamilselvanmsr.networktools.ui.signalPercent
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overview", Icons.Rounded.Hub), SERVERS("Servers", Icons.Rounded.Storage), CONTROL("Control", Icons.Rounded.SettingsRemote), TOOLS("Tools", Icons.Rounded.Apps) }
@@ -92,22 +100,41 @@ enum class HomeTab(val title: String, val icon: ImageVector) { OVERVIEW("Overvie
 fun HomeScreen(open: Open, overview: OverviewModel, lan: LanModel, tab: HomeTab, onTab: (HomeTab) -> Unit) {
     // Back leads to the first page before it leaves the app.
     BackHandler(enabled = tab != HomeTab.OVERVIEW) { onTab(HomeTab.OVERVIEW) }
+    val tabs = HomeTab.entries
+    val pager = rememberPagerState(tab.ordinal) { tabs.size }
+    val tell by rememberUpdatedState(onTab)
+    val scope = rememberCoroutineScope()
+    // A touch on the bar moves the pages, and a swipe over the pages moves the bar.
+    LaunchedEffect(tab) { if (pager.settledPage != tab.ordinal) pager.animateScrollToPage(tab.ordinal) }
+    LaunchedEffect(pager) {
+        snapshotFlow { if (pager.isScrollInProgress) -1 else pager.currentPage }.drop(1).collectLatest { page ->
+            if (page < 0) return@collectLatest
+            // Between two touches in quick succession, the pages stand still for a moment.
+            delay(40)
+            tell(tabs[page])
+        }
+    }
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
-                HomeTab.entries.forEach { item -> NavigationBarItem(selected = tab == item, onClick = { onTab(item) }, icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.title) }) }
+                tabs.forEach { item -> NavigationBarItem(selected = pager.targetPage == item.ordinal, onClick = {
+                    scope.launch { pager.animateScrollToPage(item.ordinal) }
+                    onTab(item)
+                }, icon = { Icon(item.icon, contentDescription = null) }, label = { Text(item.title) }) }
             }
         },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         // The status bar's height stays outside the scrolling part, so nothing slides under the clock.
         val insets = WindowInsets.safeDrawing.asPaddingValues()
-        Box(Modifier.fillMaxSize().padding(padding).padding(top = insets.calculateTopPadding()), contentAlignment = Alignment.TopCenter) {
-            when (tab) {
-                HomeTab.OVERVIEW -> OverviewPage(open, overview, lan)
-                HomeTab.SERVERS -> ServersPage(open, lan)
-                HomeTab.CONTROL -> ControlPage(open, lan)
-                HomeTab.TOOLS -> ToolsPage(open)
+        HorizontalPager(pager, Modifier.fillMaxSize().padding(padding).padding(top = insets.calculateTopPadding()), key = { tabs[it] }) { page ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                when (tabs[page]) {
+                    HomeTab.OVERVIEW -> OverviewPage(open, overview, lan)
+                    HomeTab.SERVERS -> ServersPage(open, lan)
+                    HomeTab.CONTROL -> ControlPage(open, lan)
+                    HomeTab.TOOLS -> ToolsPage(open)
+                }
             }
         }
     }
@@ -259,14 +286,17 @@ private object ToolColumns : GridCells {
 }
 
 @Composable
-private fun ToolsPage(open: Open) {
+private fun ToolsPage(open: Open, problems: ProblemsModel = viewModel()) {
+    LaunchedEffect(Unit) { problems.look(isPage = false) }
+    // Nobody needs to think of crashes as long as there are none.
+    val hasCrashed = problems.all.orEmpty().any { (it.kind == ProblemKind.CRASH || it.kind == ProblemKind.FROZEN) && !it.isOld }
     LazyVerticalGrid(
         ToolColumns, Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         for (group in ToolGroup.entries) {
             item(span = { GridItemSpan(maxLineSpan) }) { Text(group.title, Modifier.padding(start = 4.dp, top = 14.dp, bottom = 2.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            items(Tool.entries.filter { it.group == group }) { tool -> ToolCard(tool) { open(tool, "") } }
+            items(Tool.entries.filter { it.group == group && (it != Tool.PROBLEMS || hasCrashed) }) { tool -> ToolCard(tool) { open(tool, "") } }
         }
     }
 }

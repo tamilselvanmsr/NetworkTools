@@ -75,9 +75,10 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         socket = secure
         started = CountDownLatch(1)
         val input = secure.inputStream.buffered()
+        fun next() = readMessage(input).also { bytes -> tellOf(bytes, Note.HEARD, secure, messages) }
         // A TV that does not know the phone hangs up only now.
         try {
-            handle(ProtoReader(readMessage(input)))
+            handle(ProtoReader(next()))
         } catch (error: IOException) {
             secure.closeQuietly()
             if (error is SocketTimeoutException) throw error
@@ -87,7 +88,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
             try {
                 // It says something every five seconds.
                 secure.soTimeout = 20_000
-                while (!secure.isClosed) handle(ProtoReader(readMessage(input)))
+                while (!secure.isClosed) handle(ProtoReader(next()))
             } catch (_: Exception) {
                 // Closed, or it said something that makes no sense.
             } finally {
@@ -148,6 +149,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
 
     private fun send(fill: ProtoWriter.() -> Unit) = write(socket ?: throw IOException("Not connected"), ProtoWriter().apply(fill).bytes)
     private fun write(socket: SSLSocket, bytes: ByteArray) = synchronized(writing) {
+        tellOf(bytes, Note.SENT, socket, if (socket === this.socket) messages else pairing)
         try {
             socket.outputStream.write(framed(bytes))
             socket.outputStream.flush()
@@ -157,7 +159,22 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         }
     }
 
+    /** Tells the journal what a message is for. */
+    private fun tellOf(bytes: ByteArray, kind: Note, socket: SSLSocket, names: Map<Int, String>) {
+        val message = runCatching { ProtoReader(bytes) }.getOrNull()
+        val what = names.entries.firstOrNull { message?.contains(it.key) == true }?.value ?: "Message"
+        val key = if (names === messages) message?.message(10)?.takeIf { kind == Note.SENT } else null
+        val title = if (key == null) what else "Key ${key.number(1)}" + codes.entries.firstOrNull { it.value.toLong() == key.number(1) }?.let { " (${it.key.label})" }.orEmpty() + when (key.number(2)) {
+            1L -> ", down"
+            2L -> ", up"
+            else -> ""
+        }
+        fun write() = if (kind == Note.SENT) Journal.sent(gadget.address, Journal.path(socket), title) { ProtoReader.show(bytes) } else Journal.heard(gadget.address, Journal.path(socket), title) { ProtoReader.show(bytes) }
+        if (what == PING || what == PONG) Journal.routinely(::write) else write()
+    }
+
     private fun pair(identity: Identity, host: Host) {
+        Journal.step(gadget.address, "TCP $pairingPort · TLS", "Pairing: this phone shows its certificate, and the TV shows a code") { "Certificate of this phone: RSA ${identity.publicKey.modulus.bitLength()} bit" }
         val plain = binder.openTcp(gadget.address, pairingPort, PATIENCE)
         try {
             val secure = Tls.wrap(plain, gadget.address, pairingPort, PATIENCE, identity = identity.keyManager)
@@ -172,7 +189,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
             )
 
             fun hear(field: Int) {
-                val answer = ProtoReader(readMessage(input))
+                val answer = ProtoReader(readMessage(input).also { bytes -> tellOf(bytes, Note.HEARD, secure, pairing) })
                 if (answer.number(2) != 200L || field !in answer) throw NotAllowed(if (answer.number(2) == 402L) "That was not the code on the TV." else "The TV does not let this phone in (${answer.number(2)}).")
             }
             tell(10) {
@@ -272,6 +289,12 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     internal companion object {
         private const val IDENTITY = "identity"
         private const val PAIRED = "paired"
+        private const val PING = "Ping: is anybody there?"
+        private const val PONG = "Answer to the ping"
+
+        /** What the fields of the messages are for. */
+        private val messages = mapOf(1 to "Who I am and what I can do", 2 to "Ready for these features", 3 to "Error", 8 to PING, 9 to PONG, 10 to "Key", 20 to "App and text field in front", 21 to "Text for a field", 22 to "A text field wants input", 40 to "Turned on or off", 50 to "Volume", 90 to "Open a link or an app")
+        private val pairing = mapOf(10 to "Pairing: may I?", 11 to "Pairing: go ahead", 20 to "Pairing: which kinds of code", 30 to "Pairing: a code of 6 hexadecimal digits", 31 to "Pairing: agreed", 40 to "Pairing: proof that I know the code", 41 to "Pairing: done")
 
         /** Answering pings, keys, text, power, volume and links to apps. */
         const val WANTED = 1 or 2 or 4 or 32 or 64 or 512

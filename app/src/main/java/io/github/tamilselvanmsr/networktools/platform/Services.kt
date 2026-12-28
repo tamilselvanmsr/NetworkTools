@@ -35,6 +35,8 @@ class Services(private val context: Context, val problems: ProblemBook) {
     val remotes = RemoteHub(context, store)
     val controls = ControlHub(context, store, network)
     val nearby = NearbyWatch(context, this)
+    val names = NameShelf(context, store)
+    val widgets = Widgets(context, this)
     val guard = Guard(context, store, unlocker, ThreatLists(context, store))
 
     private val lock = Mutex()
@@ -129,6 +131,11 @@ class NetworkToolsApp : Application() {
         problems.watch()
         val networks = services.networks
         scope.launch { networks.follow() }
+        scope.launch { services.widgets.keep() }
+        scope.launch {
+            services.names.load()
+            services.names.keepFresh(services.controls.shelf)
+        }
         // On top of Android's own rule, which refuses network calls on the main thread.
         if (BuildConfig.DEBUG) StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder(StrictMode.getThreadPolicy()).detectDiskReads().detectDiskWrites().detectCustomSlowCalls().penaltyLog().build())
     }

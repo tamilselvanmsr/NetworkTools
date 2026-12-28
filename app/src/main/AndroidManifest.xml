@@ -77,6 +77,10 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="smb" />
         </intent>
+        <!-- Android's own page for one Bluetooth device. -->
+        <intent>
+            <action android:name="com.android.settings.BLUETOOTH_DEVICE_DETAIL_SETTINGS" />
+        </intent>
     </queries>
 
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
@@ -138,6 +142,62 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <!-- Asks which device a widget is for. The home screen starts it. -->
+        <activity
+            android:name=".ui.WidgetSetupActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver
+            android:name=".platform.DevicesWidget"
+            android:exported="false"
+            android:label="@string/widget_devices">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_devices" />
+        </receiver>
+        <receiver
+            android:name=".platform.RemoteWidget"
+            android:exported="false"
+            android:label="@string/widget_remote">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_remote" />
+        </receiver>
+        <receiver
+            android:name=".platform.NetworkWidget"
+            android:exported="false"
+            android:label="@string/widget_network">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_network" />
+        </receiver>
+        <receiver
+            android:name=".platform.WidgetOrders"
+            android:exported="false" />
+        <!-- Comes from Android's Bluetooth, which is an app of its own. Only awake while there are widgets. -->
+        <receiver
+            android:name=".platform.LinkReceiver"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
             </intent-filter>
         </receiver>
         <provider

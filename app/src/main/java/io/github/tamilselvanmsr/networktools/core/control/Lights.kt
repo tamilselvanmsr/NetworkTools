@@ -110,10 +110,12 @@ class YeelightLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
         val line = socket ?: throw IOException("Not connected")
         val id = ++count
         try {
-            line.getOutputStream().write((JSONObject().put("id", id).put("method", method).put("params", JSONArray(values.toList())).toString() + "\r\n").toByteArray())
+            val question = JSONObject().put("id", id).put("method", method).put("params", JSONArray(values.toList())).toString()
+            Journal.sent(gadget.address, Journal.path(line), "Order $method") { question }
+            line.getOutputStream().write((question + "\r\n").toByteArray())
             // In between, it reports what has changed.
             repeat(20) {
-                val answer = Talk.json(readLine(line))
+                val answer = Talk.json(readLine(line).also { text -> Journal.heard(gadget.address, Journal.path(line), if ("\"id\"" in text) "Answer" else "Report of a change") { text } })
                 if (answer.optInt("id", -1) == id) return answer.optJSONArray("result") ?: throw IOException("The light says: ${answer.optJSONObject("error")?.optString("message") ?: "no"}")
             }
         } catch (error: IOException) {
@@ -291,11 +293,12 @@ class KasaLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
     private fun ask(question: JSONObject): JSONObject {
         val body = SmartHome.kasaCipher(question.toString().toByteArray(), encrypt = true)
         binder.openTcp(gadget.address, gadget.port.takeIf { it > 0 } ?: 9999, PATIENCE).use { socket ->
+            Journal.sent(gadget.address, Journal.path(socket), "Order ${question.keys().asSequence().firstOrNull { it != "context" }.orEmpty()}, scrambled with TP-Link's old cipher") { "$question\nOn the line, ${body.size + 4} bytes: ${Journal.hex(body)}" }
             socket.getOutputStream().write(ByteBuffer.allocate(4 + body.size).putInt(body.size).put(body).array())
             val input = DataInputStream(socket.getInputStream())
             val size = input.readInt()
             if (size !in 0..200_000) throw IOException("The device gave an answer that makes no sense")
-            return Talk.json(String(SmartHome.kasaCipher(ByteArray(size).also(input::readFully), encrypt = false)))
+            return Talk.json(String(SmartHome.kasaCipher(ByteArray(size).also(input::readFully), encrypt = false)).also { text -> Journal.heard(gadget.address, Journal.path(socket), "Answer, $size bytes") { text } })
         }
     }
 
@@ -391,8 +394,13 @@ class MagicHomeLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
 
     private fun ask(bytes: IntArray, answers: Int): ByteArray {
         binder.openTcp(gadget.address, gadget.port.takeIf { it > 0 } ?: 5577, PATIENCE).use { socket ->
+            Journal.sent(gadget.address, Journal.path(socket), if (bytes[0] == 0x81) "Question: how are you?" else "Order 0x%02X".format(bytes[0])) { Journal.hex(signed(bytes)) }
             socket.getOutputStream().write(signed(bytes))
-            return ByteArray(answers).also { if (answers > 0) DataInputStream(socket.getInputStream()).readFully(it) }
+            return ByteArray(answers).also {
+                if (answers == 0) return@also
+                DataInputStream(socket.getInputStream()).readFully(it)
+                Journal.heard(gadget.address, Journal.path(socket), "Answer, $answers bytes") { Journal.hex(it) }
+            }
         }
     }
 
@@ -477,9 +485,11 @@ class GoveeLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
                 binder.bind(socket)
                 socket.soTimeout = 1200
                 val question = message("devStatus", JSONObject())
+                Journal.sent(gadget.address, "UDP ${gadget.port.takeIf { it > 0 } ?: 4003}", "Question devStatus, the answer comes to port 4002") { String(question) }
                 socket.send(java.net.DatagramPacket(question, question.size, java.net.InetAddress.getByName(gadget.address), gadget.port.takeIf { it > 0 } ?: 4003))
                 val packet = java.net.DatagramPacket(ByteArray(4096), 4096)
                 do socket.receive(packet) while (packet.address.hostAddress != gadget.address)
+                Journal.heard(gadget.address, "UDP 4002", "Answer, ${packet.length} bytes") { String(packet.data, 0, packet.length) }
                 JSONObject(String(packet.data, 0, packet.length)).getJSONObject("msg").getJSONObject("data")
             }
         }.getOrNull() ?: return

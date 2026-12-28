@@ -56,15 +56,19 @@ class BroadlinkLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
         val total = sum(whole)
         whole[0x20] = total.toByte()
         whole[0x21] = (total shr 8).toByte()
-        val answer = Talk.udp(gadget.address, gadget.port.takeIf { it > 0 } ?: 80, whole, binder, timeoutMs = 1500) { it.size >= 0x38 }
+        Journal.sent(gadget.address, "Broadlink", if (kind == 0x65) "Pairing: asks for a key" else "Command 0x%02X, before it gets encrypted".format(kind)) { if (kind == 0x65) "" else Journal.hex(body) }
+        fun ask() = Talk.udp(gadget.address, gadget.port.takeIf { it > 0 } ?: 80, whole, binder, timeoutMs = 1500) { it.size >= 0x38 }
+        // The answer to the pairing holds the key, behind a cipher that everybody knows.
+        val answer = if (kind == 0x65) Journal.discreetly(::ask) else ask()
         val error = ((answer[0x22].toInt() and 0xFF) or (answer[0x23].toInt() shl 8))
+        if (error != 0) Journal.failed(gadget.address, "Broadlink", "The hub answers with error $error")
         when (error) {
             0 -> Unit
             -1, -7 -> throw NotAllowed("The hub does not know this phone")
             -5, -6 -> throw Silence()
             else -> throw IOException("The hub says no ($error)")
         }
-        return crypt(answer.copyOfRange(0x38, 0x38 + (answer.size - 0x38) / 16 * 16), encrypt = false)
+        return crypt(answer.copyOfRange(0x38, 0x38 + (answer.size - 0x38) / 16 * 16), encrypt = false).also { plain -> if (kind != 0x65) Journal.heard(gadget.address, "Broadlink", "Answer, decrypted") { Journal.hex(plain) } }
     }
 
     /** The hub has not heard anything yet. */

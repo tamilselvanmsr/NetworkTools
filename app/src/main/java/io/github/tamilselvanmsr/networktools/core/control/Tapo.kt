@@ -65,6 +65,7 @@ class TapoLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
     private fun post(path: String, body: ByteArray): ByteArray {
         binder.openTcp(gadget.address, gadget.port.takeIf { it > 0 } ?: 80, PATIENCE).use { socket ->
             val head = "POST $path HTTP/1.1\r\nHost: ${gadget.address}\r\nContent-Type: application/octet-stream\r\nContent-Length: ${body.size}\r\nConnection: close\r\n" + (if (cookie.isEmpty()) "" else "Cookie: $cookie\r\n") + "\r\n"
+            Journal.sent(gadget.address, Journal.path(socket), if ("handshake" in path) "Handshake: POST $path" else "POST $path, encrypted") { "${body.size} bytes" }
             socket.getOutputStream().write(head.toByteArray() + body)
             val input = socket.getInputStream()
             val text = StringBuilder()
@@ -75,6 +76,7 @@ class TapoLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
             }
             val lines = text.lines()
             val status = lines.first().split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+            Journal.heard(gadget.address, Journal.path(socket), "HTTP $status to $path")
             if (status == 403) throw Expired()
             if (status != 200) throw IOException("The device says no ($status)")
             lines.firstOrNull { it.startsWith("Set-Cookie:", ignoreCase = true) }?.let { cookie = it.substringAfter(':').trim().substringBefore(';') }
@@ -98,7 +100,8 @@ class TapoLine(gadget: Gadget, binder: NetBinder) : Line(gadget, binder) {
         fun once(): String {
             val cipher = cipher ?: throw IOException("Not connected")
             val (number, body) = cipher.encrypt(question)
-            return String(cipher.decrypt(number, post("/app/request?seq=$number", body)))
+            Journal.sent(gadget.address, "KLAP", "Order $method, before it gets encrypted") { String(question) }
+            return String(cipher.decrypt(number, post("/app/request?seq=$number", body))).also { text -> Journal.heard(gadget.address, "KLAP", "Answer to $method, decrypted") { text } }
         }
         val answer = Talk.json(
             try {

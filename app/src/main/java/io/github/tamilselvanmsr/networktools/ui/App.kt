@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -79,6 +80,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.HomeTab
 import io.github.tamilselvanmsr.networktools.ui.screens.InfoScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.InfraredScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.IperfScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.JournalScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.KeyboardScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.KeysScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.LanModel
@@ -105,6 +107,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.UsageScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WakeScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WebScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WhoisScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WidgetsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WifiScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -142,6 +145,8 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     BLUETOOTH("Bluetooth device", "", Icons.Rounded.Bluetooth, null),
     KEYBOARD("Phone as keyboard", "Keyboard, mouse and remote over Bluetooth", Icons.Rounded.Keyboard, null),
     GADGET("Device", "", Icons.Rounded.SettingsRemote, null),
+    LOG("Developer log", "Every signal, code and port", Icons.Rounded.Terminal, null),
+    WIDGETS("Home screen widgets", "Control devices and watch the network from the home screen", Icons.Rounded.Widgets, null),
     NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, null),
     SSH_SERVER("SSH server", "Log in to this phone from a PC", Icons.Rounded.SettingsRemote, null),
     FTP_SERVER("FTP server", "Reach this phone's files from a PC", Icons.Rounded.DriveFolderUpload, null),
@@ -200,10 +205,10 @@ fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
         val page = Tool.entries.firstOrNull { it.name == asked.page }
         if (page != null) {
             if (stack.last().tool != page || stack.last().argument != asked.argument && asked.argument.isNotEmpty()) open(page, asked.argument)
-        } else if (asked.page == HomeTab.CONTROL.name) {
+        } else if (asked.page != HomeTab.SERVERS.name && HomeTab.entries.any { it.name == asked.page }) {
             stack.drop(1).forEach { holder.removeState(it.id) }
             stack = stack.take(1)
-            tab = HomeTab.CONTROL
+            tab = HomeTab.valueOf(asked.page)
         } else if (stack.none { it.tool == Tool.FILES || it.tool == Tool.SHELL }) {
             // Whoever has files or a terminal open is where the notification leads to anyway.
             stack.drop(1).forEach { holder.removeState(it.id) }
@@ -257,6 +262,8 @@ fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
                     Tool.KEYBOARD -> KeyboardScreen(back, open)
                     Tool.GADGET -> GadgetScreen(entry.argument, back, open)
                     Tool.BLUETOOTH -> BluetoothScreen(entry.argument, back, open)
+                    Tool.LOG -> JournalScreen(entry.argument, back)
+                    Tool.WIDGETS -> WidgetsScreen(back)
                     Tool.NEARBY -> NearbyScreen(back, open, lan)
                     Tool.FTP_SERVER -> FtpServerScreen(back)
                     Tool.SSH_SERVER -> SshServerScreen(back, open)

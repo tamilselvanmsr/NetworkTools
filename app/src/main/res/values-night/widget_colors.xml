@@ -1,0 +1,13 @@
+<resources>
+    <color name="widget_back">#0F1113</color>
+    <color name="widget_field">#1A1D21</color>
+    <color name="widget_text">#ECEEF1</color>
+    <color name="widget_quiet">#A3ABB5</color>
+    <color name="widget_accent">#6AABF1</color>
+    <color name="widget_on_accent">#06264D</color>
+    <color name="widget_ripple">#336AABF1</color>
+    <color name="widget_good">#0AAC23</color>
+    <color name="widget_fair">#FBB315</color>
+    <color name="widget_bad">#E5484D</color>
+    <color name="widget_none">#5C646E</color>
+</resources>

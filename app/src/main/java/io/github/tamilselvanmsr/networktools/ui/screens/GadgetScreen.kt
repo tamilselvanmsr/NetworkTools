@@ -73,12 +73,14 @@ import io.github.tamilselvanmsr.networktools.core.control.GattValue
 import io.github.tamilselvanmsr.networktools.core.control.IrFile
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.Names
 import io.github.tamilselvanmsr.networktools.core.control.Pronto
 import io.github.tamilselvanmsr.networktools.core.control.RadioCode
 import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
 import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.isNear
+import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.control.short
 import io.github.tamilselvanmsr.networktools.platform.Ask
 import io.github.tamilselvanmsr.networktools.platform.Control
@@ -126,6 +128,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     val control = remember(gadget) { model.hub.control(gadget) }
     LifecycleStartEffect(control) {
         control.begin(quiet = false)
+        model.hub.use(id)
         onStopOrDispose { control.end(quiet = false) }
     }
     val state by control.state.collectAsState()
@@ -208,6 +211,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 fact("Kind", appliance.kind.label), *doing.facts.filter { (name) -> name !in listOf("Maker", "Model") }.map { fact(it.first, it.second) }.toTypedArray(),
             )
         }
+        item(key = "journal") { JournalPanel(open, appliance.ways.mapTo(HashSet()) { it.place }) }
         if (gadget.way == Way.INFRARED) item(key = "blind") { Text("Infrared goes one way only: the device never answers, so the app cannot know whether it has listened. ${if (sender == null) "Point the phone's upper edge at it." else "Nothing may stand between it and $sender."}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     ask?.let { question -> AskDialog(question) }
@@ -393,13 +397,13 @@ private fun GattPanel(gatt: Gatt, control: Control, isLight: Boolean) {
             Icon(if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = if (isOpen) "Hide" else "Show")
         }
         if (isOpen) for ((service, values) in gatt.values.groupBy { it.service }) {
-            Text(serviceNames[service.short] ?: service.short?.let { "Service %04X".format(it) } ?: "Own service", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
+            Text(serviceNames[service.short] ?: service.short?.let { Names.service(it) ?: "Service %04X".format(it) } ?: "Own service", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
             if (service.short == null) Text("$service", style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (value in values) {
                 Hairline()
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(valueNames[value.id.short] ?: value.id.short?.let { "Value %04X".format(it) } ?: "Value ${value.id.toString().take(8)}", style = MaterialTheme.typography.bodyMedium)
+                        Text(valueNames[value.id.short] ?: value.id.short?.let { Names.value(it) ?: "Value %04X".format(it) } ?: "Value ${value.id.toString().take(8)}", style = MaterialTheme.typography.bodyMedium)
                         contents[value]?.let { bytes -> Text(readable(bytes), style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.primary) }
                     }
                     if (value.canRead) TextButton(onClick = { control.run { gatt.read(value).let { contents[value] = it } } }) { Text("Read") }

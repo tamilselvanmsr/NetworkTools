@@ -24,12 +24,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.hardware.BatteryState
+import android.hardware.input.InputManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.InputDevice
 import android.view.KeyEvent
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -45,6 +50,9 @@ import io.github.tamilselvanmsr.networktools.core.control.Gatt
 import io.github.tamilselvanmsr.networktools.core.control.GattValue
 import io.github.tamilselvanmsr.networktools.core.control.Hid
 import io.github.tamilselvanmsr.networktools.core.control.Host
+import io.github.tamilselvanmsr.networktools.core.control.InputPart
+import io.github.tamilselvanmsr.networktools.core.control.Inputs
+import io.github.tamilselvanmsr.networktools.core.control.Journal
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.KeyboardPort
 import io.github.tamilselvanmsr.networktools.core.control.Line
@@ -75,6 +83,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
+/** What has come of the wish to connect a device or to disconnect it. */
+enum class Outcome {
+    DONE,
+
+    /** Android has taken the order, but the device has not followed. */
+    SILENT,
+
+    /** Android keeps this to its own pages. */
+    REFUSED,
+}
+
 /** What stands in the way of using Bluetooth. */
 enum class BluetoothState { READY, OFF, NOT_ALLOWED, NONE }
 
@@ -85,6 +104,11 @@ class Bluetooth(private val context: Context, private val store: Store) {
     private val adapter: BluetoothAdapter? = manager?.adapter
     private val audio: AudioManager? = context.getSystemService(AudioManager::class.java)
     private val power: PowerManager? = context.getSystemService(PowerManager::class.java)
+    private val input: InputManager? = context.getSystemService(InputManager::class.java)
+
+    /** Keyboards, mice and gamepads, as they were at the last look. */
+    @Volatile
+    private var parts: List<InputPart> = emptyList()
     private val found = MutableStateFlow<List<Beacon>>(emptyList())
 
     /** Everybody who is around or paired: the connected ones first, then the nearest. */
@@ -147,6 +171,7 @@ class Bluetooth(private val context: Context, private val store: Store) {
             found.value = emptyList()
             return@withContext
         }
+        parts = inputParts()
         val links = links()
         val bonded = runCatching { adapter?.bondedDevices }.getOrNull().orEmpty().associateBy { it.address }
         for ((address, device) in bonded) seen[address] = classic(device, seen[address]?.signal, links[address].orEmpty())
@@ -162,15 +187,29 @@ class Bluetooth(private val context: Context, private val store: Store) {
         val news = Channel<Unit>(Channel.CONFLATED)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                write(intent)
                 news.trySend(Unit)
             }
+        }
+        // A mouse is connected first, and only then becomes something that moves the pointer.
+        val plugged = object : InputManager.InputDeviceListener {
+            override fun onInputDeviceAdded(id: Int) {
+                news.trySend(Unit)
+            }
+
+            override fun onInputDeviceRemoved(id: Int) {
+                news.trySend(Unit)
+            }
+
+            override fun onInputDeviceChanged(id: Int) = Unit
         }
         val filter = IntentFilter()
         for (action in listOf(
             BluetoothDevice.ACTION_ACL_CONNECTED, BluetoothDevice.ACTION_ACL_DISCONNECTED, BluetoothDevice.ACTION_BOND_STATE_CHANGED, BluetoothDevice.ACTION_NAME_CHANGED, BluetoothAdapter.ACTION_STATE_CHANGED,
-            BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED, "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED",
+            BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED, BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED, HID_STATE, BATTERY, BluetoothDevice.ACTION_PAIRING_REQUEST,
         )) filter.addAction(action)
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        runCatching { input?.registerInputDeviceListener(plugged, Handler(Looper.getMainLooper())) }
         try {
             while (true) {
                 attempt { lookAtPaired() }
@@ -180,22 +219,72 @@ class Bluetooth(private val context: Context, private val store: Store) {
             }
         } finally {
             runCatching { context.unregisterReceiver(receiver) }
+            runCatching { input?.unregisterInputDeviceListener(plugged) }
         }
+    }
+
+    /** Tells the journal what Android has just announced. */
+    private fun write(intent: Intent) {
+        val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        val place = device?.address.orEmpty()
+        if (device != null) runCatching { device.name }.getOrNull()?.let { Journal.call(place, it) }
+        fun state(name: String) = when (intent.getIntExtra(name, -1)) {
+            BluetoothProfile.STATE_CONNECTED -> "connected"
+            BluetoothProfile.STATE_CONNECTING -> "connecting"
+            BluetoothProfile.STATE_DISCONNECTING -> "disconnecting"
+            else -> "disconnected"
+        }
+
+        fun bond(name: String) = when (intent.getIntExtra(name, -1)) {
+            BluetoothDevice.BOND_BONDED -> "paired"
+            BluetoothDevice.BOND_BONDING -> "pairing"
+            else -> "not paired"
+        }
+        val action = intent.action.orEmpty()
+        val extras = { intent.extras?.let { all -> all.keySet().filter { it != BluetoothDevice.EXTRA_DEVICE && it != BluetoothDevice.EXTRA_PAIRING_KEY }.joinToString("\n") { key -> "${key.substringAfterLast('.')} = ${@Suppress("DEPRECATION") all.get(key)}" } }.orEmpty().let { "$action\n$it" } }
+        val (path, title) = when (action) {
+            BluetoothDevice.ACTION_ACL_CONNECTED -> "Bluetooth link" to "Connected"
+            BluetoothDevice.ACTION_ACL_DISCONNECTED -> "Bluetooth link" to "Disconnected"
+            BluetoothDevice.ACTION_BOND_STATE_CHANGED -> "Bluetooth pairing" to "From ${bond(BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE)} to ${bond(BluetoothDevice.EXTRA_BOND_STATE)}"
+            BluetoothDevice.ACTION_PAIRING_REQUEST -> "Bluetooth pairing" to "Android asks you: ${variants[intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)] ?: "whether to pair"}"
+            BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> "Bluetooth A2DP" to "Music: ${state(BluetoothProfile.EXTRA_STATE)}"
+            BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> "Bluetooth HFP" to "Calls: ${state(BluetoothProfile.EXTRA_STATE)}"
+            HID_STATE -> "Bluetooth HID" to "Keyboard or mouse: ${state(BluetoothProfile.EXTRA_STATE)}"
+            BATTERY -> "Bluetooth" to "Battery at ${intent.getIntExtra("android.bluetooth.device.extra.BATTERY_LEVEL", -1)} %"
+            BluetoothAdapter.ACTION_STATE_CHANGED -> "Bluetooth" to if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) "Bluetooth is on" else "Bluetooth is going on or off"
+            else -> return
+        }
+        Journal.step(place, path, title, extras)
+    }
+
+    /** What is there for typing and pointing, over Bluetooth or by cable. */
+    private fun inputParts(): List<InputPart> = runCatching { InputDevice.getDeviceIds().toList() }.getOrDefault(emptyList()).mapNotNull { id ->
+        val device = runCatching { InputDevice.getDevice(id) }.getOrNull()?.takeIf { !it.isVirtual && (Build.VERSION.SDK_INT < 29 || it.isExternal) } ?: return@mapNotNull null
+        val battery = if (Build.VERSION.SDK_INT >= 31) runCatching { device.batteryState }.getOrNull()?.takeIf { it.isPresent } else null
+        InputPart(
+            device.name.orEmpty(), device.vendorId, device.productId, types = device.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC, points = device.supportsSource(InputDevice.SOURCE_MOUSE), touches = device.supportsSource(InputDevice.SOURCE_TOUCHPAD),
+            plays = device.supportsSource(InputDevice.SOURCE_GAMEPAD) || device.supportsSource(InputDevice.SOURCE_JOYSTICK), draws = device.supportsSource(InputDevice.SOURCE_STYLUS),
+            battery = if (Build.VERSION.SDK_INT >= 31) battery?.capacity?.takeIf { it in 0f..1f }?.let { (it * 100).roundToInt() } else null, isCharging = Build.VERSION.SDK_INT >= 31 && battery?.status == BatteryState.STATUS_CHARGING,
+        )
     }
 
     /** @param links what the device is connected for */
     private fun classic(device: BluetoothDevice, signal: Int?, links: Set<String>): Beacon {
         val old = seen[device.address]
-        val name = runCatching { (if (Build.VERSION.SDK_INT >= 30) device.alias else null) ?: device.name }.getOrNull().orEmpty().ifEmpty { old?.name.orEmpty() }
+        val own = runCatching { device.name }.getOrNull().orEmpty()
+        val name = runCatching { if (Build.VERSION.SDK_INT >= 30) device.alias else null }.getOrNull().orEmpty().ifEmpty { own }.ifEmpty { old?.name.orEmpty() }
         val byClass = runCatching { device.bluetoothClass }.getOrNull()?.let { Beacons.kindOf(it.deviceClass or it.majorDeviceClass) } ?: GadgetKind.OTHER
-        val kind = byClass.takeIf { it != GadgetKind.OTHER } ?: Beacons.kindOf(name).takeIf { it != GadgetKind.OTHER } ?: old?.kind ?: GadgetKind.OTHER
         val isConnected = links.isNotEmpty() || isLinked(device)
+        // A person may have given it another name, but Android files keyboards and mice under their own.
+        val inputs = if (isConnected) Inputs.of(listOf(own, name), parts) else emptyList()
+        val settled = Beacons.settle(byClass, name, inputs).let { if (it == GadgetKind.OTHER || it == GadgetKind.INPUT) Beacons.settle(byClass, own, inputs) else it }
+        val kind = if (settled == GadgetKind.OTHER || settled == GadgetKind.INPUT && old?.kind?.isInput == true) old?.kind ?: settled else settled
         // Android does not always know which kind of Bluetooth a device speaks. One that only exchanges data speaks the new kind.
         val type = runCatching { device.type }.getOrNull() ?: BluetoothDevice.DEVICE_TYPE_UNKNOWN
         val isClassic = if (type == BluetoothDevice.DEVICE_TYPE_UNKNOWN) old?.isClassic ?: (links != setOf("Data")) else type != BluetoothDevice.DEVICE_TYPE_LE
         return Beacon(
-            device.address, name, old?.maker.orEmpty().ifEmpty { Beacons.makerOf(name) }, kind, signal, old?.canConnect ?: false, old?.obeys ?: false, runCatching { device.bondState }.getOrNull() == BluetoothDevice.BOND_BONDED, isConnected,
-            old?.readings.orEmpty(), old?.hint.orEmpty(), old?.details.orEmpty(), old?.seen ?: 0, isClassic, links, if (isConnected) battery(device) else null, old?.offers.orEmpty(), old?.twin.orEmpty(),
+            device.address, name, old?.maker.orEmpty().ifEmpty { inputs.firstNotNullOfOrNull { Inputs.makerOf(it.vendor).ifEmpty { null } } ?: Beacons.makerOf(name).ifEmpty { Beacons.makerOf(own) } }, kind, signal, old?.canConnect ?: false, old?.obeys ?: false, runCatching { device.bondState }.getOrNull() == BluetoothDevice.BOND_BONDED, isConnected,
+            old?.readings.orEmpty(), old?.hint.orEmpty(), old?.details.orEmpty(), old?.seen ?: 0, isClassic, links, if (isConnected) battery(device) ?: Inputs.battery(inputs) else null, old?.offers.orEmpty(), old?.twin.orEmpty(), old?.guess.orEmpty(), inputs,
         )
     }
 
@@ -205,7 +294,7 @@ class Bluetooth(private val context: Context, private val store: Store) {
     /** Headsets tell Android how full their battery is. The way to ask for it is not official either. */
     private fun battery(device: BluetoothDevice): Int? = runCatching { BluetoothDevice::class.java.getMethod("getBatteryLevel").invoke(device) as Int }.getOrNull()?.takeIf { it in 0..100 }
 
-    private val purposes = listOfNotNull(BluetoothProfile.A2DP to "Music", BluetoothProfile.HEADSET to "Calls", if (Build.VERSION.SDK_INT >= 29) BluetoothProfile.HEARING_AID to "Hearing aid" else null, if (Build.VERSION.SDK_INT >= 33) BluetoothProfile.LE_AUDIO to "LE Audio" else null)
+    private val purposes = listOfNotNull(BluetoothProfile.A2DP to "Music", BluetoothProfile.HEADSET to "Calls", HID_HOST to "Input", if (Build.VERSION.SDK_INT >= 29) BluetoothProfile.HEARING_AID to "Hearing aid" else null, if (Build.VERSION.SDK_INT >= 33) BluetoothProfile.LE_AUDIO to "LE Audio" else null)
     private val proxies = ConcurrentHashMap<Int, BluetoothProfile>()
 
     /** When each of those that have not answered was asked. Many phones lack some, but one that Bluetooth has only just started may still come. */
@@ -227,29 +316,41 @@ class Bluetooth(private val context: Context, private val store: Store) {
         return all
     }
 
-    /** @return whether it has worked. Android leaves this to its own settings, and only some versions let other apps ask for it. */
-    suspend fun connect(address: String): Boolean = demand(address, "connect", true)
-    suspend fun disconnect(address: String): Boolean = demand(address, "disconnect", false)
+    /** Android leaves both to its own settings, and only some versions let other apps ask for it. */
+    suspend fun connect(address: String): Outcome = demand(address, "connect", true)
+    suspend fun disconnect(address: String): Outcome = demand(address, "disconnect", false)
 
-    private suspend fun demand(address: String, what: String, wanted: Boolean): Boolean = withContext(Dispatchers.IO) {
-        val device = device(address)?.takeIf { state == BluetoothState.READY } ?: return@withContext false
-        val isTaken = purposes.count { (purpose) -> proxy(purpose)?.let { proxy -> runCatching { proxy.javaClass.getMethod(what, BluetoothDevice::class.java).invoke(proxy, device) as Boolean }.getOrDefault(false) } == true } > 0
-        if (!isTaken) return@withContext false
+    private suspend fun demand(address: String, what: String, wanted: Boolean): Outcome = withContext(Dispatchers.IO) {
+        val device = device(address)?.takeIf { state == BluetoothState.READY } ?: return@withContext Outcome.REFUSED
+        runCatching { device.name }.getOrNull()?.let { Journal.call(address, it) }
+        // Whoever is to be disconnected only needs to hear it from where it is connected.
+        val links = links()[address].orEmpty()
+        val isTaken = purposes.filter { (_, label) -> wanted || links.isEmpty() || label in links }.count { (purpose, label) ->
+            val proxy = proxy(purpose) ?: return@count false
+            val answer = runCatching { proxy.javaClass.getMethod(what, BluetoothDevice::class.java).invoke(proxy, device) as Boolean }
+            Journal.sent(address, "Android", "$what for $label") { "${proxy.javaClass.simpleName}.$what(${device.address}) → ${answer.getOrNull() ?: answer.exceptionOrNull()?.let { error -> (error.cause ?: error).toString() }}" }
+            answer.getOrDefault(false)
+        } > 0
+        if (!isTaken) {
+            Journal.failed(address, "Android", "Android keeps this to its own Bluetooth page")
+            return@withContext Outcome.REFUSED
+        }
         repeat(if (wanted) 20 else 8) {
             delay(500)
             if (address in links() == wanted) {
                 lookAtPaired()
-                return@withContext true
+                return@withContext Outcome.DONE
             }
         }
-        false
+        Journal.failed(address, "Android", "Android has taken the order, but nothing has happened for ${if (wanted) 10 else 4} seconds")
+        Outcome.SILENT
     }
 
     /** Android asks the person, and then tells through [follow]. */
     fun pair(address: String): Boolean = runCatching {
         adapter?.cancelDiscovery()
         device(address)?.createBond() == true
-    }.getOrDefault(false)
+    }.getOrDefault(false).also { Journal.sent(address, "Bluetooth pairing", if (it) "Asked Android to pair" else "Android did not start the pairing") { "BluetoothDevice.createBond() → $it" } }
 
     private suspend fun profile(kind: Int): BluetoothProfile? = withTimeoutOrNull(3000) {
         suspendCancellableCoroutine { waiting ->
@@ -290,8 +391,13 @@ class Bluetooth(private val context: Context, private val store: Store) {
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != BluetoothDevice.ACTION_FOUND) return
                 val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
+                val isNew = !seen.containsKey(device.address)
                 // A headset that answers here may well be connected, so what is known about that stays.
                 seen[device.address] = classic(device, intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, -100).toInt(), seen[device.address]?.links.orEmpty()).copy(seen = SystemClock.elapsedRealtime())
+                if (isNew) seen[device.address]?.let { beacon ->
+                    Journal.call(beacon.address, beacon.name)
+                    Journal.heard(beacon.address, "Bluetooth Classic", "Answers the search: ${beacon.kind.label}, ${beacon.signal} dBm") { "Class ${runCatching { "0x%06X".format(device.bluetoothClass.hashCode()) }.getOrDefault("unknown")}" }
+                }
             }
         }
         lookAtPaired()
@@ -302,10 +408,13 @@ class Bluetooth(private val context: Context, private val store: Store) {
             val filters = if (power?.isInteractive == false) Beacons.wanted.map { (maker, service) -> ScanFilter.Builder().apply { if (maker != null) setManufacturerData(maker, ByteArray(0)) else setServiceUuid(ParcelUuid(UUID.fromString("%08x-0000-1000-8000-00805f9b34fb".format(service)))) }.build() } else null
             runCatching { scanner?.startScan(filters, settings, listener) }
             // Asking for the old kind of Bluetooth takes the radio away from headphones, which then stutter.
-            if (!isPlaying && (!isQuiet || begin - discoveredAt > 60_000)) {
+            val asks = !isPlaying && (!isQuiet || begin - discoveredAt > 60_000)
+            if (asks) {
                 discoveredAt = begin
                 runCatching { adapter?.startDiscovery() }
             }
+            fun note() = Journal.step("", "Bluetooth", "Listens for ${durationMs / 1000} seconds: Low Energy" + if (asks) ", and asks for devices with Classic" else "")
+            if (isQuiet) Journal.routinely(::note) else note()
             val end = begin + durationMs
             while (SystemClock.elapsedRealtime() < end) {
                 delay(700)
@@ -335,8 +444,13 @@ class Bluetooth(private val context: Context, private val store: Store) {
         // One message does not hold everything, and some send several in turns.
         seen[device.address] = if (old == null) fresh.copy(isPaired = device.bondState == BluetoothDevice.BOND_BONDED) else fresh.copy(
             maker = fresh.maker.ifEmpty { old.maker }, kind = if (fresh.kind == GadgetKind.OTHER || old.isClassic && old.kind != GadgetKind.OTHER) old.kind else fresh.kind, isClassic = old.isClassic, links = old.links, battery = old.battery, offers = old.offers + fresh.offers, readings = fresh.readings.ifEmpty { old.readings }, hint = fresh.hint.ifEmpty { old.hint },
-            canConnect = fresh.canConnect || old.canConnect, obeys = fresh.obeys || old.obeys, details = old.details + fresh.details, isPaired = old.isPaired, isConnected = old.isConnected,
+            canConnect = fresh.canConnect || old.canConnect, obeys = fresh.obeys || old.obeys, details = old.details + fresh.details, isPaired = old.isPaired, isConnected = old.isConnected, guess = fresh.guess.ifEmpty { old.guess }, inputs = old.inputs, twin = old.twin,
         )
+        if (old != null) return
+        Journal.call(fresh.address, fresh.name)
+        fun note() = Journal.heard(fresh.address, "Bluetooth LE", "New in the air: ${fresh.title}, ${fresh.signal} dBm") { "${fresh.summary.ifEmpty { "Of an unknown kind" }}${if (fresh.offers.isEmpty()) "" else ", offers ${fresh.offers.joinToString()}"}\nAdvertisement: ${Journal.hex(result.scanRecord?.bytes?.dropLastWhile { it.toInt() == 0 }?.toByteArray() ?: ByteArray(0))}" }
+        // Nameless ones come and go by the dozen.
+        if (fresh.name.isEmpty()) Journal.routinely(::note) else note()
     }
 
     fun gatt(address: String): Gatt = AndroidGatt(context, (adapter ?: throw IOException("This phone has no Bluetooth")).also { if (state != BluetoothState.READY) throw IOException("Bluetooth is off, or this app may not use it") }.getRemoteDevice(address))
@@ -373,6 +487,14 @@ class Bluetooth(private val context: Context, private val store: Store) {
         private const val BOOK = "bluetooth.seen"
         private const val RETRY = 600_000L
 
+        /** Android's part for keyboards and mice, and what it tells about them. It has no official names. */
+        private const val HID_HOST = 4
+        private const val HID_STATE = "android.bluetooth.input.profile.action.CONNECTION_STATE_CHANGED"
+        private const val BATTERY = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED"
+
+        /** What Android asks the person when two devices are to be paired. */
+        private val variants = mapOf(0 to "type in the PIN of the device", 1 to "type in the number that the device shows", 2 to "compare the numbers on both", 3 to "whether to pair", 4 to "type this number on the device", 5 to "type this PIN on the device")
+
         /** What Android wants the person to agree to before the first scan. */
         val permissions: List<String> = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE) else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
@@ -393,10 +515,13 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
         private set
     override val values: List<GattValue> get() = known.keys.toList()
 
+    private val path = "Bluetooth LE GATT"
+
     init {
         var tries = 0
         while (true) {
             answers.clear()
+            Journal.step(device.address, path, "Opening a connection" + if (tries > 0) ", try ${tries + 1}" else "")
             val gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE).also { gatt = it } ?: throw IOException("Android did not open a connection")
             try {
                 await("connect", 12_000)
@@ -409,6 +534,7 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
             }
         }
         isOpen = true
+        Journal.step(device.address, path, "Connected, asks for its services")
         try {
             ask("services") { gatt!!.discoverServices() }
         } catch (error: IOException) {
@@ -424,6 +550,7 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
                 ) to item
             }
         }.toMap()
+        Journal.heard(device.address, path, "${gatt!!.services.size} services with ${known.size} values") { known.keys.groupBy { it.service }.entries.joinToString("\n") { (service, values) -> "$service\n" + values.joinToString("\n") { value -> "   ${value.id}" + listOfNotNull(if (value.canRead) "read" else null, if (value.canWrite || value.canWriteBlind) "write" else null, if (value.canListen) "notify" else null).joinToString(prefix = " (", postfix = ")") } } }
     }
 
     private fun await(step: String, timeoutMs: Long): Answer {
@@ -432,6 +559,7 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
             val answer = answers.poll((end - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS) ?: throw IOException("The device does not answer")
             if (answer.step == "gone") throw IOException("The connection has ended")
             if (answer.step != step) continue
+            if (answer.status != BluetoothGatt.GATT_SUCCESS) Journal.failed(device.address, path, "The step “$step” failed with status ${answer.status} (0x%02X)".format(answer.status))
             if (answer.status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION || answer.status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION) throw NotAllowed("The device wants to be paired with this phone for that")
             if (answer.status != BluetoothGatt.GATT_SUCCESS) throw IOException("The device refused (${answer.status})")
             return answer
@@ -448,12 +576,16 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
         return await(step, 6000)
     }
 
-    override fun read(value: GattValue): ByteArray = known.getValue(value).let { item -> ask("read") { gatt!!.readCharacteristic(item) }.bytes }
+    override fun read(value: GattValue): ByteArray = known.getValue(value).let { item ->
+        Journal.sent(device.address, path, "Read ${value.id}")
+        ask("read") { gatt!!.readCharacteristic(item) }.bytes.also { bytes -> Journal.heard(device.address, path, "Value of ${value.id}") { Journal.show(bytes) } }
+    }
 
     @Suppress("DEPRECATION")
     override fun write(value: GattValue, bytes: ByteArray) {
         val item = known.getValue(value)
         val kind = if (value.canWriteBlind) BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        Journal.sent(device.address, path, "Write to ${value.id}" + if (value.canWriteBlind) ", without a receipt" else "") { Journal.show(bytes) }
         ask("write") {
             if (Build.VERSION.SDK_INT >= 33) gatt!!.writeCharacteristic(item, bytes, kind) == BluetoothStatusCodes.SUCCESS else {
                 item.writeType = kind
@@ -466,7 +598,11 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
     @Suppress("DEPRECATION")
     override fun listen(value: GattValue, onChange: (ByteArray) -> Unit) {
         val item = known.getValue(value)
-        listeners[item.uuid] = onChange
+        Journal.sent(device.address, path, "Wants to hear about changes of ${value.id}")
+        listeners[item.uuid] = { bytes ->
+            Journal.heard(device.address, path, "Change of ${value.id}") { Journal.show(bytes) }
+            onChange(bytes)
+        }
         if (!gatt!!.setCharacteristicNotification(item, true)) throw IOException("The device does not report changes")
         val switch = item.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) ?: return
         val on = if (item.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0) BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE else BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
@@ -489,6 +625,7 @@ private class AndroidGatt(context: Context, private val device: BluetoothDevice)
         if (newState == BluetoothProfile.STATE_CONNECTED) answers.offer(Answer("connect", status)) else {
             isOpen = false
             answers.offer(Answer("gone", status))
+            Journal.step(device.address, path, "Disconnected, status $status (0x%02X)".format(status))
         }
     }
 
@@ -549,14 +686,22 @@ internal class KeyboardRole(val proxy: BluetoothHidDevice) : BluetoothHidDevice.
     override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
         isRegistered = registered
         if (!registered) listener.value = null
+        Journal.step(pluggedDevice?.address.orEmpty(), PATH, if (registered) "This phone is a keyboard with a mouse now" else "This phone is no keyboard any more") { if (registered) "Report descriptor: ${Journal.hex(Hid.descriptor)}" else "" }
     }
 
     override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
+        Journal.step(device.address, PATH, when (state) {
+            BluetoothProfile.STATE_CONNECTED -> "The device takes this phone as its keyboard"
+            BluetoothProfile.STATE_CONNECTING -> "Connecting"
+            BluetoothProfile.STATE_DISCONNECTING -> "Disconnecting"
+            else -> "Disconnected"
+        })
         if (state == BluetoothProfile.STATE_CONNECTED) listener.value = device else if (state == BluetoothProfile.STATE_DISCONNECTED && listener.value?.address == device.address) listener.value = null
     }
 
     /** Computers ask for this while they start. */
     override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
+        Journal.heard(device.address, PATH, "Asks for report $id of type $type")
         proxy.replyReport(device, type, id, ByteArray(if (id.toInt() == Hid.MOUSE) 4 else if (id.toInt() == Hid.MEDIA) 2 else 8))
     }
 
@@ -573,6 +718,7 @@ internal class KeyboardRole(val proxy: BluetoothHidDevice) : BluetoothHidDevice.
 
     fun send(id: Int, report: ByteArray) {
         val device = listener.value ?: throw IOException("The Bluetooth connection has ended")
+        Journal.sent(device.address, PATH, "${if (id == Hid.MOUSE) "Mouse" else if (id == Hid.MEDIA) "Media key" else "Keyboard"} report $id" + if (report.all { it.toInt() == 0 }) ", everything let go" else "") { Journal.hex(report) }
         if (!proxy.sendReport(device, id, report)) throw IOException("The Bluetooth connection has ended")
     }
 
@@ -581,6 +727,10 @@ internal class KeyboardRole(val proxy: BluetoothHidDevice) : BluetoothHidDevice.
         runCatching { proxy.unregisterApp() }
         isRegistered = false
         executor.shutdown()
+    }
+
+    private companion object {
+        const val PATH = "Bluetooth HID"
     }
 }
 
@@ -638,6 +788,7 @@ class SoundLine(gadget: Gadget, context: Context, private val bluetooth: Bluetoo
             Key.VOLUME_DOWN -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0)
             Key.MUTE -> audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
             else -> (keys[key] ?: throw CannotDo()).let { code ->
+                Journal.sent(gadget.address, "Android", "Media key ${KeyEvent.keyCodeToString(code)}, for the app that plays")
                 audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
                 audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
                 Thread.sleep(250)
@@ -648,6 +799,7 @@ class SoundLine(gadget: Gadget, context: Context, private val bluetooth: Bluetoo
 
     override fun turn(dial: Dial, value: Int) {
         if (dial != Dial.VOLUME) throw CannotDo()
+        Journal.sent(gadget.address, "Android", "Volume of music to ${(value * most / 100.0).roundToInt()} of $most")
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * most / 100.0).roundToInt(), 0)
         refresh()
     }

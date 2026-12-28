@@ -14,6 +14,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.KnownHere
 import io.github.tamilselvanmsr.networktools.core.control.Pace
+import io.github.tamilselvanmsr.networktools.core.control.Roster
 import io.github.tamilselvanmsr.networktools.core.control.Sighting
 import io.github.tamilselvanmsr.networktools.core.control.SightingLog
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
@@ -41,10 +42,21 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * @param at in milliseconds since 1970, or 0 before the first one
  * @param onNetwork how many devices are on the network, without this phone
- * @param onBluetooth how many are in the air that are not paired with this phone
+ * @param onBluetooth how many are in the air that are not connected to this phone
  * @param note why a part of it was left out, or ""
+ * @param here the names of those on the network, as far as they are known
+ * @param linked the names of those that are connected over Bluetooth
+ * @param near the names of those in the air
  */
-data class Look(val isGoing: Boolean = false, val at: Long = 0, val network: String = "", val onNetwork: Int = 0, val onBluetooth: Int = 0, val note: String = "")
+data class Look(val isGoing: Boolean = false, val at: Long = 0, val network: String = "", val onNetwork: Int = 0, val onBluetooth: Int = 0, val note: String = "", val here: List<String> = emptyList(), val linked: List<String> = emptyList(), val near: List<String> = emptyList()) {
+    /** "6 devices on Home". */
+    val networkCount: String get() = if (onNetwork == 0) "" else "$onNetwork ${if (onNetwork == 1) "device" else "devices"} on $network"
+
+    /** "Bluetooth: 1 connected, 3 in range". */
+    val bluetoothCount: String get() = listOfNotNull(if (linked.isEmpty()) null else "${linked.size} connected", if (onBluetooth == 0) null else "$onBluetooth in range").joinToString(", ").let { if (it.isEmpty()) "" else "Bluetooth: $it" }
+    val networkNames: String get() = if (here.isEmpty()) "" else if (here.size == onNetwork) Roster.some(here, 4) else here.take(3).let { some -> "${some.joinToString()} and ${onNetwork - some.size} more" }
+    val bluetoothNames: String get() = listOf(Roster.some(linked), Roster.some(near)).filter { it.isNotEmpty() }.joinToString(", near: ")
+}
 
 /** Newcomers of one look. The first look at a place only counts who is there. */
 class Newcomers(val all: List<Sighting>, val greeting: String = "")
@@ -135,7 +147,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
             val (near, air) = network.await() to bluetooth.await()
             val fresh = near.fresh + air.fresh
             if (fresh.isNotEmpty()) write { it + fresh }
-            latest.value = Look(false, System.currentTimeMillis(), near.name, near.count, air.count, listOf(near.note, air.note).filter { it.isNotEmpty() }.joinToString(" "))
+            latest.value = Look(false, System.currentTimeMillis(), near.name, near.count, air.count, listOf(near.note, air.note).filter { it.isNotEmpty() }.joinToString(" "), near.names, air.linked, air.names)
             val counts = listOfNotNull(if (near.isFirst && near.count > 0) "${near.count} on ${near.name}" else null, if (air.isFirst && air.count > 0) "${air.count} over Bluetooth" else null)
             Newcomers(fresh, counts.joinToString(" and "))
         } finally {
@@ -143,20 +155,15 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         }
     }
 
-    private class Part(val name: String = "", val count: Int = 0, val fresh: List<Sighting> = emptyList(), val isFirst: Boolean = false, val note: String = "")
+    private class Part(val name: String = "", val count: Int = 0, val fresh: List<Sighting> = emptyList(), val isFirst: Boolean = false, val note: String = "", val names: List<String> = emptyList(), val linked: List<String> = emptyList())
 
     private suspend fun lookOnNetwork(): Part = withContext(Dispatchers.IO) {
         val lan = services.network.lanTarget() ?: return@withContext Part(note = "No Wi-Fi, so only Bluetooth is searched.")
         val target = lan.target
         val name = services.network.lanConnection()?.title.orEmpty().ifEmpty { "this network" }
-        val answers = ConcurrentHashMap.newKeySet<String>()
-        lan.link.sweep(target.subnet.limitedTo(1024).hosts().toList(), 900) { address, _, _ -> answers += Ip.format(address) }
-        val neighbours = lan.link.neighbours().filter { it.ip in lan && Mac.isUsable(it.mac) }
-        val macs: Map<String, String> = neighbours.mapNotNull { neighbour -> Mac.normalize(neighbour.mac)?.let { neighbour.ip to it } }.toMap()
+        val here = present(lan)
         // Where Android keeps the hardware addresses to itself, the addresses on the network have to do.
-        // A phone may be on the same network twice, for instance by cable and by Wi-Fi.
-        val own = services.network.connections().mapTo(HashSet()) { it.ipv4 }
-        val here = (answers + neighbours.filter { it.confirmed }.map { it.ip } - own - target.selfIp - target.gateway.orEmpty()).filter { it in lan }.associateWith { macs[it] }
+        val macs: Map<String, String> = here.mapNotNull { (ip, mac) -> mac?.let { ip to it } }.toMap()
         val keys = here.map { (ip, mac) -> mac ?: ip }
         val place = lan.place
         val known = KnownHere.parse(store.text(KNOWN, "{}"))
@@ -167,7 +174,20 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         val after = base.plus(place, keys)
         if (after !== known) store.setText(KNOWN, after.toJson())
         val sightings = if (fresh.isEmpty()) emptyList() else identify(lan, name, fresh.take(MOST), macs) + fresh.drop(MOST).map { ip -> plain(ip, macs[ip], name) }
-        Part(name, here.size, sightings, isFirst && listed.isEmpty())
+        val book = store.book(place)
+        val names = here.mapNotNull { (ip, mac) -> sightings.firstOrNull { it.address == ip }?.title?.takeIf { it != ip } ?: book.find(ip, mac)?.toDevice()?.name?.takeIf { it != ip } }
+        Part(name, here.size, sightings, isFirst && listed.isEmpty(), names = names)
+    }
+
+    /** Who answers on a network right now, with the hardware address where it is known. This phone and the router do not count. */
+    suspend fun present(lan: Lan): Map<String, String?> = withContext(Dispatchers.IO) {
+        val answers = ConcurrentHashMap.newKeySet<String>()
+        lan.link.sweep(lan.target.subnet.limitedTo(1024).hosts().toList(), 900) { address, _, _ -> answers += Ip.format(address) }
+        val neighbours = lan.link.neighbours().filter { it.ip in lan && Mac.isUsable(it.mac) }
+        val macs = neighbours.mapNotNull { neighbour -> Mac.normalize(neighbour.mac)?.let { neighbour.ip to it } }.toMap()
+        // A phone may be on the same network twice, for instance by cable and by Wi-Fi.
+        val own = services.network.connections().mapTo(HashSet()) { it.ipv4 }
+        (answers + neighbours.filter { it.confirmed }.map { it.ip } - own - lan.target.selfIp - lan.target.gateway.orEmpty()).filter { it in lan }.associateWith { macs[it] }
     }
 
     private suspend fun plain(ip: String, mac: String?, network: String): Sighting {
@@ -224,17 +244,16 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         if (Build.VERSION.SDK_INT in 29..30 && !isInFront()) return Part(count = latest.value.onBluetooth, note = "On this version of Android, Bluetooth is only searched while the app is open.")
         val isFirst = bluetooth.readBook().devices.isEmpty()
         val fresh = bluetooth.scan(if (chosen.value == Pace.TEN_SECONDS) 5_500 else 8_000, isQuiet = true)
-        val around = bluetooth.beacons.value.count { it.isHere && !it.isPaired }
+        val (linked, near) = bluetooth.beacons.value.filter { it.isHere }.partition { it.isConnected }
         val worth = if (isFirst) emptyList() else fresh.filter { !it.isPaired && (it.signal ?: -100) > FAINT }
-        return Part("Bluetooth", around, worth.map(::sighting), isFirst)
+        return Part("Bluetooth", near.size, worth.map(::sighting), isFirst, names = near.filter { it.name.isNotEmpty() }.map { it.title }, linked = linked.map { it.title })
     }
 
     private fun sighting(beacon: Beacon): Sighting {
         val appliance = if (beacon.obeys) Appliance.of(listOf(beacon.toGadget())).first() else null
-        val what = listOf(beacon.kind.label.takeIf { beacon.kind != GadgetKind.OTHER }.orEmpty(), beacon.maker.takeIf { !beacon.title.contains(it, ignoreCase = true) }.orEmpty()).filter { it.isNotEmpty() }.joinToString(" by ")
         return Sighting(
             beacon.address, beacon.title, beacon.kind,
-            listOfNotNull(what.ifEmpty { "Bluetooth device" }, beacon.signal?.let { "Bluetooth, ${Beacons.distance(it)} ($it dBm)" }, "Address ${beacon.address}", beacon.offers.takeIf { it.isNotEmpty() }?.let { "Offers ${it.joinToString()}" }, if (appliance != null) "Can be controlled without pairing" else beacon.hint.ifEmpty { null }) + beacon.readings.map { "${it.first}: ${it.second}" },
+            listOfNotNull(beacon.summary.ifEmpty { "Bluetooth device" }, beacon.signal?.let { "Bluetooth, ${Beacons.distance(it)} ($it dBm)" }, "Address ${beacon.address}", beacon.offers.takeIf { it.isNotEmpty() }?.let { "Offers ${it.joinToString()}" }, if (appliance != null) "Can be controlled without pairing" else beacon.hint.ifEmpty { null }) + beacon.readings.map { "${it.first}: ${it.second}" },
             beacon.address, "", System.currentTimeMillis(), isBluetooth = true, appliance = appliance,
         )
     }
@@ -267,5 +286,6 @@ private val DeviceKind.likeness: GadgetKind
         DeviceKind.LIGHT -> GadgetKind.LIGHT
         DeviceKind.PLUG -> GadgetKind.PLUG
         DeviceKind.ROUTER, DeviceKind.ACCESS_POINT, DeviceKind.SMART_HOME -> GadgetKind.HUB
-        DeviceKind.PRINTER, DeviceKind.UNKNOWN -> GadgetKind.OTHER
+        DeviceKind.PRINTER -> GadgetKind.PRINTER
+        DeviceKind.UNKNOWN -> GadgetKind.OTHER
     }

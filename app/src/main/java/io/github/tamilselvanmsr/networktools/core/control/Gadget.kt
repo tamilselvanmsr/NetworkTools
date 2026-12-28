@@ -49,6 +49,10 @@ enum class Way(val label: String, /** What a person has to do the first time, or
     val medium: String get() = if (this == BLUETOOTH || this == KEYBOARD || this == SOUND) "Bluetooth" else if (this == INFRARED) "infrared" else "the network"
 }
 
+/** Devices that say by themselves how they are, without disturbing anybody. */
+private val telling = setOf(Way.WIZ, Way.YEELIGHT, Way.LIFX, Way.KASA, Way.TAPO, Way.MAGIC_HOME, Way.GOVEE, Way.TASMOTA, Way.SHELLY, Way.WLED, Way.HUE, Way.NANOLEAF, Way.ELGATO, Way.DENON, Way.YAMAHA, Way.ONKYO, Way.SOUNDTOUCH, Way.ROKU, Way.CAST, Way.RENDERER, Way.SOUND, Way.INFRARED)
+val Way.tells: Boolean get() = this in telling
+
 /** Whether it reaches the device without a network. */
 val Way.isNear: Boolean get() = this >= Way.BLUETOOTH
 
@@ -145,7 +149,14 @@ data class Skills(
     val parts: List<Choice> = emptyList(),
     /** The temperatures of an air conditioner that takes an [AcState]. */
     val climate: IntRange? = null,
-)
+) {
+    /** For the journal. */
+    fun describe(): String = listOfNotNull(
+        if (keys.isEmpty()) null else "Buttons: ${keys.joinToString { it.label }}", if (switches) "Can be turned on and off for sure" else null,
+        listOfNotNull(if (volume) "volume" else null, if (brightness) "brightness" else null, if (color) "colour" else null, warmth?.let { "warmth ${it.first} to ${it.last} K" }, if (speeds > 0) "$speeds speeds" else null, if (position) "position" else null, if (text) "text" else null, if (pointer) "pointer" else null, if (links) "links" else null, climate?.let { "${it.first} to ${it.last} °C" }).ifEmpty { null }?.let { "Takes: ${it.joinToString()}" },
+        if (choices.isEmpty()) null else "To choose from: ${choices.take(40).joinToString { it.title }}", if (parts.isEmpty()) null else "Parts: ${parts.joinToString { it.title }}",
+    ).joinToString("\n")
+}
 
 /** What a device is doing. Null means that it does not say. */
 data class Doing(
@@ -192,8 +203,8 @@ class CannotDo(message: String = "This device cannot do that") : IOException(mes
 abstract class Line(val gadget: Gadget, protected val binder: NetBinder) : AutoCloseable {
     private val abilities = MutableStateFlow(Skills())
     private val doing = MutableStateFlow(Doing())
-    val skills: StateFlow<Skills> = abilities
-    val state: StateFlow<Doing> = doing
+    open val skills: StateFlow<Skills> get() = abilities
+    open val state: StateFlow<Doing> get() = doing
 
     /** False when it has to be opened again. Lines without a lasting connection always say true. */
     open val isAlive: Boolean get() = true

@@ -18,13 +18,26 @@ enum class GadgetKind(val label: String, val plural: String) {
     COMPUTER("Computer", "Computers"),
     PHONE("Phone", "Phones and tablets"),
     WATCH("Watch or band", "Watches and bands"),
-    INPUT("Keyboard or mouse", "Keyboards, mice and gamepads"),
+    INPUT("Keyboard or mouse", "Keyboards and mice"),
+    KEYBOARD("Keyboard", "Keyboards"),
+    MOUSE("Mouse", "Mice"),
+    TRACKPAD("Trackpad", "Trackpads"),
+    GAMEPAD("Gamepad", "Gamepads"),
+    PEN("Pen", "Pens and drawing tablets"),
+    CAR("Car", "Cars"),
+    PRINTER("Printer", "Printers"),
+    LOCK("Lock", "Locks"),
+    SENSOR("Sensor", "Sensors"),
+    TRACKER("Tracker", "Trackers"),
     HUB("Hub", "Hubs"),
     OTHER("Device", "Other devices"),
     ;
 
     /** Whether it is there to be listened to. */
-    val isSound: Boolean get() = this == SPEAKER || this == HEADSET
+    val isSound: Boolean get() = this == SPEAKER || this == HEADSET || this == CAR
+
+    /** Whether it types, points or plays on this phone. */
+    val isInput: Boolean get() = this in INPUT..PEN
 }
 
 /** The buttons that this app knows how to arrange. Remote controls have others too, which it shows by their names. */

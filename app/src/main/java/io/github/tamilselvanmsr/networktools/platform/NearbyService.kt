@@ -19,7 +19,6 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import io.github.tamilselvanmsr.networktools.MainActivity
 import io.github.tamilselvanmsr.networktools.R
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.attempt
@@ -165,11 +164,7 @@ class NearbyService : Service() {
         shown = now
     }
 
-    private fun page(tool: String, argument: String): PendingIntent {
-        // Android tells two intents apart by their address, and not by what they carry.
-        val intent = Intent(this, MainActivity::class.java).setData(Uri.fromParts("page", "$tool $argument", null)).putExtra(MainActivity.PAGE, tool).putExtra(MainActivity.ARGUMENT, argument).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-        return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    }
+    private fun page(tool: String, argument: String): PendingIntent = pageOf(tool, argument)
 
     private fun order(action: String, argument: String = "", extra: String = ""): PendingIntent {
         val intent = Intent(this, NearbyService::class.java).setAction(action).setData(Uri.fromParts("order", "$argument $extra", null)).putExtra(ARGUMENT, argument).putExtra(EXTRA, extra)
@@ -177,10 +172,10 @@ class NearbyService : Service() {
     }
 
     private fun searchNotification(look: Look, pace: Pace): Notification {
-        val counts = listOfNotNull(if (look.onNetwork > 0) "${look.onNetwork} on ${look.network}" else null, if (look.onBluetooth > 0) "${look.onBluetooth} over Bluetooth" else null).joinToString(" · ")
+        val counts = listOf(look.networkCount, look.bluetoothCount).filter { it.isNotEmpty() }.joinToString(" · ")
         val time = if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
         return NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Looking for new devices every ${pace.label}").setContentText(listOf(counts, time).filter { it.isNotEmpty() }.joinToString(" · "))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(counts, time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(listOf(look.networkCount, look.networkNames).filter { it.isNotEmpty() }.joinToString(": "), listOf(look.bluetoothCount, look.bluetoothNames).filter { it.isNotEmpty() }.joinToString(": "), time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).addAction(0, "Look now", order(LOOK)).addAction(0, "Stop", order(STOP)).build()
     }
 
@@ -273,8 +268,9 @@ class NearbyService : Service() {
     private fun disconnect(id: String) {
         scope.launch {
             val address = id.removePrefix("sound:")
-            if (hub.bluetooth.disconnect(address)) return@launch
-            val settings = PendingIntent.getActivity(this@NearbyService, 1, Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+            if (hub.bluetooth.disconnect(address) == Outcome.DONE) return@launch
+            val page = bluetoothDevicePage(address).takeIf { it.resolveActivity(packageManager) != null } ?: Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+            val settings = PendingIntent.getActivity(this@NearbyService, 1, page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             notifications.notify(
                 GREETING + 2,
                 NotificationCompat.Builder(this@NearbyService, FOUND).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Disconnect it in Android's settings").setContentText("This version of Android does not let other apps do it. Touch here to get there.").setContentIntent(settings).setAutoCancel(true).setTimeoutAfter(60_000).build(),
@@ -319,14 +315,3 @@ class NearbyService : Service() {
     }
 }
 
-/** For the status bar, which only takes the outline of a picture. */
-private val GadgetKind.picture: Int
-    get() = when (this) {
-        GadgetKind.TV, GadgetKind.BOX, GadgetKind.PROJECTOR, GadgetKind.PLAYER -> R.drawable.ic_kind_tv
-        GadgetKind.SPEAKER -> R.drawable.ic_kind_speaker
-        GadgetKind.HEADSET -> R.drawable.ic_kind_headset
-        GadgetKind.LIGHT -> R.drawable.ic_kind_light
-        GadgetKind.PHONE -> R.drawable.ic_kind_phone
-        GadgetKind.COMPUTER, GadgetKind.INPUT -> R.drawable.ic_kind_computer
-        else -> R.drawable.ic_kind_device
-    }
