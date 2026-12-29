@@ -284,7 +284,7 @@ class Widgets(private val context: Context, private val services: Services) {
                     WidgetKind.DEVICES -> coroutineScope {
                         launch {
                             lookAtBluetooth()
-                            if (isAsked && hub.bluetooth.state == BluetoothState.READY) attempt { hub.bluetooth.scan(4_000, isQuiet = true) }
+                            if (isAsked && hub.bluetooth.state == BluetoothState.READY) attempt { hub.bluetooth.scan(4_000, Effort.LIGHT) }
                         }
                         val shown = tiles().filter { !it.isConnected && it.id.isNotEmpty() }.take(8).mapTo(HashSet()) { it.id }
                         for (appliance in hub.book.load()) if (appliance.id in shown && appliance.best.way.tells && (!appliance.best.way.isNear)) launch { ask(appliance) }

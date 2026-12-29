@@ -5,6 +5,8 @@ import org.json.JSONObject
 
 /** How often the phone looks around by itself. */
 enum class Pace(val label: String, val ms: Long) {
+    /** Looks often while things change and seldom while they do not. */
+    AUTO("Auto", 30_000),
     TEN_SECONDS("10 s", 10_000),
     HALF_MINUTE("30 s", 30_000),
     MINUTE("60 s", 60_000),
@@ -12,8 +14,17 @@ enum class Pace(val label: String, val ms: Long) {
     TEN_MINUTES("10 min", 600_000),
     ;
 
-    /** A phone in a pocket would be empty by noon if it looked around every few seconds. */
-    fun pause(isScreenOn: Boolean): Long = if (isScreenOn) ms else maxOf(ms, FIVE_MINUTES.ms)
+    /**
+     * How long to wait for the next look. A phone in a pocket would be empty by noon if it looked around every few seconds.
+     *
+     * @param calm how many looks in a row have found everything as it was
+     * @param isSaving whether the phone's battery saver is on
+     */
+    fun pause(isScreenOn: Boolean, calm: Int = 0, isSaving: Boolean = false): Long {
+        val wanted = if (this != AUTO) ms else if (calm < 4) ms else if (calm < 8) MINUTE.ms else if (calm < 14) 2 * MINUTE.ms else FIVE_MINUTES.ms
+        val least = if (isSaving || !isScreenOn && this == AUTO && calm >= 8) TEN_MINUTES.ms else if (isScreenOn) 0 else FIVE_MINUTES.ms
+        return maxOf(wanted, least)
+    }
 }
 
 /**

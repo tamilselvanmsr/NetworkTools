@@ -54,8 +54,16 @@ object Journal {
     /** Goes up with every line. */
     val version: StateFlow<Long> = changes
 
-    @Volatile
-    var isOn = true
+    private val writes = MutableStateFlow(true)
+
+    /** Whether new lines are written down, for pages that show it. */
+    val writing: StateFlow<Boolean> = writes
+
+    var isOn: Boolean
+        get() = writes.value
+        set(value) {
+            writes.value = value
+        }
 
     /** What to call the device at an address from now on. */
     fun call(place: String, name: String) {

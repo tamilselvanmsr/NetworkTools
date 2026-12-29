@@ -17,12 +17,14 @@ import io.github.tamilselvanmsr.networktools.core.wifi.BeaconDetails
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconElement
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconParser
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiNetwork
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Everything an access point has announced. Empty before Android 11. */
 internal fun elementsOf(result: ScanResult): List<BeaconElement> = if (Build.VERSION.SDK_INT < 30) emptyList() else result.informationElements.orEmpty().filterNotNull().map { element ->
@@ -49,7 +51,8 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
 
     /**
      * Keeps scanning until collection stops. Aggressive mode asks for a new scan as often as Android allows and
-     * remembers networks for longer, which brings up weak and distant ones that single scans miss.
+     * remembers networks for longer, which brings up weak and distant ones that single scans miss. Where Android sets no limit, one scan
+     * follows right after the other.
      */
     @SuppressLint("MissingPermission")
     fun scan(aggressive: Boolean): Flow<WifiSnapshot> = callbackFlow {
@@ -74,9 +77,11 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
             trySend(WifiSnapshot(current.filter { it.ageMs <= keepMs }.sortedByDescending { it.rssi }, throttled, scans, refused))
         }
 
+        val finished = Channel<Unit>(Channel.CONFLATED)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 scans++
+                finished.trySend(Unit)
                 publish()
             }
         }
@@ -84,9 +89,14 @@ class WifiSource(private val context: Context, private val vendors: suspend () -
         launch {
             while (true) {
                 publish()
+                finished.tryReceive()
                 @Suppress("DEPRECATION")
-                if (!runCatching { wifi.startScan() }.getOrDefault(false)) refused++
-                delay(if (throttled) (if (aggressive) 10_000 else 30_000) else if (aggressive) 3_500 else 10_000)
+                val hasBegun = runCatching { wifi.startScan() }.getOrDefault(false)
+                if (!hasBegun) refused++
+                if (aggressive && hasBegun && !throttled) {
+                    withTimeoutOrNull(8_000) { finished.receive() }
+                    delay(300)
+                } else delay(if (throttled) (if (aggressive) 10_000 else 30_000) else if (aggressive) 3_500 else 10_000)
             }
         }
         awaitClose { runCatching { context.unregisterReceiver(receiver) } }

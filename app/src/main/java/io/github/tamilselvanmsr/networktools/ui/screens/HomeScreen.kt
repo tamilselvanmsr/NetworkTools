@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -304,6 +305,12 @@ private fun ToolsPage(open: Open, problems: ProblemsModel = viewModel()) {
 @Composable
 private fun ToolCard(tool: Tool, onClick: () -> Unit) = ActionCard(tool.icon, tool.title, tool.summary, onClick = onClick)
 
+/** Two [ActionCard]s side by side, both as high as the higher one, also with large letters. */
+@Composable
+fun CardPair(content: @Composable RowScope.(card: Modifier) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) { content(Modifier.weight(1f).fillMaxHeight()) }
+}
+
 /** @param isOn whether something is going on behind it */
 @Composable
 fun ActionCard(icon: ImageVector, title: String, summary: String, modifier: Modifier = Modifier, isOn: Boolean = false, onClick: () -> Unit) {
@@ -311,7 +318,7 @@ fun ActionCard(icon: ImageVector, title: String, summary: String, modifier: Modi
         Column(Modifier.heightIn(min = 120.dp).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
             IconTile(icon, active = isOn)
             Column(Modifier.padding(top = 12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(summary, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

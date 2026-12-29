@@ -8,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.TrafficStats
 import android.os.Build
+import android.os.SystemClock
 import android.telephony.AccessNetworkConstants
 import android.telephony.BarringInfo
 import android.telephony.CellIdentityLte
@@ -37,7 +38,10 @@ import io.github.tamilselvanmsr.networktools.core.cell.Radio
 import io.github.tamilselvanmsr.networktools.core.cell.Tower
 import io.github.tamilselvanmsr.networktools.core.cell.TowerFacts
 import kotlin.coroutines.resume
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -102,17 +106,21 @@ class CellSource(private val context: Context) {
         launch {
             val remembered = LinkedHashMap<String, Pair<Tower, Long>>()
             while (true) {
+                val began = SystemClock.elapsedRealtime()
+                // Each SIM has a modem of its own to wait for.
+                val heard = coroutineScope { managers.map { (slot, manager) -> async { slot to cells(manager) } }.awaitAll() }
                 val now = System.currentTimeMillis()
                 val sims = managers.mapNotNull { (slot, manager) -> attempt { status(slot, manager, overrides[slot], barring[slot].takeIf { Build.VERSION.SDK_INT >= 31 }) } }
-                for ((slot, manager) in managers) {
+                for ((slot, found) in heard) {
                     remembered.replaceAll { _, value -> value.copy(first = value.first.copy(serving = value.first.serving && value.first.sim != slot)) }
-                    for (info in cells(manager)) attempt { convert(info, slot) }?.let { remembered[it.key] = it to now }
+                    for (info in found) attempt { convert(info, slot) }?.let { remembered[it.key] = it to now }
                 }
                 // Neighbours come and go between readings, so keep them on screen for a while.
                 remembered.values.removeAll { now - it.second > if (aggressive) 60_000 else 15_000 }
                 val towers = remembered.values.map { (tower, at) -> tower.copy(ageMs = now - at) }
                 trySend(CellSnapshot(sims, towers.sortedWith(compareByDescending<Tower> { it.serving }.thenByDescending { it.cellId != null }.thenByDescending { it.dbm ?: -999 }), count = count()))
-                delay(if (aggressive) 2_000 else 6_000)
+                // The time that the modem has taken counts, so that aggressive mode keeps its two seconds.
+                delay(if (aggressive) (2_000 - (SystemClock.elapsedRealtime() - began)).coerceAtLeast(200) else 6_000)
             }
         }
         awaitClose {

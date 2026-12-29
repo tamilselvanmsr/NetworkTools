@@ -180,17 +180,22 @@ fun Panel(modifier: Modifier = Modifier, padding: PaddingValues = PaddingValues(
  * @param news what the last look has brought, or ""
  */
 @Composable
-fun CollectionPanel(title: String, text: String, isHere: Boolean, news: String, button: String, isBusy: Boolean, onClick: () -> Unit, more: @Composable ColumnScope.() -> Unit = {}) {
+fun CollectionPanel(title: String, text: String, isHere: Boolean, news: String, button: String, isBusy: Boolean, onClick: () -> Unit) {
     Panel(padding = PaddingValues(14.dp)) {
         IconTile(if (isHere) Icons.Rounded.DownloadDone else Icons.Rounded.CloudDownload, tint = if (isHere) Tint.GREEN else Tint.BLUE)
         Text(title, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleSmall)
         Text(text, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (news.isNotEmpty()) Text(news, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-        OutlinedButton(onClick, Modifier.fillMaxWidth().padding(top = 14.dp).height(48.dp), enabled = !isBusy, shape = MaterialTheme.shapes.medium) {
-            if (isBusy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-            Text(button)
-        }
-        more()
+        BusyButton(button, isBusy, Modifier.padding(top = 14.dp), onClick)
+    }
+}
+
+/** A button across the whole width that turns a wheel while its work goes on. */
+@Composable
+fun BusyButton(text: String, isBusy: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    OutlinedButton(onClick, modifier.fillMaxWidth().height(48.dp), enabled = !isBusy, shape = MaterialTheme.shapes.medium) {
+        if (isBusy) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
+        Text(text)
     }
 }
 
@@ -362,14 +367,15 @@ fun <T> Segments(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier:
 }
 
 @Composable
-fun Toggle(title: String, summary: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+fun Toggle(title: String, summary: String, checked: Boolean, enabled: Boolean = true, /** Stands in front, and is filled while it is on. */ icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (icon == null) 16.dp else 12.dp),
     ) {
+        if (icon != null) IconTile(icon, active = checked)
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = if (icon == null) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall)
             if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)

@@ -67,6 +67,7 @@ import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Inputs
 import io.github.tamilselvanmsr.networktools.core.control.Names
 import io.github.tamilselvanmsr.networktools.platform.Bluetooth
+import io.github.tamilselvanmsr.networktools.platform.Effort
 import io.github.tamilselvanmsr.networktools.platform.openBluetoothDevice
 import io.github.tamilselvanmsr.networktools.platform.openBluetoothSettings
 import io.github.tamilselvanmsr.networktools.ui.Open
@@ -124,7 +125,7 @@ fun BluetoothScreen(argument: String, onBack: () -> Unit, open: Open, model: Con
         if (!access.granted) return@LaunchedEffect
         // The signal shows whether one gets nearer, so it has to be fresh.
         while (true) {
-            attempt { bluetooth.scan(8_000, isQuiet = looks > 0) }
+            attempt { bluetooth.scan(8_000, if (looks > 0) Effort.STEADY else Effort.FULL) }
             looks++
             delay(8_000)
         }

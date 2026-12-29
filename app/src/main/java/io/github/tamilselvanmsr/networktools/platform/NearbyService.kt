@@ -101,7 +101,8 @@ class NearbyService : Service() {
         }
         scope.launch { watch.look.map { it.isGoing }.distinctUntilChanged().collect { isGoing -> if (isGoing) awake.acquire(60_000) else if (awake.isHeld) awake.release() } }
         scope.launch {
-            combine(watch.isOn, watch.pace, watch.look, connected()) { isOn, pace, look, all -> Scene(isOn, pace, look, all) }.distinctUntilChanged().conflate().collect { scene ->
+            // That a look has begun is no news for the notification.
+            combine(watch.isOn, watch.pace, watch.look.map { it.copy(isGoing = false) }.distinctUntilChanged(), connected()) { isOn, pace, look, all -> Scene(isOn, pace, look, all) }.distinctUntilChanged().conflate().collect { scene ->
                 if (!scene.isOn && scene.connected.isEmpty()) {
                     // If somebody has just asked for the service again, this does nothing.
                     stopSelf(lastStart)
@@ -174,7 +175,7 @@ class NearbyService : Service() {
     private fun searchNotification(look: Look, pace: Pace): Notification {
         val counts = listOf(look.networkCount, look.bluetoothCount).filter { it.isNotEmpty() }.joinToString(" · ")
         val time = if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
-        return NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Looking for new devices every ${pace.label}").setContentText(listOf(counts, time).filter { it.isNotEmpty() }.joinToString(" · "))
+        return NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle(if (pace == Pace.AUTO) "Looking for new devices" else "Looking for new devices every ${pace.label}").setContentText(listOf(counts, time).filter { it.isNotEmpty() }.joinToString(" · "))
             .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(listOf(look.networkCount, look.networkNames).filter { it.isNotEmpty() }.joinToString(": "), listOf(look.bluetoothCount, look.bluetoothNames).filter { it.isNotEmpty() }.joinToString(": "), time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).addAction(0, "Look now", order(LOOK)).addAction(0, "Stop", order(STOP)).build()
     }

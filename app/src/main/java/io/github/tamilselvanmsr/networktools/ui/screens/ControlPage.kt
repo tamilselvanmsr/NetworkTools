@@ -27,16 +27,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -49,13 +54,18 @@ import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -84,8 +94,6 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.tamilselvanmsr.networktools.ui.components.CollectionPanel
-import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
@@ -99,6 +107,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Pace
 import io.github.tamilselvanmsr.networktools.core.control.Roster
 import io.github.tamilselvanmsr.networktools.core.control.SeenDevice
 import io.github.tamilselvanmsr.networktools.core.control.Sighting
+import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Stranger
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.brief
@@ -119,6 +128,7 @@ import io.github.tamilselvanmsr.networktools.platform.openBluetoothDevice
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
+import io.github.tamilselvanmsr.networktools.ui.components.BusyButton
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
@@ -129,7 +139,6 @@ import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PermissionState
 import io.github.tamilselvanmsr.networktools.ui.components.Refreshable
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
-import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
@@ -262,7 +271,8 @@ class ControlModel(application: Application) : ToolModel(application) {
         lookAtBluetooth()
         progress = 0f
         coroutineScope {
-            launch { hub.bluetooth.scan(12_000) }
+            // Long enough for one whole question to devices with Classic, which takes 12.8 seconds.
+            launch { hub.bluetooth.scan(14_000) }
             launch { searchNetwork(lan, everyone) }
         }
         searchedAt = System.currentTimeMillis()
@@ -383,6 +393,8 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     var showsNameless by rememberSaveable { mutableStateOf(false) }
     var showsEarlier by rememberSaveable { mutableStateOf(false) }
     var showsStrangers by rememberSaveable { mutableStateOf(false) }
+    var showsNames by rememberSaveable { mutableStateOf(false) }
+    if (showsNames) NamesSheet(model) { showsNames = false }
     fun show(appliance: Appliance) {
         model.hub.book.keepForNow(appliance)
         open(Tool.GADGET, appliance.id)
@@ -464,20 +476,24 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
             }
             item(key = "more") { SectionTitle("More remote controls") }
             item(key = "more-1") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionCard(Icons.Rounded.SettingsRemote, Tool.INFRARED.title, "TV, air conditioner, fan and more, by brand", Modifier.weight(1f)) { open(Tool.INFRARED, "") }
-                    ActionCard(Icons.Rounded.Keyboard, Tool.KEYBOARD.title, "For TVs and computers with Bluetooth", Modifier.weight(1f)) { open(Tool.KEYBOARD, "") }
+                CardPair { card ->
+                    ActionCard(Icons.Rounded.SettingsRemote, Tool.INFRARED.title, "TV, air conditioner, fan and more, by brand", card) { open(Tool.INFRARED, "") }
+                    ActionCard(Icons.Rounded.Keyboard, Tool.KEYBOARD.title, "For TVs and computers with Bluetooth", card) { open(Tool.KEYBOARD, "") }
                 }
             }
             item(key = "more-2") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ActionCard(Icons.Rounded.Hub, Tool.LEARN.title, "Record buttons through an infrared hub", Modifier.weight(1f)) { open(Tool.LEARN, "") }
-                    ActionCard(Icons.Rounded.Upload, "Import a remote", "A file with codes, or a code from the web", Modifier.weight(1f)) { open(Tool.LEARN, "import") }
+                CardPair { card ->
+                    ActionCard(Icons.Rounded.Hub, Tool.LEARN.title, "Record buttons through an infrared hub", card) { open(Tool.LEARN, "") }
+                    ActionCard(Icons.Rounded.Upload, "Import a remote", "A file with codes, or a code from the web", card) { open(Tool.LEARN, "import") }
                 }
             }
-            item(key = "widgets") { ActionCard(Icons.Rounded.Widgets, Tool.WIDGETS.title, Tool.WIDGETS.summary) { open(Tool.WIDGETS, "") } }
-            item(key = "watch") { WatchPanel(model, access, open) }
-            item(key = "names") { NamesPanel(model) }
+            item(key = "more-3") {
+                CardPair { card ->
+                    ActionCard(Icons.Rounded.Widgets, Tool.WIDGETS.title, "Devices and network at a glance", card) { open(Tool.WIDGETS, "") }
+                    NamesCard(model, card) { showsNames = true }
+                }
+            }
+            item(key = "watch") { WatchPanel(model, access) }
             item(key = "journal") { JournalPanel(open) }
         }
     }
@@ -634,48 +650,59 @@ private fun StrangerRow(stranger: Stranger) {
     }
 }
 
-/** The search in the background: whether it is on, how often it looks, and what the last look has brought. */
+/** The search in the background. Who is around stands at the top of the page, and newcomers have a list of their own, so this only says whether it is on. */
 @Composable
-private fun WatchPanel(model: ControlModel, bluetooth: PermissionState, open: Open) {
+private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
     val watch = model.watch
     val isOn by watch.isOn.collectAsState()
     val pace by watch.pace.collectAsState()
     val look by watch.look.collectAsState()
     val notifications = rememberNotifications()
-    Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-        Toggle("Look around in the background", if (isOn) "A notification tells you when somebody new turns up." else "Tells you when a new device turns up on the Wi-Fi or over Bluetooth, also while you use other apps.", isOn) { on ->
+    val state = if (!isOn) "Tells you when a new device turns up nearby" else if (look.isGoing) "Looking around now…" else if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
+    Panel(padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+        Toggle("Look around in the background", state, isOn, icon = Icons.Rounded.Radar) { on ->
             if (on && !notifications.isAllowed) notifications.ask() else if (on && !bluetooth.granted) bluetooth.request()
             watch.turn(on)
         }
         AnimatedVisibility(isOn) {
-            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("One look every", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Segments(Pace.entries, pace, { watch.choose(it) }) { it.label }
+            Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (look.isGoing) "Looking around now…" else if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    PaceMenu(pace, watch::choose, Modifier.padding(start = 40.dp))
+                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = watch::lookNow, enabled = !look.isGoing) { Text("Look now") }
                 }
-                Counted(Icons.Rounded.Wifi, look.networkCount, look.networkNames) { open(Tool.LAN, "") }
-                Counted(Icons.Rounded.Bluetooth, look.bluetoothCount.removePrefix("Bluetooth: "), look.bluetoothNames)
-                if (look.note.isNotEmpty()) Text(look.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (look.note.isNotEmpty()) Text(look.note, Modifier.padding(start = 52.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!notifications.isAllowed) Notice("Notifications are off for this app, so it cannot tell you about anybody.", Tone.WARNING, action = "Turn them on") { notifications.ask() }
-                Text("With the screen off, it looks every 5 minutes at most, to spare the battery. “Stop” in its notification ends it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
-/** How many the last look has found, and who they are. */
+/** How often to look. Opens a list with a word on what each choice means. */
 @Composable
-private fun Counted(icon: ImageVector, count: String, names: String, onClick: (() -> Unit)? = null) {
-    if (count.isEmpty()) return
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = icon.tint.picture, modifier = Modifier.size(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(count.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.titleSmall)
-            if (names.isNotEmpty()) Text(names, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun PaceMenu(pace: Pace, onChoose: (Pace) -> Unit, modifier: Modifier = Modifier) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick = { isOpen = true }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+            Text(if (pace == Pace.AUTO) "Automatic" else "Every ${pace.label}")
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Change how often", Modifier.padding(start = 4.dp).size(18.dp))
         }
-        if (onClick != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        DropdownMenu(isOpen, { isOpen = false }, shape = MaterialTheme.shapes.medium, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            for (choice in Pace.entries) DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(if (choice == Pace.AUTO) "Automatic" else "Every ${choice.label}", style = MaterialTheme.typography.titleSmall)
+                        if (choice == Pace.AUTO) Text("Spares the battery: looks less often while nothing changes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (choice == Pace.TEN_SECONDS) Text("Needs the most battery", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                onClick = {
+                    isOpen = false
+                    onChoose(choice)
+                },
+                trailingIcon = if (choice == pace) ({ Icon(Icons.Rounded.Check, contentDescription = "Chosen", Modifier.size(18.dp)) }) else null,
+            )
+        }
     }
 }
 
@@ -782,19 +809,42 @@ private fun MoreRow(hidden: Int, isOpen: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** What the app knows by name about makers, services and models, and where it gets more. */
+/** How much the app knows by name, as small as the cards around it. A touch opens [NamesSheet] with everything else. */
 @Composable
-private fun NamesPanel(model: ControlModel) {
+private fun NamesCard(model: ControlModel, modifier: Modifier, onOpen: () -> Unit) {
+    val stock by model.names.stock.collectAsState()
+    val isHere = stock.names > 0
+    ActionCard(
+        Icons.AutoMirrored.Rounded.MenuBook, if (isHere) "%,d names".format(stock.names) else "Names of devices",
+        if (model.isRenewing) "Comparing with the web…" else if (isHere) "Of makers and models, checked ${ago(stock.checkedAt)}" else "Fetch makers and models to know more", modifier, isOn = model.isRenewing, onClick = onOpen,
+    )
+}
+
+/** What the names are for, where they come from, and how the app gets more. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NamesSheet(model: ControlModel, onClose: () -> Unit) {
     val stock by model.names.stock.collectAsState()
     val renews by model.names.renewsItself.collectAsState()
     val isHere = stock.names > 0
-    CollectionPanel(
-        if (isHere) "%,d names of makers and models".format(stock.names) else "Know more devices by name",
-        if (isHere) "They tell who made a device, which model it is and what it offers. Last compared with GitHub ${ago(stock.checkedAt)}."
-        else "Two public collections on GitHub list who makes what: the official numbers of Bluetooth, and those of USB devices. The app fetches them, about ${bytesText(NameShelf.SIZE)}, and keeps them on this phone. Nobody learns what you own.",
-        isHere, model.namesNews, if (model.isRenewing) "Checking" else if (isHere) "Check for new names" else "Get the names", model.isRenewing, model::renewNames,
-    ) {
-        if (isHere) Toggle("Check by itself, once a week", "Names and infrared remotes, on Wi-Fi only", renews) { model.names.renewItself(it) }
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconTile(Icons.AutoMirrored.Rounded.MenuBook, size = 48.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(if (isHere) "%,d names".format(stock.names) else "Know more devices by name", style = MaterialTheme.typography.titleLarge)
+                    Text(if (isHere) "Of makers and models, checked ${ago(stock.checkedAt)}" else "Not on this phone yet", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(
+                if (isHere) "They tell who made a device, which model it is and what it offers. They come from two public collections on GitHub: the official numbers of Bluetooth, and those of USB devices."
+                else "Two public collections on GitHub list who makes what: the official numbers of Bluetooth, and those of USB devices. The app fetches them, about ${bytesText(NameShelf.SIZE)}, and keeps them on this phone. Nobody learns what you own.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (model.namesNews.isNotEmpty()) Text(model.namesNews, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            BusyButton(if (model.isRenewing) "Checking" else if (isHere) "Check for new names" else "Get the names", model.isRenewing, onClick = model::renewNames)
+            if (isHere) Toggle("Check by itself, once a week", "Names and infrared remotes, on Wi-Fi only", renews) { model.names.renewItself(it) }
+        }
     }
 }
 

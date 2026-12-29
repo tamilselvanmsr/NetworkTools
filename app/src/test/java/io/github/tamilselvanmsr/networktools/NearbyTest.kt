@@ -139,7 +139,15 @@ class NearbyTest {
 
     @Test
     fun `looks around less often in the pocket`() {
-        assertEquals(listOf(10_000L, 30_000L, 60_000L, 300_000L, 600_000L), Pace.entries.map { it.pause(isScreenOn = true) })
-        assertEquals(listOf(300_000L, 300_000L, 300_000L, 300_000L, 600_000L), Pace.entries.map { it.pause(isScreenOn = false) })
+        assertEquals(listOf(30_000L, 10_000L, 30_000L, 60_000L, 300_000L, 600_000L), Pace.entries.map { it.pause(isScreenOn = true) })
+        assertEquals(listOf(300_000L, 300_000L, 300_000L, 300_000L, 300_000L, 600_000L), Pace.entries.map { it.pause(isScreenOn = false) })
+    }
+
+    @Test
+    fun `looks around less often while nothing changes`() {
+        assertEquals(listOf(30_000L, 60_000L, 120_000L, 300_000L, 300_000L), listOf(0, 4, 8, 14, 500).map { Pace.AUTO.pause(isScreenOn = true, calm = it) })
+        assertEquals("In the pocket too", 600_000L, Pace.AUTO.pause(isScreenOn = false, calm = 8))
+        assertEquals("What somebody has chosen stays", 10_000L, Pace.TEN_SECONDS.pause(isScreenOn = true, calm = 500))
+        assertEquals("The battery saver goes first", setOf(600_000L), Pace.entries.map { it.pause(isScreenOn = true, isSaving = true) }.toSet())
     }
 }

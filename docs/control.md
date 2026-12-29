@@ -11,10 +11,14 @@ Below that, the page lists them in this order: *Connected now*, *My devices*, *A
 connected*. Each device appears once. *Disconnect* is on the page of the device, and for those without a battery level or a power
 button also in the list.
 
-**Look around in the background**, at the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
-closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
-or on the page ends it. The first look at a network only takes stock and reports nobody. While the screen is off, the phone looks
-at most every 5 minutes, which spares the battery.
+**Look around in the background**, near the end of the page, does the same by itself, also while the app is closed. A notification
+names each new device, with a button to connect, pair or see its details. *Stop* in the notification or the switch on the page ends
+it. The first look at a network only takes stock and reports nobody.
+
+*Automatic* spares the battery: it looks every 30 seconds while devices come and go, and ever less often while nothing changes, down
+to every 5 minutes. You can also choose a fixed time from 10 seconds to 10 minutes. With the screen off, the phone looks at most every
+5 minutes, and with the battery saver every 10. Looks in the background listen lightly. *Look now* and *Scan everything nearby* use
+all that the radios can do.
 
 A device stays connected after you leave its page, and has a notification of its own, with its battery level, buttons for the volume or the power, and
 *Disconnect*. Tap it to get to the device's page.
@@ -42,8 +46,8 @@ A device stays connected after you leave its page, and has a notification of its
   of their buttons. For a keyboard, mouse or gamepad, the page also names the exact model and has a field to try it.
 - Android keeps disconnecting a mouse, keyboard or gamepad to itself. *Disconnect* therefore opens Android's page for that very
   device, where one more touch does it.
-- **Know more devices by name** fetches two public lists from GitHub (about 1.1 MB): the official numbers of Bluetooth, and those
-  of USB devices. With them, the app names more makers, services and models. It can check for new ones once a week.
+- The card with the **names** fetches two public lists from GitHub (about 1.1 MB): the official numbers of Bluetooth, and those of
+  USB devices. With them, the app names more makers, services and models. Tap it to check for new ones, or to do that once a week.
 - **Headsets and speakers** get a page with volume, playback and battery. Both addresses of a headset that speaks the old and the new
   kind of Bluetooth, such as those by Jabra, appear as one device.
 - Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.
@@ -55,7 +59,7 @@ confirmation or a login gets one from you.
 
 ## Widgets
 
-Three widgets for the home screen. *Home screen widgets*, at the end of the Control page, shows how they look and adds them.
+Three widgets for the home screen. *Home screen widgets*, among the cards of the Control page, shows how they look and adds them.
 
 | Widget | What it shows and does |
 |---|---|
@@ -69,7 +73,7 @@ hour, or when you touch the arrow.
 ## Developer log
 
 At the end of the Control page and of every device's page, the app writes down what goes back and forth: searches, pairing and
-connecting, each order, the exact bytes, codes and messages, the port and the way they went, and what came back. *Open* leads to
-the whole log, where you can search, filter by device or kind, pause it, and share it as a file.
+connecting, each order, the exact bytes, codes and messages, the port and the way they went, and what came back. The panel there shows the latest lines, sifts them by what was sent, received or failed, and pauses the log. *Search and share
+the whole log* leads to all of it, where you can also filter by device and share it as a file.
 
 Passwords, keys and typed text are never written down. The log stays in memory: it holds the last 2,000 lines and ends with the app.
