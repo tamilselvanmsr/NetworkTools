@@ -19,7 +19,9 @@ terminal on the phone. `tools/build_oui.py` refreshes the list of MAC
 address makers from the IEEE, `tools/build_models.py` the list of model names from Google Play, and `tools/build_remotes.py`
 the infrared remotes.
 
-A pushed tag also publishes the APK as a GitHub release.
+A pushed tag also publishes the APK as a GitHub release. So does a commit on `master` whose message ends with a line such as
+`Release-Tag: one-tap-scenes`, once the build and all unit tests have passed. The first line of the message becomes the title, and the
+rest the description.
 
 ## The two builds
 

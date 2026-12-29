@@ -418,6 +418,9 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         run { it.press(key) }
     }
 
+    /** Sends the call that a sleeping TV or computer listens for. Unlike [press], nothing else follows it. @return whether there is somebody to call */
+    fun rouse(): Boolean = wake()
+
     /** Turns it on or off, whichever it is not. */
     fun switch() {
         val on = doing.value.on ?: doing.value.climate?.on

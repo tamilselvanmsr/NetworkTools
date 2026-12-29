@@ -1,4 +1,4 @@
-# Remote control, widgets and the developer log
+# Remote control, scenes, widgets and the developer log
 
 [← Back to the overview](../README.md)
 
@@ -62,14 +62,35 @@ Some devices only obey their maker's app, such as those by Tuya (Smart Life) and
 belong to Apple Home or Matter. The app shows them with the reason. It does not break into anything: what asks for a
 confirmation or a login gets one from you.
 
+## Scenes
+
+A scene puts several devices into place with one touch: *Film night* turns the TV on, dims the lamp and stops the fan. Set your devices
+the way you like them, touch **New scene** on the Control page, and choose *As it is now* for each device that belongs to it. *Off*, *On* and
+*Press buttons* are there as well. Every scene has a large button at the top of the page and in a widget of its own.
+
+The button shows how many devices have followed, and names those that did not answer. A TV that sleeps gets a wake-up call first, which
+can take half a minute. A device with a single button for on and off is only switched when it says whether it is on. Infrared devices never
+say that, so for most of them you choose the buttons to press yourself.
+
+A scene can also start by itself:
+
+- **At a time of the day**, on the days you choose. Android may be up to ten minutes late, or later while the phone sleeps, unless you allow
+  exact alarms.
+- **When you come home**, which means when this phone joins your home Wi-Fi after at least 15 minutes away. It only happens between two
+  times that you choose, so that no light goes on at night. The app knows your home by its router, and needs no location for that.
+
+A quiet notification then says what has happened. Your devices have to be reachable from this phone: a scene at 23:00 does nothing at
+home while you are elsewhere.
+
 ## Widgets
 
-Three widgets for the home screen. *Home screen widgets*, among the cards of the Control page, shows how they look and adds them.
+Four widgets for the home screen. *Home screen widgets*, among the cards of the Control page, shows how they look and adds them.
 
 | Widget | What it shows and does |
 |---|---|
 | **My devices** | How many devices are connected and available. One line for each, with its state, its battery and the buttons it needs most |
 | **Remote** | The remote control of one device. The arrow goes on to the next one |
+| **Scenes** | One large button for each scene, with what has become of it |
 | **Network** | The connection, the delay to the router and to the internet, how many devices are online, and the last speed test |
 
 The buttons also work while the app is closed. While it runs, the widgets are always up to date. Otherwise they look every half an

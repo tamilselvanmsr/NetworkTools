@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.SettingsRemote
@@ -81,6 +82,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                     IconTile(when (kind) {
                         WidgetKind.DEVICES -> Icons.Rounded.Devices
                         WidgetKind.REMOTE -> Icons.Rounded.SettingsRemote
+                        WidgetKind.SCENES -> Icons.Rounded.AutoAwesome
                         WidgetKind.NETWORK -> Icons.Rounded.Lan
                     })
                     Column(Modifier.weight(1f)) { Text(kind.title, style = MaterialTheme.typography.titleMedium) }
@@ -88,7 +90,7 @@ fun WidgetsScreen(onBack: () -> Unit) {
                 }
                 Text(kind.summary, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 sample?.let { views ->
-                    AndroidView({ FrameLayout(it) }, Modifier.padding(top = 12.dp).fillMaxWidth().height(if (kind == WidgetKind.NETWORK) 176.dp else 226.dp)) { frame ->
+                    AndroidView({ FrameLayout(it) }, Modifier.padding(top = 12.dp).fillMaxWidth().height(if (kind.showsDevices) 226.dp else 176.dp)) { frame ->
                         frame.removeAllViews()
                         attempt { frame.addView(views.apply(frame.context, frame)) }
                     }

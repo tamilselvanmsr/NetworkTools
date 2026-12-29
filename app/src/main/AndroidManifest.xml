@@ -45,6 +45,8 @@
     <!-- Buttons of remote controls, and devices that connect. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Scenes that start at a time of the day, to the minute. From Android 14 on, only if somebody allows it. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- Who used how much data. Given on a page of Android's settings, and only if somebody wants it. -->
     <uses-permission
         android:name="android.permission.PACKAGE_USAGE_STATS"
@@ -187,6 +189,30 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_network" />
         </receiver>
+        <receiver
+            android:name=".platform.ScenesWidget"
+            android:exported="false"
+            android:label="@string/widget_scenes">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_scenes" />
+        </receiver>
+        <!-- Starts scenes by the clock and when the phone comes home. -->
+        <receiver
+            android:name=".platform.SceneReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".platform.SceneJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".platform.WidgetOrders"
             android:exported="false" />

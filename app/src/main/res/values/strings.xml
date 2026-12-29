@@ -9,6 +9,9 @@
     <string name="widget_remote_about">The remote control of one device</string>
     <string name="widget_network">Network</string>
     <string name="widget_network_about">The connection, the delay to the router and the internet, and how many devices are online</string>
+    <string name="widget_scenes">Scenes</string>
+    <string name="widget_scenes_about">One touch puts several devices into place</string>
+    <string name="widget_no_scenes">No scenes yet. Touch here to make one.</string>
     <string name="widget_no_devices">Nothing yet. Touch here to look for devices.</string>
     <string name="widget_no_remote">Connect a device in the app first. Touch here to find one.</string>
     <string name="widget_refresh">Look again</string>

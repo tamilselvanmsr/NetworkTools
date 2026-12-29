@@ -217,12 +217,13 @@ class NearbyService : Service() {
 
     /** Tells the person who has turned up. */
     private fun tell(newcomers: Newcomers) {
+        services.home.notify(newcomers.moves)
         if (newcomers.greeting.isNotEmpty()) notifications.notify(
             GREETING,
             NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Found ${newcomers.greeting}").setContentText("These are known now. From here on, you hear about newcomers.").setContentIntent(page(HomeTab.CONTROL.name, "")).setAutoCancel(true).setSilent(true).setTimeoutAfter(20 * 60_000).build(),
         )
         val few = newcomers.all.take(MOST)
-        few.forEachIndexed { index, sighting -> notifications.notify(sighting.key, FOUND_NUMBER, foundNotification(sighting, isLoud = index == 0)) }
+        few.forEachIndexed { index, sighting -> notifications.notify(sighting.key, FOUND_NUMBER, foundNotification(sighting, isLoud = index == 0, isAtHome = newcomers.isAtHome && services.home.tells.value && !sighting.isBluetooth)) }
         val rest = newcomers.all.drop(MOST)
         if (few.isNotEmpty()) bundle()
         if (rest.isNotEmpty()) notifications.notify(
@@ -231,10 +232,10 @@ class NearbyService : Service() {
         )
     }
 
-    private fun foundNotification(sighting: Sighting, isLoud: Boolean): Notification {
+    private fun foundNotification(sighting: Sighting, isLoud: Boolean, isAtHome: Boolean): Notification {
         val appliance = sighting.appliance
         val details = if (sighting.isBluetooth) page(Tool.BLUETOOTH.name, sighting.address) else page(Tool.DEVICE.name, sighting.address)
-        val builder = NotificationCompat.Builder(this, FOUND).setSmallIcon(sighting.kind.picture).setContentTitle("New: ${sighting.title}").setContentText(sighting.summary).setStyle(NotificationCompat.BigTextStyle().bigText(sighting.lines.joinToString("\n")).setSummaryText(if (sighting.isBluetooth) "Bluetooth" else sighting.place))
+        val builder = NotificationCompat.Builder(this, if (isAtHome) HomeWatch.CHANNEL else FOUND).setSmallIcon(sighting.kind.picture).setContentTitle("New: ${sighting.title}").setContentText(sighting.summary).setStyle(NotificationCompat.BigTextStyle().bigText(sighting.lines.joinToString("\n")).setSummaryText(if (sighting.isBluetooth) "Bluetooth" else sighting.place))
             .setContentIntent(if (appliance != null) page(Tool.GADGET.name, appliance.id) else details).setAutoCancel(true).setGroup(FOUND).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setSilent(!isLoud).setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_STATUS).setTimeoutAfter(6 * 3_600_000)
         if (appliance != null) builder.addAction(0, "Connect", page(Tool.GADGET.name, appliance.id)) else if (sighting.isBluetooth && !sighting.isPaired) builder.addAction(0, "Pair", page(Tool.BLUETOOTH.name, "${sighting.address} pair"))
         return builder.addAction(0, "Details", details).addAction(0, "Dismiss", order(DISMISS, sighting.key)).build()

@@ -24,6 +24,9 @@ Terminals and file servers connect straight to the server you enter, and to nobo
 the phone. The same goes for the devices you control: commands go straight to them, and never through a maker's cloud. What a
 TV or light has agreed with the phone is stored encrypted.
 
+Your scenes, the history of *Who's home*, the map of your Wi-Fi and the Bluetooth devices the phone has heard stay on the phone, too. Each of them can be
+deleted in the app.
+
 Captured packets, and the hosts that your apps contact, stay on the phone. The lists of harmful hosts are downloaded as a
 whole and compared there. A capture leaves the app only when you share or save it.
 
@@ -37,8 +40,10 @@ whole and compared there. A capture leaves the app only when you share or save i
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
 | VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
 | Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |
-| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or one of the servers is running, how far a transfer is, which new devices are around and which are connected, and warns of harmful hosts. |
+| Notifications | Optional. Shows that a traffic tool, a terminal, a transfer or one of the servers is running, how far a transfer is, which new devices are around and which are connected, who comes home and leaves, and which scene has started by itself, and warns of harmful hosts. |
 | Storage | Android 8 and 9 only, for downloads from servers. |
 | All files | Optional, and only in the first of the two builds. Lets the FTP server offer the whole storage instead of one folder, and the shell read it. |
 | List of apps | Not asked for. Names and icons for the traffic tools. |
-| Start with the phone | Not asked for. Brings the firewall, the malware detection and the search for new devices back. |
+| Start with the phone | Not asked for. Brings the firewall, the malware detection, the search for new devices and the times of your scenes back. |
+| Exact alarms | Optional. Starts scenes on the minute. Without it, Android may be some minutes late. |
+| Vibration | Not asked for. For buttons, notifications and *Find my device*. |

@@ -37,6 +37,8 @@ class Services(private val context: Context, val problems: ProblemBook) {
     val controls = ControlHub(context, store, network, haptics)
     val nearby = NearbyWatch(context, this)
     val names = NameShelf(context, store)
+    val home = HomeWatch(context, this)
+    val scenes = SceneHub(context, this)
     val widgets = Widgets(context, this)
     val guard = Guard(context, store, unlocker, ThreatLists(context, store))
 
@@ -133,6 +135,7 @@ class NetworkToolsApp : Application() {
         val networks = services.networks
         scope.launch { networks.follow() }
         scope.launch { services.widgets.keep() }
+        scope.launch { services.scenes.keep() }
         scope.launch {
             services.names.load()
             services.names.keepFresh(services.controls.shelf)

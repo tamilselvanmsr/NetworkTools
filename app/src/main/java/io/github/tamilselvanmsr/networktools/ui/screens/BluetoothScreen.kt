@@ -174,6 +174,7 @@ fun BluetoothScreen(argument: String, onBack: () -> Unit, open: Open, model: Con
                     }, shape = MaterialTheme.shapes.medium) { Text("Control") }
                     if (beacon.kind.isSound && beacon.isConnected) Button(onClick = { open(Tool.GADGET, model.soundPage(beacon)) }, shape = MaterialTheme.shapes.medium) { Text("Volume and playback") }
                     if (beacon.isPaired || beacon.isConnected) ConnectButton(beacon, model)
+                    OutlinedButton(onClick = { open(Tool.FIND, beacon.address) }, shape = MaterialTheme.shapes.medium) { Text("Find it") }
                     if (!beacon.isPaired && beacon.isHere) OutlinedButton(onClick = { model.pair(beacon.address) }, enabled = model.busyWith == null, shape = MaterialTheme.shapes.medium) { Text("Pair") }
                     if (beacon.canConnect && !beacon.obeys && beacon.isHere) OutlinedButton(onClick = {
                         val appliance = Appliance.of(listOf(beacon.toGadget())).first()

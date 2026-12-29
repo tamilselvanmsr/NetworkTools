@@ -10,6 +10,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      tests: ${{ steps.tests.outcome }}
 
     steps:
       - uses: actions/checkout@v7
@@ -87,6 +89,7 @@ jobs:
 
       # A failure marks this step, and the next one reports it, but the workflow still passes.
       - name: Run unit tests
+        id: tests
         continue-on-error: true
         run: |
           set -o pipefail
@@ -143,5 +146,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git log -1 --format=%b | sed '/^Co-Authored-By:/Id' > notes.md
+          git log -1 --format=%b | sed -E '/^(Co-Authored-By|Claude-Session|Release-Tag):/Id' > notes.md
           gh release create "$GITHUB_REF_NAME" apk/NetworkTools.apk --verify-tag --latest --title "$(git log -1 --format=%s)" --notes-file notes.md
+
+  # A commit on master whose message ends with "Release-Tag: some-name" becomes a release with that tag by itself, once the build and every
+  # unit test have passed. A tag that exists already is left alone.
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.build.outputs.tests == 'success'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the tag
+        id: tag
+        run: |
+          tag="$(git log -1 --format='%(trailers:key=Release-Tag,valueonly)' | head -n 1 | tr -d '[:space:]')"
+          if [ -z "$tag" ]; then echo "This commit asks for no release."; exit 0; fi
+          if ! printf '%s' "$tag" | grep -qE '^[a-z0-9][a-z0-9.-]{0,60}$'; then echo "::error title=No release::The Release-Tag may only have small letters, digits, dots and hyphens"; exit 1; fi
+          if [ -n "$(git ls-remote origin "refs/tags/$tag")" ]; then echo "::notice title=No release::The tag $tag exists already"; exit 0; fi
+          echo "name=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Download APK
+        if: steps.tag.outputs.name != ''
+        uses: actions/download-artifact@v7
+        with:
+          name: NetworkTools
+          path: apk
+
+      - name: Publish release
+        if: steps.tag.outputs.name != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          git log -1 --format=%b | sed -E '/^(Co-Authored-By|Claude-Session|Release-Tag):/Id' > notes.md
+          gh release create "$TAG" apk/NetworkTools.apk --target "$GITHUB_SHA" --latest --title "$(git log -1 --format=%s)" --notes-file notes.md
