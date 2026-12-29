@@ -71,9 +71,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -106,9 +110,15 @@ enum class Effort(val classicEvery: Long) {
     /** For a page that shows how strong a signal is: all the time. */
     STEADY(60_000),
 
+    /** For finding one device: all the time, and Classic never comes in between. */
+    HUNT(Long.MAX_VALUE),
+
     /** For somebody who has asked for a search: all the time, Classic included. */
     FULL(0),
 }
+
+/** One message of a device. @param time in milliseconds since the phone was started */
+class Heard(val address: String, val signal: Int, val time: Long)
 
 /** What stands in the way of using Bluetooth. */
 enum class BluetoothState { READY, OFF, NOT_ALLOWED, NONE }
@@ -130,6 +140,11 @@ class Bluetooth(private val context: Context, private val store: Store) {
     /** Everybody who is around or paired: the connected ones first, then the nearest. */
     val beacons: StateFlow<List<Beacon>> = found
     private val seen = ConcurrentHashMap<String, Beacon>()
+
+    private val heard = MutableSharedFlow<Heard>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** Every message that arrives, as it arrives. [beacons] only changes now and then. */
+    val signals: SharedFlow<Heard> = heard
 
     private val written = MutableStateFlow<SeenBook?>(null)
 
@@ -410,6 +425,7 @@ class Bluetooth(private val context: Context, private val store: Store) {
                 val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
                 val isNew = !seen.containsKey(device.address)
                 // A headset that answers here may well be connected, so what is known about that stays.
+                heard.tryEmit(Heard(device.address, intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, -100).toInt(), SystemClock.elapsedRealtime()))
                 seen[device.address] = classic(device, intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, -100).toInt(), seen[device.address]?.links.orEmpty()).copy(seen = SystemClock.elapsedRealtime())
                 if (isNew) seen[device.address]?.let { beacon ->
                     Journal.call(beacon.address, beacon.name)
@@ -459,6 +475,7 @@ class Bluetooth(private val context: Context, private val store: Store) {
 
     private fun keep(result: ScanResult) {
         val device = result.device
+        heard.tryEmit(Heard(device.address, result.rssi, SystemClock.elapsedRealtime()))
         val old = seen[device.address]
         val name = (if (old?.isPaired == true) old.name else "").ifEmpty { result.scanRecord?.deviceName ?: runCatching { device.name }.getOrNull() ?: old?.name.orEmpty() }
         val fresh = Beacons.read(device.address, name, result.scanRecord?.bytes?.let(Advert::parse) ?: Advert.Empty, result.rssi, result.isConnectable, SystemClock.elapsedRealtime())
@@ -472,6 +489,36 @@ class Bluetooth(private val context: Context, private val store: Store) {
         fun note() = Journal.heard(fresh.address, "Bluetooth LE", "New in the air: ${fresh.title}, ${fresh.signal} dBm") { "${fresh.summary.ifEmpty { "Of an unknown kind" }}${if (fresh.offers.isEmpty()) "" else ", offers ${fresh.offers.joinToString()}"}\nAdvertisement: ${Journal.hex(result.scanRecord?.bytes?.dropLastWhile { it.toInt() == 0 }?.toByteArray() ?: ByteArray(0))}" }
         // Nameless ones come and go by the dozen.
         if (fresh.name.isEmpty()) Journal.routinely(::note) else note()
+    }
+
+    /**
+     * How well a device that is connected already is heard. Those mostly fall silent for everybody else, so listening does not find them.
+     * It only reads what the radio knows about the connection. Runs until it is cancelled, or ends when the device does not take part.
+     */
+    suspend fun measure(address: String) {
+        val device = device(address)?.takeIf { state == BluetoothState.READY } ?: return
+        val open = CompletableDeferred<Boolean>()
+        val lost = CompletableDeferred<Unit>()
+        val listener = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (newState == BluetoothProfile.STATE_CONNECTED) open.complete(true) else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    open.complete(false)
+                    lost.complete(Unit)
+                }
+            }
+
+            override fun onReadRemoteRssi(gatt: BluetoothGatt, rssi: Int, status: Int) {
+                if (status == BluetoothGatt.GATT_SUCCESS) heard.tryEmit(Heard(address, rssi, SystemClock.elapsedRealtime()))
+            }
+        }
+        val gatt = runCatching { device.connectGatt(context, false, listener, BluetoothDevice.TRANSPORT_LE) }.getOrNull() ?: return
+        try {
+            if (withTimeoutOrNull(12_000) { open.await() } != true) return
+            while (!lost.isCompleted && runCatching { gatt.readRemoteRssi() }.getOrDefault(false)) delay(500)
+        } finally {
+            runCatching { gatt.disconnect() }
+            runCatching { gatt.close() }
+        }
     }
 
     fun gatt(address: String): Gatt = AndroidGatt(context, (adapter ?: throw IOException("This phone has no Bluetooth")).also { if (state != BluetoothState.READY) throw IOException("Bluetooth is off, or this app may not use it") }.getRemoteDevice(address))

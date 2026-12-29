@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Hub
@@ -171,6 +172,7 @@ import kotlinx.coroutines.withContext
 /** Looks for devices that can be controlled, over Wi-Fi and Bluetooth at the same time. */
 class ControlModel(application: Application) : ToolModel(application) {
     val hub = services.controls
+    val scenes = services.scenes
     var found by mutableStateOf<List<Appliance>>(emptyList())
         private set
     var strangers by mutableStateOf<List<Stranger>>(emptyList())
@@ -400,6 +402,8 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val book by model.hub.bluetooth.book.collectAsState()
     val log by model.watch.log.collectAsState()
     val held by model.hub.held.collectAsState()
+    val scenes by model.scenes.all.collectAsState()
+    val progress by model.scenes.progress.collectAsState()
     // Headphones and speakers belong to Android, which connects them. They are listed while they are connected, or among the others.
     val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
     // Whoever is connected already stands above, with the same button.
@@ -435,6 +439,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                 }
                 if (more != null) item(key = "$name-more") { ListRow(first = false, last = true) { more() } }
             }
+            if (scenes.isNotEmpty()) item(key = "scenes") { SceneBoard(scenes, progress, { model.scenes.start(it, isTouched = true) }, { open(Tool.SCENE, it.id) }) { open(Tool.SCENE, "") } }
             item(key = "scan") {
                 ScanPanel(model, onNetwork, overBluetooth, online, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, open) { model.search(lan, everyone = true) }
             }
@@ -451,6 +456,18 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (appliance in row) ApplianceTile(appliance, model, Modifier.weight(1f)) { open(Tool.GADGET, appliance.id) }
                         if (row.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            if (scenes.isEmpty() && mine.isNotEmpty()) item(key = "first-scene") {
+                ListRow(first = true, last = true) {
+                    Row(Modifier.fillMaxWidth().clickable { open(Tool.SCENE, "") }.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconTile(Icons.Rounded.AutoAwesome)
+                        Column(Modifier.weight(1f)) {
+                            Text("New scene", style = MaterialTheme.typography.titleSmall)
+                            Text("One button for several devices, such as “Film night”", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

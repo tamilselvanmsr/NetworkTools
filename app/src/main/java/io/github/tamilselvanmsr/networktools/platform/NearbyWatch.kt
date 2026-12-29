@@ -21,6 +21,7 @@ import io.github.tamilselvanmsr.networktools.core.control.SightingLog
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
 import io.github.tamilselvanmsr.networktools.core.lan.LanDevice
 import io.github.tamilselvanmsr.networktools.core.lan.LanScanner
+import io.github.tamilselvanmsr.networktools.core.lan.Passage
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
@@ -60,7 +61,7 @@ data class Look(val isGoing: Boolean = false, val at: Long = 0, val network: Str
 }
 
 /** Newcomers of one look. The first look at a place only counts who is there. */
-class Newcomers(val all: List<Sighting>, val greeting: String = "")
+class Newcomers(val all: List<Sighting>, val greeting: String = "", /** Those of the home network that have come or left. */ val moves: List<Passage> = emptyList(), /** Whether the look was at home. */ val isAtHome: Boolean = false)
 
 /**
  * Looks around every now and then for devices that have not been here before, on the network and over Bluetooth. [NearbyService] keeps it
@@ -166,16 +167,17 @@ class NearbyWatch(private val context: Context, private val services: Services) 
             val (near, air) = network.await() to bluetooth.await()
             val fresh = near.fresh + air.fresh
             if (fresh.isNotEmpty()) write { it + fresh }
-            calm = if (fresh.isEmpty() && near.isSame) calm + 1 else 0
+            // Whoever wants to know who comes and goes does not want to know it ten minutes later.
+            calm = if (fresh.isEmpty() && near.isSame) minOf(calm + 1, if (services.home.isOn) ALERT else Int.MAX_VALUE) else 0
             latest.value = Look(false, System.currentTimeMillis(), near.name, near.count, air.count, listOf(near.note, air.note).filter { it.isNotEmpty() }.joinToString(" "), near.names, air.linked, air.names)
             val counts = listOfNotNull(if (near.isFirst && near.count > 0) "${near.count} on ${near.name}" else null, if (air.isFirst && air.count > 0) "${air.count} over Bluetooth" else null)
-            Newcomers(fresh, counts.joinToString(" and "))
+            Newcomers(fresh, counts.joinToString(" and "), near.moves, near.atHome)
         } finally {
             latest.update { it.copy(isGoing = false) }
         }
     }
 
-    private class Part(val name: String = "", val count: Int = 0, val fresh: List<Sighting> = emptyList(), val isFirst: Boolean = false, val note: String = "", val names: List<String> = emptyList(), val linked: List<String> = emptyList(), /** Whether everybody is where they were. */ val isSame: Boolean = true)
+    private class Part(val name: String = "", val count: Int = 0, val fresh: List<Sighting> = emptyList(), val isFirst: Boolean = false, val note: String = "", val names: List<String> = emptyList(), val linked: List<String> = emptyList(), val moves: List<Passage> = emptyList(), val atHome: Boolean = false, /** Whether everybody is where they were. */ val isSame: Boolean = true)
 
     private suspend fun lookOnNetwork(): Part = withContext(Dispatchers.IO) {
         val lan = services.network.lanTarget() ?: return@withContext Part(note = "No Wi-Fi, so only Bluetooth is searched.")
@@ -200,7 +202,10 @@ class NearbyWatch(private val context: Context, private val services: Services) 
             here.mapNotNull { (ip, mac) -> sightings.firstOrNull { it.address == ip }?.title?.takeIf { it != ip } ?: book.find(ip, mac)?.toDevice()?.name?.takeIf { it != ip } }
         }
         before = Triple(place, here, names)
-        Part(name, here.size, sightings, isFirst && listed.isEmpty(), names = names, isSame = isSame)
+        val isAtHome = services.home.isOn && services.home.book.value.home == place
+        // Those who are new here get a notification of their own, which says more.
+        val moves = if (!isAtHome) emptyList() else services.home.look(here, store.book(place), sightings).let { all -> all.filterNot { move -> move.isHere && sightings.any { it.key == move.key } } }
+        Part(name, here.size, sightings, isFirst && listed.isEmpty(), names = names, isSame = isSame, moves = moves, atHome = isAtHome)
     }
 
     /** Who answers on a network right now, with the hardware address where it is known. This phone and the router do not count. */
@@ -301,6 +306,9 @@ class NearbyWatch(private val context: Context, private val services: Services) 
 
         /** In dBm. Whoever is fainter than this is likely next door. */
         const val FAINT = -92
+
+        /** With so many calm looks behind it, the phone still looks once a minute, or every five minutes while its screen is off. */
+        const val ALERT = 7
     }
 }
 

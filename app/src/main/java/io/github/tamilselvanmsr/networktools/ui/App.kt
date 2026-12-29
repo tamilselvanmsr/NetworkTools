@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Calculate
@@ -20,11 +21,13 @@ import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DriveFolderUpload
 import androidx.compose.material.icons.rounded.GppMaybe
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -38,6 +41,7 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.TravelExplore
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.MaterialTheme
@@ -72,6 +76,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.ConnectionScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.DeviceScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.DnsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FilesScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.FindScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FirewallScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.FtpServerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.GadgetScreen
@@ -91,8 +96,10 @@ import io.github.tamilselvanmsr.networktools.ui.screens.NearbyScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PacketScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PingScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.PortsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.PresenceScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ProblemsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SavedWifiScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.SceneScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ServerScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SimScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.SpeedScreen
@@ -108,6 +115,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.WakeScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WebScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WhoisScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WidgetsScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WifiMapScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WifiScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -124,11 +132,14 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     PORTS("Port scanner", "Open ports and what runs on them", Icons.Rounded.Radar, ToolGroup.DISCOVER),
     WIFI("Wi-Fi scanner", "Networks in reach, and your saved ones", Icons.Rounded.Wifi, ToolGroup.DISCOVER),
     SAVED_WIFI("Saved networks", "", Icons.Rounded.Password, null),
+    PRESENCE("Who's home", "Tells when a device connects or leaves", Icons.Rounded.Home, ToolGroup.DISCOVER),
+    FIND("Find my device", "Warmer, colder: earbuds, watch and more", Icons.Rounded.Vibration, ToolGroup.DISCOVER),
     CELLS("Cell towers", "Base stations, bands and signal", Icons.Rounded.CellTower, ToolGroup.DISCOVER),
     CAPTURE("Packet capture", "Every connection and packet of your apps", Icons.Rounded.Sensors, ToolGroup.PROTECT),
     USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
     FIREWALL("Firewall", "Keep apps, hosts and ports offline", Icons.Rounded.Shield, ToolGroup.PROTECT),
     MALWARE("Malware detection", "Warns of harmful hosts and blocks them", Icons.Rounded.GppMaybe, ToolGroup.PROTECT),
+    WIFI_MAP("Wi-Fi map of my home", "Where the signal is weak", Icons.Rounded.Map, ToolGroup.MEASURE),
     PING("Ping", "Latency, jitter and loss", Icons.Rounded.NetworkPing, ToolGroup.MEASURE),
     TRACE("Traceroute", "The path to a host, hop by hop", Icons.Rounded.Route, ToolGroup.MEASURE),
     SPEED("Speed test", "Download, upload, latency", Icons.Rounded.Speed, ToolGroup.MEASURE),
@@ -146,6 +157,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     KEYBOARD("Phone as keyboard", "Keyboard, mouse and remote over Bluetooth", Icons.Rounded.Keyboard, null),
     GADGET("Device", "", Icons.Rounded.SettingsRemote, null),
     LOG("Developer log", "Every signal, code and port", Icons.Rounded.Terminal, null),
+    SCENE("Scene", "", Icons.Rounded.AutoAwesome, null),
     WIDGETS("Home screen widgets", "Control devices and watch the network from the home screen", Icons.Rounded.Widgets, null),
     NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, null),
     SSH_SERVER("SSH server", "Log in to this phone from a PC", Icons.Rounded.SettingsRemote, null),
@@ -264,6 +276,10 @@ fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
                     Tool.BLUETOOTH -> BluetoothScreen(entry.argument, back, open)
                     Tool.LOG -> JournalScreen(entry.argument, back)
                     Tool.WIDGETS -> WidgetsScreen(back)
+                    Tool.SCENE -> SceneScreen(entry, back)
+                    Tool.PRESENCE -> PresenceScreen(back, open)
+                    Tool.FIND -> FindScreen(entry.argument, back, open)
+                    Tool.WIFI_MAP -> WifiMapScreen(back)
                     Tool.NEARBY -> NearbyScreen(back, open, lan)
                     Tool.FTP_SERVER -> FtpServerScreen(back)
                     Tool.SSH_SERVER -> SshServerScreen(back, open)

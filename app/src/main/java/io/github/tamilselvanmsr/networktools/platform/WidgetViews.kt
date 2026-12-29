@@ -12,6 +12,9 @@ import io.github.tamilselvanmsr.networktools.R
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Quick
+import io.github.tamilselvanmsr.networktools.core.control.Scene
+import io.github.tamilselvanmsr.networktools.core.control.SceneLook
+import io.github.tamilselvanmsr.networktools.core.control.SceneStep
 import io.github.tamilselvanmsr.networktools.core.control.Tile
 import io.github.tamilselvanmsr.networktools.core.control.Tiles
 import io.github.tamilselvanmsr.networktools.ui.Tool
@@ -106,6 +109,38 @@ class WidgetViews(private val context: Context) {
         }
     }
 
+    fun scenes(all: List<Scene>, progress: Map<String, List<SceneStep>>, width: Int, height: Int): RemoteViews = layout(R.layout.widget_scenes).apply {
+        setOnClickPendingIntent(R.id.head, context.pageOf(HomeTab.CONTROL.name))
+        shows(R.id.empty, all.isEmpty())
+        setOnClickPendingIntent(R.id.empty, context.pageOf(Tool.SCENE.name))
+        removeAllViews(R.id.rows)
+        val columns = if (width < 200) 1 else if (width < 380) 2 else 3
+        for (line in all.take(columns * Tiles.lines(height, SCENE_HEAD, SCENE)).chunked(columns)) {
+            val row = layout(R.layout.widget_keys)
+            for (scene in line) row.addView(R.id.keys, layout(R.layout.widget_scene).apply {
+                setImageViewResource(R.id.icon, scene.look.picture)
+                setTextViewText(R.id.name, scene.name)
+                setTextViewText(R.id.state, SceneStep.sum(progress[scene.id].orEmpty()).ifEmpty { if (scene.wishes.size == 1) "1 device" else "${scene.wishes.size} devices" })
+                setOnClickPendingIntent(R.id.scene, order(WidgetOrders.SCENE, scene.id))
+            })
+            repeat(columns - line.size) { row.addView(R.id.keys, layout(R.layout.widget_gap)) }
+            addView(R.id.rows, row)
+        }
+    }
+
+    private val SceneLook.picture: Int
+        get() = when (this) {
+            SceneLook.HOME -> R.drawable.ic_do_home
+            SceneLook.AWAY -> R.drawable.ic_scene_logout
+            SceneLook.NIGHT -> R.drawable.ic_scene_bedtime
+            SceneLook.MORNING -> R.drawable.ic_scene_sun
+            SceneLook.FILM -> R.drawable.ic_scene_film
+            SceneLook.MUSIC -> R.drawable.ic_scene_music
+            SceneLook.WORK -> R.drawable.ic_scene_work
+            SceneLook.MEAL -> R.drawable.ic_scene_meal
+            SceneLook.STAR -> R.drawable.ic_scene_star
+        }
+
     fun network(look: NetworkLook?, speed: SpeedRecord?, height: Int, isBusy: Boolean): RemoteViews = layout(R.layout.widget_network).apply {
         val kind = look?.kind ?: LinkKind.NONE
         setImageViewResource(R.id.icon_on, kind.picture)
@@ -153,6 +188,8 @@ class WidgetViews(private val context: Context) {
         const val HEAD = 60
         const val LINE = 52
         const val KEY = 48
+        const val SCENE_HEAD = 52
+        const val SCENE = 54
         const val MEDIUM = 150
         const val TALL = 180
     }

@@ -57,7 +57,11 @@ import java.util.concurrent.ConcurrentHashMap
 enum class WidgetKind(val receiver: Class<out AppWidgetProvider>, val title: String, val summary: String) {
     DEVICES(DevicesWidget::class.java, "My devices", "Who is connected, who is available, and the buttons that each of them needs most. The last used ones come first."),
     REMOTE(RemoteWidget::class.java, "Remote", "The remote control of one device. The arrow goes on to the next one."),
+    SCENES(ScenesWidget::class.java, "Scenes", "One large button for each scene. It shows how many of the devices have followed."),
     NETWORK(NetworkWidget::class.java, "Network", "Where the phone is connected, how fast the router and the internet answer, and how many devices are online."),
+    ;
+
+    val showsDevices: Boolean get() = this == DEVICES || this == REMOTE
 }
 
 /** Android calls it when somebody adds, resizes or removes a widget, and every half an hour. */
@@ -81,6 +85,7 @@ abstract class HomeWidget : AppWidgetProvider() {
 class DevicesWidget : HomeWidget()
 class RemoteWidget : HomeWidget()
 class NetworkWidget : HomeWidget()
+class ScenesWidget : HomeWidget()
 
 /** Hears the buttons of the widgets. */
 class WidgetOrders : BroadcastReceiver() {
@@ -90,6 +95,7 @@ class WidgetOrders : BroadcastReceiver() {
             PRESS -> Quick.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA) }?.let { quick -> later(context) { it.press(argument, quick) } }
             RENEW -> WidgetKind.entries.firstOrNull { it.name == argument }?.let { kind -> later(context) { it.renew(kind, isAsked = true) } }
             NEXT -> argument.toIntOrNull()?.let { id -> later(context) { it.goOn(id) } }
+            SCENE -> later(context) { it.begin(argument) }
         }
     }
 
@@ -97,6 +103,7 @@ class WidgetOrders : BroadcastReceiver() {
         const val PRESS = "press"
         const val RENEW = "renew"
         const val NEXT = "next"
+        const val SCENE = "scene"
         const val ARGUMENT = "argument"
         const val EXTRA = "extra"
     }
@@ -119,12 +126,15 @@ class LinkReceiver : BroadcastReceiver() {
 /** Android ends an app that keeps it waiting for ten seconds. */
 private const val LIMIT = 8_500L
 
-private fun BroadcastReceiver.later(context: Context, work: suspend (Widgets) -> Unit) {
+private fun BroadcastReceiver.later(context: Context, work: suspend (Widgets) -> Unit) = later(context, LIMIT) { work(it.widgets) }
+
+/** Goes on after the receiver has returned. @param limit how long at most, in milliseconds */
+internal fun BroadcastReceiver.later(context: Context, limit: Long, work: suspend (Services) -> Unit) {
     val pending = goAsync()
-    val widgets = (context.applicationContext as NetworkToolsApp).services.widgets
-    widgets.scope.launch(Problems.handler) {
+    val services = (context.applicationContext as NetworkToolsApp).services
+    services.widgets.scope.launch(Problems.handler) {
         try {
-            withTimeoutOrNull(LIMIT) { work(widgets) }
+            withTimeoutOrNull(limit) { work(services) }
         } finally {
             pending?.finish()
         }
@@ -190,6 +200,7 @@ class Widgets(private val context: Context, private val services: Services) {
                         delay(1_200)
                     }
                 }
+                launch { combine(services.scenes.all, services.scenes.progress) { all, progress -> all to progress }.conflate().collect { paint(WidgetKind.SCENES).also { delay(300) } } }
                 launch {
                     services.network.changes().map { all -> all.firstOrNull { it.isActive }?.let { Triple(it.kind, it.ipv4, it.validated) } }.distinctUntilChanged().collectLatest {
                         // A connection changes many times while it comes up.
@@ -250,7 +261,7 @@ class Widgets(private val context: Context, private val services: Services) {
     suspend fun paint(kind: WidgetKind) {
         val ids = ids(kind)
         if (ids.isEmpty()) return
-        val tiles = if (kind == WidgetKind.NETWORK) emptyList() else tiles()
+        val tiles = if (kind.showsDevices) tiles() else emptyList()
         for (id in ids) {
             val options = runCatching { manager?.getAppWidgetOptions(id) }.getOrNull() ?: Bundle()
             fun size(name: String, usual: Int) = options.getInt(name).takeIf { it > 0 } ?: usual
@@ -265,13 +276,14 @@ class Widgets(private val context: Context, private val services: Services) {
     private fun views(kind: WidgetKind, id: Int, tiles: List<Tile>, chosen: Pair<Appliance, Tile>?, width: Int, height: Int): RemoteViews = when (kind) {
         WidgetKind.DEVICES -> views.devices(tiles, width, height, kind in busy.value)
         WidgetKind.REMOTE -> views.remote(id, chosen?.first, chosen?.second, height)
+        WidgetKind.SCENES -> views.scenes(services.scenes.all.value, services.scenes.progress.value, width, height)
         WidgetKind.NETWORK -> views.network(NetworkLook.parse(store.text(NETWORK)), store.speedHistory().firstOrNull(), height, kind in busy.value)
     }
 
     /** The same picture for the app's own page. */
     suspend fun sample(kind: WidgetKind): RemoteViews {
-        val tiles = if (kind == WidgetKind.NETWORK) emptyList() else tiles()
-        return views(kind, 0, tiles, if (kind == WidgetKind.REMOTE) chosen(0, tiles) else null, 330, if (kind == WidgetKind.NETWORK) 170 else 220)
+        val tiles = if (kind.showsDevices) tiles() else emptyList()
+        return views(kind, 0, tiles, if (kind == WidgetKind.REMOTE) chosen(0, tiles) else null, 330, if (kind.showsDevices) 220 else 170)
     }
 
     /** Asks around for news, and shows that it does. @param isAsked whether a person wants it right now, so that it may take more effort */
@@ -295,6 +307,7 @@ class Widgets(private val context: Context, private val services: Services) {
                         val tiles = tiles()
                         coroutineScope { for (id in ids(kind)) chosen(id, tiles)?.first?.takeIf { it.best.way.tells && !it.best.way.isNear }?.let { launch { ask(it) } } }
                     }
+                    WidgetKind.SCENES -> Unit
                     WidgetKind.NETWORK -> measure()
                 }
             }
@@ -322,6 +335,15 @@ class Widgets(private val context: Context, private val services: Services) {
     private fun note(id: String, state: LastState) {
         states[id] = state
         store.setText(STATES, JSONObject(states.entries.sortedByDescending { it.value.time }.take(60).associate { it.key to it.value.toJson() }).toString())
+    }
+
+    /** Starts a scene. What takes longer than Android waits for a widget goes on for as long as it lets the app. */
+    suspend fun begin(id: String) {
+        val scene = services.scenes.find(id) ?: return paint(WidgetKind.SCENES)
+        val job = services.scenes.start(scene, isTouched = true)
+        paint(WidgetKind.SCENES)
+        withTimeoutOrNull(LIMIT - 1_000) { job.join() }
+        paint(WidgetKind.SCENES)
     }
 
     /** Does what a button says. */
