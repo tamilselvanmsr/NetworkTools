@@ -152,7 +152,7 @@ fun JournalPanel(open: Open, places: Set<String>? = null) {
         }
         if (lines.isEmpty()) Text(if (isOn) "Nothing yet. Scan, connect or press a button, and it appears here." else "Nothing is written down until you go on.", Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         else {
-            Choices(panelSieves, sieve, { sieve = it }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) { "${it.label} · ${tally[it]}" }
+            Choices(panelSieves, sieve, { sieve = it }, Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) { "${if (it == Sieve.ALL) "All" else it.label} · ${tally[it]}" }
             if (latest.isEmpty()) Text(if (sieve == Sieve.FAILED) "Nothing has failed." else "Nothing of this kind yet.", Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (line in latest) {
                 Hairline()
@@ -172,8 +172,8 @@ private enum class Sieve(val label: String, val kinds: Set<Note>) {
     ALL("Everything", Note.entries.toSet()), ORDERS("Orders", setOf(Note.ORDER)), SENT("Sent", setOf(Note.SENT)), HEARD("Received", setOf(Note.HEARD)), STEPS("Connecting and pairing", setOf(Note.STEP, Note.FAILED)), FAILED("Failures", setOf(Note.FAILED))
 }
 
-/** Those that fit into [JournalPanel]. */
-private val panelSieves = listOf(Sieve.ALL, Sieve.SENT, Sieve.HEARD, Sieve.FAILED)
+/** Those that fit into [JournalPanel]. Failures come early, so that the edge never hides them. */
+private val panelSieves = listOf(Sieve.ALL, Sieve.FAILED, Sieve.SENT, Sieve.HEARD)
 
 /** Everything that has gone back and forth, to search and to pass on. @param argument the address of the device to start with, or "" */
 @Composable

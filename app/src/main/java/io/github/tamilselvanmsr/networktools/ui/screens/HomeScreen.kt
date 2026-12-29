@@ -318,7 +318,7 @@ fun ActionCard(icon: ImageVector, title: String, summary: String, modifier: Modi
         Column(Modifier.heightIn(min = 120.dp).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
             IconTile(icon, active = isOn)
             Column(Modifier.padding(top = 12.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(summary, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

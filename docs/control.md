@@ -42,8 +42,8 @@ A device stays connected after you leave its page, and has a notification of its
   of their buttons. For a keyboard, mouse or gamepad, the page also names the exact model and has a field to try it.
 - Android keeps disconnecting a mouse, keyboard or gamepad to itself. *Disconnect* therefore opens Android's page for that very
   device, where one more touch does it.
-- **Know more devices by name** fetches two public lists from GitHub (about 1.1 MB): the official numbers of Bluetooth, and those
-  of USB devices. With them, the app names more makers, services and models. It can check for new ones once a week.
+- The card with the **names** fetches two public lists from GitHub (about 1.1 MB): the official numbers of Bluetooth, and those of
+  USB devices. With them, the app names more makers, services and models. Tap it to check for new ones, or to do that once a week.
 - **Headsets and speakers** get a page with volume, playback and battery. Both addresses of a headset that speaks the old and the new
   kind of Bluetooth, such as those by Jabra, appear as one device.
 - Bluetooth devices that the app does not know can be opened as well: it lists the values that they let anybody read and write.
