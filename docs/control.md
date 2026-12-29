@@ -65,12 +65,19 @@ confirmation or a login gets one from you.
 ## Scenes
 
 A scene puts several devices into place with one touch: *Film night* turns the TV on, dims the lamp and stops the fan. Set your devices
-the way you like them, touch **New scene** on the Control page, and choose *As it is now* for each device that belongs to it. *Off*, *On* and
-*Press buttons* are there as well. Every scene has a large button at the top of the page and in a widget of its own.
+the way you like them, touch **New scene** on the Control page, and tick each device that belongs to it. The scene then keeps it as it is now.
+
+Touch the name of a device for everything it can do. Its own page opens, with colours, warmth, light scenes such as *Warm white*, *Daylight* or
+*Night light*, volume, inputs, apps, the temperature of an air conditioner and every button. Whatever you touch there becomes a part of the scene,
+and stands at the top as a word that you can take away again. While *Show it on the device* is on, the device follows at once.
+
+Every scene has a large button at the top of the Control page and in a widget of its own. **The first touch starts it, the next one puts everything
+back** the way it was. If you have turned one of the devices on or off yourself since, or after 16 hours, the touch starts the scene again. Where the
+app cannot know how a device was before, it turns off what the scene has turned on, and leaves the rest alone.
 
 The button shows how many devices have followed, and names those that did not answer. A TV that sleeps gets a wake-up call first, which
 can take half a minute. A device with a single button for on and off is only switched when it says whether it is on. Infrared devices never
-say that, so for most of them you choose the buttons to press yourself.
+say that, so the scene presses the buttons that you choose.
 
 A scene can also start by itself:
 

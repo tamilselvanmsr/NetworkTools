@@ -45,5 +45,5 @@ whole and compared there. A capture leaves the app only when you share or save i
 | All files | Optional, and only in the first of the two builds. Lets the FTP server offer the whole storage instead of one folder, and the shell read it. |
 | List of apps | Not asked for. Names and icons for the traffic tools. |
 | Start with the phone | Not asked for. Brings the firewall, the malware detection, the search for new devices and the times of your scenes back. |
-| Exact alarms | Optional. Starts scenes on the minute. Without it, Android may be some minutes late. |
+| Exact alarms | Optional. Starts scenes on the minute, and keeps the pauses of *Who's home*. Without it, Android may be some minutes late. |
 | Vibration | Not asked for. For buttons, notifications and *Find my device*. |

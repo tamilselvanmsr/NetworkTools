@@ -1,5 +1,6 @@
 package io.github.tamilselvanmsr.networktools.core.control
 
+import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import java.time.DayOfWeek
 import java.time.LocalTime
 import java.time.ZonedDateTime
@@ -12,28 +13,64 @@ import org.json.JSONObject
  * @param device the id of its [Appliance]
  * @param title what it was called when the scene was made, for the day when it is gone
  * @param on false turns it off and leaves the rest alone
- * @param keys buttons to press one after the other, for devices that do not say how they are
+ * @param keys buttons to press one after the other
+ * @param link what to play or to open
  */
 data class Wish(
     val device: String, val title: String, val kind: GadgetKind = GadgetKind.OTHER, val on: Boolean? = null, val volume: Int? = null, val brightness: Int? = null, val color: Int? = null, val warmth: Int? = null,
-    val speed: Int? = null, val position: Int? = null, val choice: Choice? = null, val parts: Map<String, Boolean> = emptyMap(), val climate: AcState? = null, val keys: List<Key> = emptyList(),
+    val speed: Int? = null, val position: Int? = null, val choice: Choice? = null, val parts: Map<String, Boolean> = emptyMap(), val climate: AcState? = null, val keys: List<Key> = emptyList(), val link: String = "",
 ) {
     /** Whether it asks for anything at all. */
-    val isEmpty: Boolean get() = on == null && volume == null && brightness == null && color == null && warmth == null && speed == null && position == null && choice == null && parts.isEmpty() && climate == null && keys.isEmpty()
+    val isEmpty: Boolean get() = on == null && volume == null && brightness == null && color == null && warmth == null && speed == null && position == null && choice == null && parts.isEmpty() && climate == null && keys.isEmpty() && link.isEmpty()
 
     /** Whether the device has to be awake for it. */
     val wantsOn: Boolean get() = on == true || climate?.on == true
 
     /** In a few words, such as "On · 40%". */
-    fun describe(): String {
+    fun describe(): String = pieces().joinToString(" · ") { it.first }.ifEmpty { "Nothing yet" }
+
+    /** Everything it asks for in words, each with what is left without it. */
+    fun pieces(): List<Pair<String, Wish>> {
         val air = climate
-        if (air != null) return if (air.on) "${air.mode.label} · ${air.temperature}°" else "Off"
-        if (on == false) return "Off"
-        return listOfNotNull(
-            "On".takeIf { on == true }, choice?.title, brightness?.let { "$it%" }, "Colour".takeIf { color != null && choice == null }, warmth?.let { "$it K" }.takeIf { choice == null }, speed?.let { "Speed $it" }, position?.let { "Open $it%" },
-            volume?.let { "Volume $it" }, parts.takeIf { it.isNotEmpty() }?.let { "${it.values.count { on -> on }} of ${it.size} parts on" }, keys.takeIf { it.isNotEmpty() }?.let { all -> "Press " + all.joinToString(", then ") { "“${it.label}”" } },
-        ).joinToString(" · ").ifEmpty { "Nothing yet" }
+        if (air != null) return listOf((if (air.on) listOfNotNull(air.mode.label, "${air.temperature}°", if (air.fan > 0) "Fan ${air.fan}" else null, if (air.swing) "Swing" else null).joinToString(" · ") else "Off") to copy(climate = null))
+        if (on == false) return listOf("Off" to copy(on = null))
+        val all = ArrayList<Pair<String, Wish>>()
+        if (on == true) all += "On" to copy(on = null)
+        choice?.let { all += it.title to copy(choice = null) }
+        if (color != null && choice == null) all += "Colour" to copy(color = null)
+        if (warmth != null && choice == null) all += "$warmth K" to copy(warmth = null)
+        brightness?.let { all += "$it%" to copy(brightness = null) }
+        speed?.let { all += "Speed $it" to copy(speed = null) }
+        position?.let { all += "Open $it%" to copy(position = null) }
+        volume?.let { all += "Volume $it" to copy(volume = null) }
+        if (parts.isNotEmpty()) all += "${parts.values.count { it }} of ${parts.size} parts on" to copy(parts = emptyMap())
+        keys.forEachIndexed { index, key -> all += "“${key.label}”" to copy(keys = keys.filterIndexed { at, _ -> at != index }) }
+        if (link.isNotEmpty()) all += "Plays $link" to copy(link = "")
+        return all
     }
+
+    /** Whether the device is certainly not like this any more. Only on and off count: whoever dims a lamp has not ended the scene. */
+    fun isOver(doing: Doing): Boolean = if (climate != null) doing.climate?.let { it.on != climate.on } == true else on != null && doing.on != null && on != doing.on
+
+    /** What undoes it when nobody knows how the device was before. Null when nothing does. */
+    fun opposite(): Wish? {
+        val plain = Wish(device, title, kind)
+        return when {
+            climate != null -> plain.copy(climate = climate.copy(on = !climate.on))
+            wantsOn -> plain.copy(on = false)
+            Key.POWER in keys -> plain.copy(keys = listOf(Key.POWER))
+            Key.POWER_ON in keys -> plain.copy(keys = listOf(Key.POWER_OFF))
+            Key.POWER_OFF in keys -> plain.copy(keys = listOf(Key.POWER_ON))
+            else -> null
+        }
+    }
+
+    /** How the device looks to its page once this has been done. @param now how it is */
+    fun over(now: Doing): Doing = now.copy(
+        on = on ?: now.on, volume = volume ?: now.volume, brightness = brightness ?: now.brightness, color = if (warmth != null || choice != null) null else color ?: now.color, warmth = if (color != null || choice != null) null else warmth ?: now.warmth,
+        speed = if (on == false) 0 else speed ?: now.speed, position = position ?: now.position, scene = if (choice != null) choice.id else if (color != null || warmth != null) "" else now.scene, source = choice?.title ?: now.source, parts = now.parts + parts,
+        climate = climate ?: now.climate,
+    )
 
     /** Makes the device be like this. It asks for less than it could where that is safer: nothing is pressed that could do the opposite. */
     fun perform(line: Line) {
@@ -53,9 +90,10 @@ data class Wish(
             if (index > 0) Thread.sleep(BETWEEN)
             line.press(key)
         }
+        if (link.isNotEmpty()) line.show(link)
     }
 
-    fun toJson(): JSONObject = JSONObject().put("device", device).put("title", title).put("kind", kind.name).put("on", on).put("volume", volume).put("brightness", brightness).put("color", color).put("warmth", warmth).put("speed", speed).put("position", position)
+    fun toJson(): JSONObject = JSONObject().put("device", device).put("link", link.ifEmpty { null }).put("title", title).put("kind", kind.name).put("on", on).put("volume", volume).put("brightness", brightness).put("color", color).put("warmth", warmth).put("speed", speed).put("position", position)
         .put("choice", choice?.let { JSONObject().put("id", it.id).put("title", it.title).put("group", it.group) }).put("climate", climate?.write())
         .put("parts", if (parts.isEmpty()) null else JSONObject(parts)).put("keys", if (keys.isEmpty()) null else JSONArray(keys.map { it.name }))
 
@@ -70,7 +108,7 @@ data class Wish(
                 json.optString("device").ifEmpty { return null }, json.optString("title"), GadgetKind.entries.firstOrNull { it.name == json.optString("kind") } ?: GadgetKind.OTHER, if (json.has("on")) json.optBoolean("on") else null,
                 number("volume"), number("brightness"), number("color"), number("warmth"), number("speed"), number("position"), json.optJSONObject("choice")?.let { Choice(it.optString("id"), it.optString("title"), it.optString("group")) },
                 parts?.keys()?.asSequence()?.associateWith { parts.optBoolean(it) }.orEmpty(), AcState.parse(json.optString("climate")),
-                if (keys == null) emptyList() else (0..<keys.length()).mapNotNull { index -> Key.entries.firstOrNull { it.name == keys.optString(index) } },
+                if (keys == null) emptyList() else (0..<keys.length()).mapNotNull { index -> Key.entries.firstOrNull { it.name == keys.optString(index) } }, json.optString("link"),
             )
         }
 
@@ -105,6 +143,138 @@ data class Wish(
                 position = doing.position.takeIf { skills.position && !isPlayer }, choice = choice, parts = if (isMixed) doing.parts else emptyMap(),
             ).takeIf { !it.isEmpty }
         }
+    }
+}
+
+/**
+ * Stands in for a device while somebody sets what it does in a scene. It has all the buttons and sliders of the device itself, and writes down
+ * what they do.
+ *
+ * @param known what the device can do
+ * @param current how it is
+ * @param live passes the same on to the device, so that one sees what one gets. It does nothing when nobody wants that
+ */
+class WishLine(gadget: Gadget, private val known: Skills, before: Wish, private val current: Doing, private val onChange: (Wish) -> Unit, private val live: ((Line) -> Unit) -> Unit = {}) : Line(gadget, NetBinder.Default) {
+    private var wish = before
+    private val canTurn = Wish.canTurn(known, current)
+    private val isLight = known.brightness || known.color
+
+    init {
+        // Text and a pointer only make sense while somebody watches the screen.
+        can(known.copy(text = false, pointer = false))
+        now { before.over(current) }
+    }
+
+    override val pace: Long get() = 120
+    override fun open(host: Host) = Unit
+
+    /** Takes over what was changed elsewhere, such as in the list of what has been set so far. */
+    fun take(next: Wish) = set(next)
+
+    private fun set(next: Wish) {
+        wish = next
+        now { next.over(current) }
+        onChange(next)
+    }
+
+    /** Whoever sets a brightness wants to see it. */
+    private fun lit(edit: (Wish) -> Wish) = set(edit(wish).copy(on = if (canTurn) true else wish.on))
+
+    override fun power(on: Boolean) {
+        val air = wish.climate ?: current.climate
+        if (known.climate != null) set(Wish(wish.device, wish.title, wish.kind, climate = (air ?: AcState()).copy(on = on)))
+        else set(if (on) wish.copy(on = true, parts = emptyMap()) else Wish(wish.device, wish.title, wish.kind, on = false))
+        val step = wish
+        live { Wish(step.device, step.title, on = step.on, climate = step.climate).perform(it) }
+    }
+
+    override fun press(key: Key, touch: Touch) {
+        if (touch == Touch.UP) return
+        val isPower = key == Key.POWER || key == Key.POWER_ON || key == Key.POWER_OFF
+        when {
+            isPower && canTurn -> return power(if (key == Key.POWER) (state.value.climate?.on ?: state.value.on) != true else key == Key.POWER_ON)
+            // How loud it was before nobody knows by then, so a value is worth more than one step.
+            known.volume && (key == Key.VOLUME_UP || key == Key.VOLUME_DOWN) -> return turn(Dial.VOLUME, ((state.value.volume ?: 30) + if (key == Key.VOLUME_UP) 2 else -2).coerceIn(0, 100))
+            wish.keys.size >= MOST_KEYS -> throw CannotDo("A scene presses at most $MOST_KEYS buttons of one device")
+        }
+        set((if (wish.on == false) wish.copy(on = null) else wish).let { it.copy(keys = it.keys + key) })
+        live { it.press(key) }
+    }
+
+    override fun turn(dial: Dial, value: Int) {
+        when (dial) {
+            Dial.VOLUME -> set(wish.copy(volume = value, on = if (wish.on == false) null else wish.on))
+            Dial.BRIGHTNESS -> lit { it.copy(brightness = value) }
+            Dial.WARMTH -> lit { it.copy(warmth = value, color = null, choice = null) }
+            Dial.SPEED -> if (value == 0) return power(false) else lit { it.copy(speed = value) }
+            Dial.POSITION -> if (known.volume || known.links) throw CannotDo("A scene cannot jump to a place in a film or a song") else set(wish.copy(position = value))
+            Dial.SATURATION -> throw CannotDo()
+        }
+        live { it.turn(dial, value) }
+    }
+
+    override fun paint(rgb: Int) {
+        lit { it.copy(color = rgb, warmth = null, choice = null) }
+        live { it.paint(rgb) }
+    }
+
+    /** The same one again takes it away. */
+    override fun choose(choice: Choice) {
+        if (wish.choice?.id == choice.id) return set(wish.copy(choice = null))
+        if (isLight) lit { it.copy(choice = choice, color = null, warmth = null) } else set(wish.copy(choice = choice, on = if (wish.on == false) null else wish.on))
+        live { it.choose(choice) }
+    }
+
+    override fun leave(choice: Choice, before: Doing) {
+        set(wish.copy(choice = null))
+        live { it.leave(choice, before) }
+    }
+
+    override fun switch(part: String, on: Boolean) {
+        set(wish.copy(on = null, parts = known.parts.associate { it.id to (state.value.parts[it.id] == true) } + (part to on)))
+        live { it.switch(part, on) }
+    }
+
+    override fun cool(state: AcState) {
+        set(wish.copy(on = null, climate = state))
+        live { it.cool(state) }
+    }
+
+    override fun show(link: String) {
+        set(wish.copy(link = link, on = if (wish.on == false) null else wish.on))
+        live { it.show(link) }
+    }
+
+    companion object {
+        const val MOST_KEYS = 20
+    }
+}
+
+/**
+ * A scene that is on, and how its devices were before.
+ *
+ * @param since when it was started, in milliseconds since 1970
+ */
+data class ActiveScene(val since: Long, val before: List<Wish>) {
+    fun toJson(): JSONObject = JSONObject().put("since", since).put("before", JSONArray(before.map { it.toJson() }))
+
+    /** What puts a device back. Null when nobody can tell. */
+    fun back(wish: Wish): Wish? = before.firstOrNull { it.device == wish.device } ?: wish.opposite()
+
+    companion object {
+        /** In milliseconds. The next evening, a touch means the scene and not its end. */
+        const val LASTS = 16 * 3_600_000L
+
+        fun write(all: Map<String, ActiveScene>): String = JSONObject(all.mapValues { it.value.toJson() }).toString()
+
+        fun parse(text: String, now: Long): Map<String, ActiveScene> = runCatching {
+            val json = JSONObject(text)
+            json.keys().asSequence().associateWith { id ->
+                val one = json.getJSONObject(id)
+                val before = one.optJSONArray("before") ?: JSONArray()
+                ActiveScene(one.optLong("since"), (0..<before.length()).mapNotNull { index -> before.optJSONObject(index)?.let(Wish::fromJson) })
+            }.filterValues { now - it.since in 0..LASTS }
+        }.getOrDefault(emptyMap())
     }
 }
 

@@ -223,7 +223,7 @@ class NearbyService : Service() {
             NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle("Found ${newcomers.greeting}").setContentText("These are known now. From here on, you hear about newcomers.").setContentIntent(page(HomeTab.CONTROL.name, "")).setAutoCancel(true).setSilent(true).setTimeoutAfter(20 * 60_000).build(),
         )
         val few = newcomers.all.take(MOST)
-        few.forEachIndexed { index, sighting -> notifications.notify(sighting.key, FOUND_NUMBER, foundNotification(sighting, isLoud = index == 0, isAtHome = newcomers.isAtHome && services.home.tells.value && !sighting.isBluetooth)) }
+        few.forEachIndexed { index, sighting -> notifications.notify(sighting.key, FOUND_NUMBER, foundNotification(sighting, isLoud = index == 0 && !(newcomers.isAtHome && services.home.isInstant && !sighting.isBluetooth), isAtHome = newcomers.isAtHome && services.home.tells.value && !sighting.isBluetooth)) }
         val rest = newcomers.all.drop(MOST)
         if (few.isNotEmpty()) bundle()
         if (rest.isNotEmpty()) notifications.notify(

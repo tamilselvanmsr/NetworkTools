@@ -39,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +60,8 @@ import io.github.tamilselvanmsr.networktools.core.lan.Passage
 import io.github.tamilselvanmsr.networktools.core.lan.PresenceBook
 import io.github.tamilselvanmsr.networktools.core.lan.Resident
 import io.github.tamilselvanmsr.networktools.core.uniqueKeys
+import io.github.tamilselvanmsr.networktools.platform.HomePace
+import io.github.tamilselvanmsr.networktools.platform.HomeService
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
@@ -69,6 +73,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
+import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
@@ -84,7 +89,6 @@ import kotlinx.coroutines.launch
 
 class PresenceModel(application: Application) : ToolModel(application) {
     val home = services.home
-    val watch = services.nearby
     private val scenes = services.scenes
 
     /** Why it did not begin, or "". */
@@ -129,11 +133,13 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
     val book by model.home.book.collectAsState()
     val isOn by model.home.wants.collectAsState()
     val tells by model.home.tells.collectAsState()
-    val isWatching by model.watch.isOn.collectAsState()
-    val look by model.watch.look.collectAsState()
+    val pace by model.home.pace.collectAsState()
+    val context = LocalContext.current
+    var isHidden by remember { mutableStateOf(true) }
     val notifications = rememberNotifications()
     LifecycleResumeEffect(Unit) {
         model.look()
+        isHidden = HomeService.isHidden(context)
         onPauseOrDispose { }
     }
     // The times go on although nothing happens.
@@ -161,7 +167,7 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
         val here = book.residents.filter { it.isHere }
         item(key = "head") {
             Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                Toggle("Watch “${book.homeName}”", if (!isOn) "Paused. Nothing is written down" else if (look.isGoing) "Looking now…" else if (book.lookedAt == 0L) "The first look is on its way" else "${here.size} of ${book.residents.size} are here, looked ${ago(book.lookedAt, now)}", isOn, icon = Icons.Rounded.Home) { model.turn(it) }
+                Toggle("Watch “${book.homeName}”", if (!isOn) "Paused. Nothing is written down" else if (book.lookedAt == 0L) "The first look is on its way" else "${here.size} of ${book.residents.size} are here, looked ${ago(book.lookedAt, now)}", isOn, icon = Icons.Rounded.Home) { model.turn(it) }
                 Hairline()
                 Toggle("Tell me about everybody", "Sound and vibration when a device connects or loses the connection", tells, enabled = isOn, icon = Icons.Rounded.Notifications) { on ->
                     if (on && !notifications.isAllowed) notifications.ask()
@@ -170,7 +176,19 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
             }
         }
         if (isOn && tells && !notifications.isAllowed) item(key = "silent") { Notice("Notifications are off for this app, so it cannot tell you about anybody.", Tone.WARNING, action = "Turn them on") { notifications.ask() } }
-        if (isOn && !isWatching) item(key = "asleep") { Notice("“Look around in the background” is off, so nobody is watching.", Tone.WARNING, action = "Turn it on") { model.watch.turn(true) } }
+        if (isOn) item(key = "pace") {
+            Panel(padding = PaddingValues(12.dp)) {
+                Segments(HomePace.entries, pace, model.home::choose) { it.label }
+                Text(
+                    if (pace == HomePace.INSTANT) "You hear of somebody who connects within a second or two, and of somebody who leaves after about ten. This keeps the phone awake while it is at home, which takes noticeably more battery." else "Spares the battery. Android may stretch the pause while the phone sleeps.",
+                    Modifier.padding(horizontal = 4.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (pace == HomePace.INSTANT && !isHidden) {
+                    Text("Android wants a quiet line in the notification panel for this. You can hide it, and the watch goes on.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { runCatching { context.startActivity(HomeService.settings(context)) } }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Hide it: turn off “Instant watch”") }
+                }
+            }
+        }
         val place = model.here
         if (isOn && place != null && place.first != book.home) item(key = "elsewhere") { Notice("This phone is on “${place.second}” now, not at home. From here, it cannot see who is there.", action = "Make this my home") { model.begin() } }
         val (people, things) = book.residents.sortedWith(compareByDescending<Resident> { it.isHere }.thenBy { it.title.lowercase() }).partition { it.isPerson }
@@ -201,7 +219,7 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
 
 @Composable
 private fun Fairness() = Text(
-    "It takes one to fifteen minutes until the app notices, longer while the phone's screen is off. A sleeping phone may seem to be gone for a while. While this phone is away itself, it sees nobody at home. Everything stays on this phone. Tell the people you live with that you use it.",
+    "A sleeping phone may seem to be gone for a while. The app learns which ones do that, and then waits longer for them. While this phone is away itself, it sees nobody at home. Everything stays on this phone. Tell the people you live with that you use it.",
     Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 

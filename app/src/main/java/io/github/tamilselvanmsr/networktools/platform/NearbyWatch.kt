@@ -167,8 +167,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
             val (near, air) = network.await() to bluetooth.await()
             val fresh = near.fresh + air.fresh
             if (fresh.isNotEmpty()) write { it + fresh }
-            // Whoever wants to know who comes and goes does not want to know it ten minutes later.
-            calm = if (fresh.isEmpty() && near.isSame) minOf(calm + 1, if (services.home.isOn) ALERT else Int.MAX_VALUE) else 0
+            calm = if (fresh.isEmpty() && near.isSame) calm + 1 else 0
             latest.value = Look(false, System.currentTimeMillis(), near.name, near.count, air.count, listOf(near.note, air.note).filter { it.isNotEmpty() }.joinToString(" "), near.names, air.linked, air.names)
             val counts = listOfNotNull(if (near.isFirst && near.count > 0) "${near.count} on ${near.name}" else null, if (air.isFirst && air.count > 0) "${air.count} over Bluetooth" else null)
             Newcomers(fresh, counts.joinToString(" and "), near.moves, near.atHome)
@@ -204,7 +203,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         before = Triple(place, here, names)
         val isAtHome = services.home.isOn && services.home.book.value.home == place
         // Those who are new here get a notification of their own, which says more.
-        val moves = if (!isAtHome) emptyList() else services.home.look(here, store.book(place), sightings).let { all -> all.filterNot { move -> move.isHere && sightings.any { it.key == move.key } } }
+        val moves = if (!isAtHome || services.home.isInstant) emptyList() else services.home.look(here, store.book(place), sightings).let { all -> all.filterNot { move -> move.isHere && sightings.any { it.key == move.key } } }
         Part(name, here.size, sightings, isFirst && listed.isEmpty(), names = names, isSame = isSame, moves = moves, atHome = isAtHome)
     }
 
@@ -306,9 +305,6 @@ class NearbyWatch(private val context: Context, private val services: Services) 
 
         /** In dBm. Whoever is fainter than this is likely next door. */
         const val FAINT = -92
-
-        /** With so many calm looks behind it, the phone still looks once a minute, or every five minutes while its screen is off. */
-        const val ALERT = 7
     }
 }
 

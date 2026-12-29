@@ -420,6 +420,7 @@ class RestartReceiver : BroadcastReceiver() {
         val services = (context.applicationContext as NetworkToolsApp).services
         services.guard.resume()
         services.nearby.resume()
+        services.home.resume()
         // The clock forgets everything when the phone restarts.
         later(context, 20_000) { it.scenes.arm() }
     }

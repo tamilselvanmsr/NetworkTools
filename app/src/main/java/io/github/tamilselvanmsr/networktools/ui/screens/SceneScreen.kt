@@ -25,31 +25,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -64,10 +62,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,7 +88,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.AtTime
+import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.Line
 import io.github.tamilselvanmsr.networktools.core.control.OnArrival
 import io.github.tamilselvanmsr.networktools.core.control.Scene
 import io.github.tamilselvanmsr.networktools.core.control.SceneLook
@@ -95,13 +98,19 @@ import io.github.tamilselvanmsr.networktools.core.control.SceneStep
 import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.Wish
+import io.github.tamilselvanmsr.networktools.core.control.WishLine
 import io.github.tamilselvanmsr.networktools.core.control.brief
+import io.github.tamilselvanmsr.networktools.core.control.isNear
 import io.github.tamilselvanmsr.networktools.core.control.tells
 import io.github.tamilselvanmsr.networktools.core.uniqueKeys
+import io.github.tamilselvanmsr.networktools.platform.Control
 import io.github.tamilselvanmsr.networktools.platform.ControlState
 import io.github.tamilselvanmsr.networktools.ui.Arrive
 import io.github.tamilselvanmsr.networktools.ui.Entry
+import io.github.tamilselvanmsr.networktools.ui.Open
+import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
+import io.github.tamilselvanmsr.networktools.ui.components.BusyButton
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
@@ -117,6 +126,7 @@ import java.time.DayOfWeek
 import java.time.format.TextStyle
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Makes a scene, or changes one. Nothing is kept until somebody saves it. */
@@ -146,6 +156,9 @@ class SceneModel(application: Application) : ToolModel(application) {
         draft = edit(draft)
     }
 
+    /** What a device does in the scene. A wish for nothing takes it out. */
+    fun keep(wish: Wish) = change { if (wish.isEmpty) it.without(wish.device) else it.with(wish) }
+
     fun save() = scenes.save(draft.copy(name = draft.name.trim().ifEmpty { draft.look.label }))
     fun delete() = scenes.delete(draft.id)
 
@@ -174,7 +187,7 @@ val SceneLook.icon: ImageVector
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SceneScreen(entry: Entry, onBack: () -> Unit, model: SceneModel = viewModel()) {
+fun SceneScreen(entry: Entry, onBack: () -> Unit, open: Open, model: SceneModel = viewModel()) {
     Arrive(model, entry)
     val draft = model.draft
     val all by model.scenes.all.collectAsState()
@@ -182,6 +195,7 @@ fun SceneScreen(entry: Entry, onBack: () -> Unit, model: SceneModel = viewModel(
     val isNew = all.none { it.id == draft.id }
     val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
     val progress by model.scenes.progress.collectAsState()
+    val active by model.scenes.active.collectAsState()
     var isLeaving by remember { mutableStateOf(false) }
     ToolScreen(if (isNew) "New scene" else "Change the scene", onBack, actions = { if (!isNew) IconButton(onClick = { isLeaving = true }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete the scene") } }, footer = {
         Surface(color = MaterialTheme.colorScheme.background) {
@@ -204,10 +218,11 @@ fun SceneScreen(entry: Entry, onBack: () -> Unit, model: SceneModel = viewModel(
         }
         val steps = progress[draft.id].orEmpty()
         if (steps.isNotEmpty()) item(key = "steps") { SceneSteps(steps) }
+        if (draft.id in active) item(key = "back") { BusyButton("Put everything back", steps.any { it.state == SceneStep.State.WAITING }) { model.scenes.putBack(draft) } }
         item(key = "devices") { SectionTitle("What it does", trailing = if (draft.wishes.isEmpty()) "" else count(draft.wishes.size, "device")) }
         if (mine.isEmpty()) item(key = "none") { Notice("A scene needs devices that this app controls. Connect a TV, a light or another device first.", action = "Look for devices") { onBack() } }
-        else item(key = "hint") { Text("First set your devices the way you like them. Then choose “As it is now” for each that belongs to the scene.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        itemsIndexed(mine, key = uniqueKeys(mine) { it.id }) { index, appliance -> ListRow(index == 0, index == mine.lastIndex) { WishRow(appliance, model) } }
+        else item(key = "hint") { Text("Tick a device to keep it as it is now. Touch its name for everything it can do: colours, light scenes, volume, apps and buttons.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        itemsIndexed(mine, key = uniqueKeys(mine) { it.id }) { index, appliance -> ListRow(index == 0, index == mine.lastIndex) { WishRow(appliance, model) { open(Tool.WISH, appliance.id) } } }
         val gone = draft.wishes.filter { wish -> saved != null && mine.none { it.id == wish.device } }
         itemsIndexed(gone, key = uniqueKeys(gone) { "gone-${it.device}" }) { index, wish ->
             ListRow(index == 0, index == gone.lastIndex) {
@@ -254,18 +269,14 @@ fun SceneSteps(steps: List<SceneStep>) {
     }
 }
 
-private enum class Aim(val label: String) { NONE("Leave it alone"), SAME("As it is now"), OFF("Off"), ON("On"), KEYS("Press buttons") }
-
-/** One device and what the scene does to it. */
-@OptIn(ExperimentalLayoutApi::class)
+/** One device, whether it belongs to the scene, and what the scene does to it. */
 @Composable
-private fun WishRow(appliance: Appliance, model: SceneModel) {
+private fun WishRow(appliance: Appliance, model: SceneModel, onOpen: () -> Unit) {
     val gadget = appliance.best
     val control = remember(gadget) { model.hub.control(gadget) }
-    var isOpen by rememberSaveable { mutableStateOf(false) }
-    // Some TVs show something on their screen when they are asked, so those have to wait until somebody opens their row.
-    val isAsked = isOpen || gadget.way.tells
-    LifecycleStartEffect(control, isAsked) {
+    // Some TVs show something on their screen when they are asked, so those have to wait until somebody opens their page.
+    val isAsked = gadget.way.tells
+    LifecycleStartEffect(control) {
         if (isAsked) control.begin(quiet = true)
         onStopOrDispose { if (isAsked) control.end(quiet = true) }
     }
@@ -273,82 +284,129 @@ private fun WishRow(appliance: Appliance, model: SceneModel) {
     val skills by control.skills.collectAsState()
     val state by control.state.collectAsState()
     val wish = model.draft.wishes.firstOrNull { it.device == appliance.id }
-    val current = Wish.capture(appliance, doing, skills)
-    val canTurn = Wish.canTurn(skills, doing)
-    val plain = Wish(appliance.id, appliance.title, appliance.kind)
-    fun choose(aim: Aim) = model.change { scene ->
-        when (aim) {
-            Aim.NONE -> scene.without(appliance.id)
-            Aim.SAME -> if (current != null) scene.with(current) else scene
-            Aim.OFF -> scene.with(doing.climate?.takeIf { skills.climate != null }?.let { plain.copy(climate = it.copy(on = false)) } ?: plain.copy(on = false))
-            Aim.ON -> scene.with(doing.climate?.takeIf { skills.climate != null }?.let { plain.copy(climate = it.copy(on = true)) } ?: plain.copy(on = true))
-            Aim.KEYS -> scene.with(plain.copy(keys = wish?.keys.orEmpty()))
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Set what it does", onClick = onOpen).padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        KindTile(appliance.kind, dimmed = wish == null)
+        Column(Modifier.weight(1f)) {
+            Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                wish?.describe() ?: ("Not in the scene" + if (isAsked && state is ControlState.Failed) " · does not answer" else doing.brief().let { if (it.isEmpty()) "" else " · now: $it" }),
+                style = MaterialTheme.typography.bodySmall, color = if (wish != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
         }
-    }
-    Column {
-        Row(Modifier.fillMaxWidth().clickable { isOpen = !isOpen }.padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            KindTile(appliance.kind, dimmed = wish == null)
-            Column(Modifier.weight(1f)) {
-                Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    wish?.describe() ?: ("Not in the scene" + if (isAsked && state is ControlState.Failed) " · does not answer" else doing.brief().let { if (it.isEmpty()) "" else " · now: $it" }),
-                    style = MaterialTheme.typography.bodySmall, color = if (wish != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Icon(if (isOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown, contentDescription = if (isOpen) "Hide the choices" else "Show the choices", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        AnimatedVisibility(isOpen) {
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 10.dp)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (aim in Aim.entries) {
-                        val isThere = when (aim) {
-                            Aim.NONE -> true
-                            Aim.SAME -> current != null
-                            // A device that sleeps right now does not say what it can do, but it will.
-                            Aim.OFF, Aim.ON -> canTurn || wish?.on != null || skills == Skills() && gadget.way != Way.INFRARED && gadget.way != Way.KEYBOARD
-                            Aim.KEYS -> skills.keys.isNotEmpty() || wish?.keys?.isNotEmpty() == true
-                        }
-                        if (!isThere) continue
-                        val isChosen = when (aim) {
-                            Aim.NONE -> wish == null
-                            Aim.SAME -> wish != null && wish == current
-                            Aim.OFF -> wish != null && wish != current && (wish.on == false || wish.climate?.on == false)
-                            Aim.ON -> wish != null && wish == plain.copy(on = true) && wish != current
-                            Aim.KEYS -> wish != null && wish.on == null && wish.climate == null && (wish.keys.isNotEmpty() || wish.isEmpty)
-                        }
-                        FilterChip(selected = isChosen, onClick = { choose(aim) }, label = { Text(aim.label) })
-                    }
-                }
-                if (skills == Skills()) Text(if (state is ControlState.Failed) "It does not answer right now, so the app cannot ask it what it can do." else "Asking the device what it can do…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (wish != null && (wish.keys.isNotEmpty() || wish.isEmpty)) KeysOf(wish, skills, model)
-                if (!canTurn && Key.POWER in skills.keys) Text("Nobody can tell whether it is on. Its button for on and off may do the opposite of what you want.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        Checkbox(wish != null, { isIn ->
+            val now = Wish.capture(appliance, doing, skills)
+            if (!isIn) model.change { it.without(appliance.id) } else if (now != null) model.change { it.with(now) } else onOpen()
+        }, Modifier.semantics { contentDescription = "${appliance.title} in the scene" })
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-/** The buttons that are pressed one after the other. */
+/**
+ * The page of a device with everything that it can do, for setting what it does in the scene that is being made.
+ *
+ * @param id of its appliance
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeysOf(wish: Wish, skills: Skills, model: SceneModel) {
-    var isChoosing by remember { mutableStateOf(false) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        wish.keys.forEachIndexed { index, key ->
-            InputChip(selected = true, onClick = { model.change { it.with(wish.copy(keys = wish.keys.filterIndexed { at, _ -> at != index })) } }, label = { Text("${index + 1}. ${key.label}") }, trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove", Modifier.size(16.dp)) })
-        }
-        if (wish.keys.size < MOST_KEYS) Box {
-            AssistChip(onClick = { isChoosing = true }, label = { Text("Add a button") }, leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, Modifier.size(16.dp)) })
-            DropdownMenu(isChoosing, { isChoosing = false }) {
-                for (key in skills.keys.sorted()) DropdownMenuItem({ Text(key.label) }, {
-                    isChoosing = false
-                    model.change { it.with(wish.copy(keys = wish.keys + key)) }
-                })
+fun WishScreen(id: String, onBack: () -> Unit, model: SceneModel = viewModel()) {
+    val saved by model.hub.book.all.collectAsState()
+    val appliance = saved?.firstOrNull { it.id == id }
+    // Android may have ended the app in the meantime, and the draft with it.
+    if (saved != null && appliance == null || model.draft.id.isEmpty()) LaunchedEffect(Unit) { onBack() }
+    if (appliance == null) return ToolScreen("", onBack) { }
+    val gadget = appliance.best
+    val control = remember(gadget) { model.hub.control(gadget) }
+    LifecycleStartEffect(control) {
+        control.begin(quiet = true)
+        onStopOrDispose { control.end(quiet = true) }
+    }
+    val skills by control.skills.collectAsState()
+    val now by control.doing.collectAsState()
+    val state by control.state.collectAsState()
+    val trouble by control.problem.collectAsState()
+    val wish = model.draft.wishes.firstOrNull { it.device == id }
+    var isLive by rememberSaveable { mutableStateOf(true) }
+    val wantsLive by rememberUpdatedState(isLive)
+    // Most devices say how they are a moment after they have said what they can do.
+    val isKnown = now != Doing()
+    val editor = remember(control, skills, isKnown) {
+        if (skills == Skills()) null else Editor(appliance, skills, now, model) { act -> if (wantsLive) control.run { act(it) } }
+    }
+    DisposableEffect(editor) {
+        editor?.control?.begin(quiet = true)
+        onDispose { editor?.control?.stop() }
+    }
+    ToolScreen(appliance.title, onBack) {
+        item(key = "sum") {
+            Panel {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    KindTile(appliance.kind, size = 48.dp, dimmed = wish == null)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (wish == null) "Not in the scene yet" else "In the scene", style = MaterialTheme.typography.titleMedium)
+                        Text(if (wish == null) "Use the buttons below as you would on its own page. The scene does the same." else "Touch a word to take it away.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (wish != null) FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((text, rest) in wish.pieces()) InputChip(selected = true, onClick = {
+                        model.keep(rest)
+                        editor?.take(rest)
+                    }, label = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) }, trailingIcon = { Icon(Icons.Rounded.Close, contentDescription = "Remove", Modifier.size(16.dp)) })
+                }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val current = Wish.capture(appliance, now, skills)
+                    OutlinedButton(onClick = {
+                        current?.let {
+                            model.keep(it)
+                            editor?.take(it)
+                        }
+                    }, enabled = current != null, shape = MaterialTheme.shapes.medium) { Text("As it is now") }
+                    if (wish != null) TextButton(onClick = {
+                        val none = Wish(id, appliance.title, appliance.kind)
+                        model.keep(none)
+                        editor?.take(none)
+                    }) { Text("Leave it alone") }
+                }
             }
         }
+        if (editor == null) {
+            val canWake = "mac" in gadget.details && !gadget.way.isNear
+            if (state is ControlState.Failed) item(key = "failed") { Notice("It does not answer. To set what it does, it has to be on once.", Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else control.retry() } }
+            else item(key = "wait") { Notice("Asking the device what it can do…") }
+            return@ToolScreen
+        }
+        item(key = "live") {
+            Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) { Toggle("Show it on the device", if (isLive) "The device follows while you set it" else "Only written down for the scene", isLive, icon = Icons.Rounded.Visibility) { isLive = it } }
+        }
+        item(key = "trouble") { Trouble(editor, trouble.takeIf { isLive }) }
+        item(key = "pad") {
+            val shown by editor.control.doing.collectAsState()
+            PadFor(Pad(editor.control, appliance.kind, editor.line.skills.collectAsState().value, shown, isReady = true))
+        }
+        if (Key.POWER in skills.keys && !Wish.canTurn(skills, now)) item(key = "blind") { Text("This device never says whether it is on. Its button for on and off is pressed as you set it here, and may do the opposite of what you want when somebody else has used it.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
-private const val MOST_KEYS = 8
+/** Why the last touch did not do anything. */
+@Composable
+private fun Trouble(editor: Editor, live: String?) {
+    val own by editor.control.problem.collectAsState()
+    val text = own ?: live ?: return
+    LaunchedEffect(own) {
+        delay(4_000)
+        editor.control.problem.value = null
+    }
+    Notice(text, Tone.WARNING)
+}
+
+/** The page of a device with nobody behind it but the scene that is being made. */
+private class Editor(appliance: Appliance, skills: Skills, now: Doing, model: SceneModel, live: ((Line) -> Unit) -> Unit) {
+    private val gadget = appliance.best.copy(key = "scene ${appliance.id}", address = "")
+    val line = WishLine(gadget, skills, model.draft.wishes.firstOrNull { it.device == appliance.id } ?: Wish(appliance.id, appliance.title, appliance.kind), now, { wish -> model.viewModelScope.launch(Problems.handler) { model.keep(wish) } }, live)
+    val control = Control(gadget, model.hub.book, model.viewModelScope, { false }, { line }, isDraft = true) { }
+
+    /** Everything goes through the same line, so that two touches never meet. */
+    fun take(wish: Wish) = control.run { line.take(wish) }
+}
 
 private fun timeText(minute: Int): String = "%02d:%02d".format(minute / 60 % 24, minute % 60)
 
@@ -425,16 +483,16 @@ private fun ArrivalPanel(draft: Scene, model: SceneModel) {
     }
 }
 
-/** The scenes as large buttons, for the top of the Control page. */
+/** The scenes as large buttons, for the top of the Control page. A second touch on one that is on puts everything back. */
 @Composable
-fun SceneBoard(scenes: List<Scene>, progress: Map<String, List<SceneStep>>, onStart: (Scene) -> Unit, onEdit: (Scene) -> Unit, onNew: () -> Unit) {
+fun SceneBoard(scenes: List<Scene>, progress: Map<String, List<SceneStep>>, active: Set<String>, onTouch: (Scene) -> Unit, onEdit: (Scene) -> Unit, onNew: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionTitle("Scenes", Modifier.weight(1f))
             if (scenes.size < Scene.MOST) TextButton(onClick = onNew, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("New scene") }
         }
         for (row in scenes.chunked(2)) Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (scene in row) SceneButton(scene, progress[scene.id].orEmpty(), Modifier.weight(1f).fillMaxHeight(), { onStart(scene) }) { onEdit(scene) }
+            for (scene in row) SceneButton(scene, progress[scene.id].orEmpty(), scene.id in active, Modifier.weight(1f).fillMaxHeight(), { onTouch(scene) }) { onEdit(scene) }
             if (row.size == 1) Spacer(Modifier.weight(1f))
         }
         for (scene in scenes) {
@@ -445,20 +503,20 @@ fun SceneBoard(scenes: List<Scene>, progress: Map<String, List<SceneStep>>, onSt
 }
 
 @Composable
-private fun SceneButton(scene: Scene, steps: List<SceneStep>, modifier: Modifier, onStart: () -> Unit, onEdit: () -> Unit) {
+private fun SceneButton(scene: Scene, steps: List<SceneStep>, isOn: Boolean, modifier: Modifier, onTouch: () -> Unit, onEdit: () -> Unit) {
     val isBusy = steps.any { it.state == SceneStep.State.WAITING }
-    val isDone = steps.isNotEmpty() && steps.all { it.state == SceneStep.State.DONE }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.clip(MaterialTheme.shapes.large).clickable(enabled = !isBusy, onClickLabel = "Start the scene", onClick = onStart)) {
+    Surface(shape = MaterialTheme.shapes.large, color = if (isOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.clip(MaterialTheme.shapes.large).toggleable(isOn, enabled = !isBusy, role = Role.Switch) { onTouch() }) {
         Column(Modifier.heightIn(min = 104.dp).padding(start = 12.dp, top = 12.dp, end = 4.dp, bottom = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.Top) {
-                IconTile(scene.look.icon, active = isDone, size = 44.dp)
+                IconTile(scene.look.icon, active = isOn, size = 44.dp)
                 Spacer(Modifier.weight(1f))
                 if (isBusy) CircularProgressIndicator(Modifier.padding(10.dp).size(20.dp), strokeWidth = 2.dp) else IconButton(onClick = onEdit, Modifier.size(40.dp)) { Icon(Icons.Rounded.Edit, contentDescription = "Change “${scene.name}”", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
             }
             Column(Modifier.padding(top = 10.dp, end = 8.dp)) {
-                Text(scene.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(scene.name, style = MaterialTheme.typography.titleSmall, color = if (isOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val rest = listOfNotNull(count(scene.wishes.size, "device"), scene.at?.let { timeText(it.minute) }, if (scene.arrival != null) "coming home" else null).joinToString(" · ")
-                Text(SceneStep.sum(steps).ifEmpty { rest }, style = MaterialTheme.typography.bodySmall, color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val isFine = steps.all { it.state == SceneStep.State.DONE }
+                Text(if (isOn && isFine && !isBusy) "On · touch to undo" else SceneStep.sum(steps).ifEmpty { rest }, style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

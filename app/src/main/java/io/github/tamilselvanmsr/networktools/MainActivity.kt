@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
         services.guard.resume()
         // The same goes for the search for new devices. Some phones end everything that runs in the background.
         services.nearby.resume()
+        services.home.resume()
         setContent { NetworkToolsTheme { App(asked) { asked = null } } }
     }
 

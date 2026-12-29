@@ -1,6 +1,7 @@
 package io.github.tamilselvanmsr.networktools
 
 import io.github.tamilselvanmsr.networktools.core.control.AcState
+import io.github.tamilselvanmsr.networktools.core.control.ActiveScene
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.AtTime
 import io.github.tamilselvanmsr.networktools.core.control.CannotDo
@@ -21,9 +22,11 @@ import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.Whereabouts
+import io.github.tamilselvanmsr.networktools.core.control.WishLine
 import io.github.tamilselvanmsr.networktools.core.control.Wish
 import io.github.tamilselvanmsr.networktools.core.lan.PresenceBook
 import io.github.tamilselvanmsr.networktools.core.lan.Present
+import io.github.tamilselvanmsr.networktools.core.lan.Pulse
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.wifi.HomeMap
 import io.github.tamilselvanmsr.networktools.core.wifi.Reception
@@ -61,6 +64,7 @@ class ScenesTest {
         override fun paint(rgb: Int) = orders.plusAssign("paint $rgb")
         override fun choose(choice: Choice) = orders.plusAssign("choose ${choice.id}")
         override fun switch(part: String, on: Boolean) = orders.plusAssign("$part $on")
+        override fun show(link: String) = orders.plusAssign("show $link")
         override fun cool(state: AcState) = orders.plusAssign("cool ${state.write()}")
     }
 
@@ -71,7 +75,7 @@ class ScenesTest {
     @Test
     fun `a light is remembered as it is and comes back like that`() {
         val wish = Wish.capture(lamp, Doing(on = true, brightness = 40, warmth = 2700), bulb)!!
-        assertEquals("On · 40% · 2700 K", wish.describe())
+        assertEquals("On · 2700 K · 40%", wish.describe())
         assertEquals(listOf("on", "WARMTH 2700", "BRIGHTNESS 40"), told(wish, bulb))
         val off = Wish.capture(lamp, Doing(on = false, brightness = 40, warmth = 2700), bulb)!!
         assertEquals("Off", off.describe())
@@ -118,6 +122,100 @@ class ScenesTest {
         assertEquals("all on first would switch the wrong one on", listOf("1 true", "2 false"), told(half, strip))
         val blind = Skills(setOf(Key.UP, Key.DOWN), position = true)
         assertEquals(listOf("POSITION 60"), told(Wish.capture(lamp, Doing(position = 60), blind)!!, blind))
+    }
+
+    /** The page of a device, as somebody uses it to set what a scene does. */
+    private class Editor(known: Skills, current: Doing = Doing(on = false), before: Wish = Wish("lamp", "Lamp", GadgetKind.LIGHT)) {
+        var wish = before
+        val device = Told(known, current)
+        val line = WishLine(Gadget("test", Way.WIZ, GadgetKind.LIGHT, "192.168.1.20"), known, before, current, { wish = it }) { it(device) }
+    }
+
+    @Test
+    fun `everything on the page of a device can be part of a scene`() {
+        val page = Editor(bulb)
+        page.line.choose(Choice("6", "Cosy", "Scenes"))
+        page.line.turn(Dial.BRIGHTNESS, 55)
+        assertEquals("On · Cosy · 55%", page.wish.describe())
+        assertEquals("the page shows it", "6", page.line.state.value.scene)
+        assertEquals("the lamp shows it as well", listOf("choose 6", "BRIGHTNESS 55"), page.device.orders)
+        page.line.choose(Choice("6", "Cosy", "Scenes"))
+        assertEquals("the same one again takes it away", "On · 55%", page.wish.describe())
+        page.line.paint(0xFF0000)
+        page.line.turn(Dial.WARMTH, 3000)
+        assertEquals("white ends the colour", "On · 3000 K · 55%", page.wish.describe())
+        page.line.press(Key.POWER)
+        assertEquals("Off", page.wish.describe())
+        page.line.press(Key.POWER)
+        assertEquals(true, page.wish.on)
+        assertFalse("nobody types in a scene", Editor(bulb.copy(text = true, pointer = true)).line.skills.value.let { it.text || it.pointer })
+    }
+
+    @Test
+    fun `a light scene that is touched again ends`() {
+        val lamp = Told(bulb, Doing(on = true, scene = "6"))
+        lamp.leave(Choice("6", "Cosy"), Doing(warmth = 3000))
+        lamp.leave(Choice("6", "Cosy"), Doing(color = 0xFF0000))
+        lamp.leave(Choice("6", "Cosy"), Doing())
+        assertEquals("back to what it was, or else to a warm white", listOf("WARMTH 3000", "paint ${0xFF0000}", "WARMTH 2700"), lamp.orders)
+        val strip = Told(Skills(switches = true, color = true, choices = listOf(Choice("0", "Solid", "Effects"), Choice("9", "Rainbow", "Effects"))))
+        strip.leave(Choice("9", "Rainbow"), Doing())
+        assertEquals(listOf("choose 0"), strip.orders)
+        val page = Editor(bulb)
+        page.line.choose(Choice("6", "Cosy"))
+        page.line.leave(Choice("6", "Cosy"), Doing())
+        assertEquals("On", page.wish.describe())
+    }
+
+    @Test
+    fun `buttons apps and the volume of a TV can be part of a scene`() {
+        val tv = Skills(setOf(Key.POWER, Key.VOLUME_UP, Key.HDMI, Key.OK), volume = true, links = true, choices = listOf(Choice("yt", "YouTube", "Apps")))
+        val page = Editor(tv, Doing(on = true, volume = 20))
+        page.line.press(Key.HDMI)
+        page.line.press(Key.OK)
+        page.line.press(Key.VOLUME_UP)
+        assertEquals("a value is worth more than one step", 22, page.wish.volume)
+        page.line.choose(Choice("yt", "YouTube", "Apps"))
+        page.line.show("https://example.org/film")
+        assertEquals(listOf("YouTube", "Volume 22", "“HDMI”", "“OK”", "Plays https://example.org/film"), page.wish.pieces().map { it.first })
+        assertEquals(listOf(Key.OK), page.wish.pieces()[2].second.keys)
+        assertEquals(page.wish, Wish.fromJson(page.wish.toJson()))
+        assertThrows(CannotDo::class.java) { page.line.turn(Dial.POSITION, 90) }
+        val blind = Editor(Skills(setOf(Key.POWER)), Doing())
+        blind.line.press(Key.POWER)
+        assertEquals("nobody can tell what it would do", listOf(Key.POWER), blind.wish.keys)
+    }
+
+    @Test
+    fun `air conditioners fans and strips are set on their own pages too`() {
+        val air = Editor(Skills(setOf(Key.POWER), switches = true, climate = 16..30), Doing(climate = AcState(on = false, temperature = 25)))
+        air.line.cool(AcState(temperature = 21, fan = 2, swing = true))
+        assertEquals("Cool · 21° · Fan 2 · Swing", air.wish.describe())
+        air.line.press(Key.POWER)
+        assertEquals("Off", air.wish.describe())
+        val fan = Editor(Skills(setOf(Key.POWER), switches = true, speeds = 6))
+        fan.line.turn(Dial.SPEED, 3)
+        assertEquals("On · Speed 3", fan.wish.describe())
+        fan.line.turn(Dial.SPEED, 0)
+        assertEquals("Off", fan.wish.describe())
+        val strip = Editor(Skills(setOf(Key.POWER), switches = true, parts = listOf(Choice("1", "Left"), Choice("2", "Right"))), Doing(on = true, parts = mapOf("1" to true, "2" to true)))
+        strip.line.switch("2", false)
+        assertEquals(mapOf("1" to true, "2" to false), strip.wish.parts)
+    }
+
+    @Test
+    fun `a second touch puts everything back`() {
+        val scene = Scene("a", "Film", wishes = listOf(Wish("lamp", "Lamp", on = true, brightness = 20), Wish("tv", "TV", on = true), Wish("fan", "Fan", keys = listOf(Key.POWER)), Wish("plug", "Plug", on = false), Wish("box", "Box", keys = listOf(Key.HDMI))))
+        val active = ActiveScene.parse(ActiveScene.write(mapOf("a" to ActiveScene(1_000, listOf(Wish("lamp", "Lamp", on = true, brightness = 90))))), 2_000).getValue("a")
+        assertEquals(90, active.back(scene.wishes[0])!!.brightness)
+        assertEquals("the scene turned it on", false, active.back(scene.wishes[1])!!.on)
+        assertEquals("the same button goes both ways", listOf(Key.POWER), active.back(scene.wishes[2])!!.keys)
+        assertNull("nobody knows whether it was on", active.back(scene.wishes[3]))
+        assertNull(active.back(scene.wishes[4]))
+        assertEquals("the next evening it starts anew", emptyMap<String, ActiveScene>(), ActiveScene.parse(ActiveScene.write(mapOf("a" to active)), 1_000 + ActiveScene.LASTS + 1))
+        assertTrue("somebody has turned the lamp on since", Wish("lamp", "Lamp", on = false).isOver(Doing(on = true)))
+        assertFalse("a dimmed lamp is still part of the scene", scene.wishes[0].isOver(Doing(on = true, brightness = 5)))
+        assertFalse("silence proves nothing", scene.wishes[1].isOver(Doing()))
     }
 
     @Test
@@ -302,6 +400,47 @@ class PresenceTest {
         assertEquals("192.168.1.99", book.find("AA:BB:CC:01:02:03")!!.ip)
         val extender = "AA:BB:CC:01:02:0A"
         assertEquals("two behind an extender are still two", 2, look(phone, tv, Present("192.168.1.70", extender, "One"), Present("192.168.1.71", extender, "Two")).size)
+    }
+
+    @Test
+    fun `an instant watch notices within seconds and learns who only sleeps`() {
+        fun tick(vararg present: Present, seconds: Long = 2): List<String> {
+            now += seconds * 1_000
+            val (next, news) = book.look(present.toList(), now, isInstant = true)
+            book = next
+            return news.map { it.title + if (it.isHere) " came" else " left" }
+        }
+        tick(phone, tv)
+        assertEquals("one lost answer is nothing", emptyList<String>(), tick(tv) + tick(phone, tv))
+        val left = generateSequence { tick(tv) }.takeWhile { it.isEmpty() }.count()
+        assertTrue("after $left looks", left * 2 in 6..10)
+        assertEquals("nobody waits for this one", listOf("Phone of Ada came"), tick(phone, tv))
+        val again = generateSequence { tick(tv) }.takeWhile { it.isEmpty() }.count()
+        assertTrue("it was back at once, so it gets longer: $again looks", again > left)
+        repeat(20) {
+            tick(tv, seconds = 20)
+            tick(phone, tv)
+        }
+        val longest = generateSequence { tick(tv) }.takeWhile { it.isEmpty() }.count()
+        assertTrue("but never longer than a minute: $longest looks", longest * 2 <= 62)
+        assertEquals(book, PresenceBook.parse(book.toJson()))
+    }
+
+    @Test
+    fun `the list of neighbours cannot keep a device that has left`() {
+        val pulse = Pulse()
+        val tv = "192.168.1.40"
+        val pc = "192.168.1.41"
+        assertEquals(setOf(tv, pc), pulse.round(setOf(tv), setOf(tv, pc), emptySet()))
+        assertEquals("it answers pings, so silence counts although the list still has it", setOf(pc), pulse.round(emptySet(), setOf(tv, pc), emptySet()))
+        assertEquals("one that never answers them counts as long as it is in the list", setOf(pc), pulse.round(emptySet(), null, emptySet()))
+        assertEquals(emptySet<String>(), pulse.round(emptySet(), emptySet(), emptySet()))
+        assertEquals("asleep, but its network card has just answered", setOf(tv), pulse.round(emptySet(), setOf(tv), emptySet()))
+        assertEquals("it has announced itself", setOf(tv, "192.168.1.50"), pulse.round(setOf(tv), setOf(tv), setOf("192.168.1.50")))
+        assertFalse(pulse.isCutOff("192.168.1.1", emptySet()))
+        pulse.round(setOf("192.168.1.1"), null, emptySet())
+        assertTrue("not even the router answers, so it is this phone that is cut off", pulse.isCutOff("192.168.1.1", emptySet()))
+        assertFalse(pulse.isCutOff("192.168.1.1", setOf(tv)))
     }
 
     @Test

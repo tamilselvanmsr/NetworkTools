@@ -200,7 +200,7 @@ class Widgets(private val context: Context, private val services: Services) {
                         delay(1_200)
                     }
                 }
-                launch { combine(services.scenes.all, services.scenes.progress) { all, progress -> all to progress }.conflate().collect { paint(WidgetKind.SCENES).also { delay(300) } } }
+                launch { combine(services.scenes.all, services.scenes.progress, services.scenes.active) { all, progress, active -> Triple(all, progress, active.keys) }.conflate().collect { paint(WidgetKind.SCENES).also { delay(300) } } }
                 launch {
                     services.network.changes().map { all -> all.firstOrNull { it.isActive }?.let { Triple(it.kind, it.ipv4, it.validated) } }.distinctUntilChanged().collectLatest {
                         // A connection changes many times while it comes up.
@@ -276,7 +276,7 @@ class Widgets(private val context: Context, private val services: Services) {
     private fun views(kind: WidgetKind, id: Int, tiles: List<Tile>, chosen: Pair<Appliance, Tile>?, width: Int, height: Int): RemoteViews = when (kind) {
         WidgetKind.DEVICES -> views.devices(tiles, width, height, kind in busy.value)
         WidgetKind.REMOTE -> views.remote(id, chosen?.first, chosen?.second, height)
-        WidgetKind.SCENES -> views.scenes(services.scenes.all.value, services.scenes.progress.value, width, height)
+        WidgetKind.SCENES -> views.scenes(services.scenes.all.value, services.scenes.progress.value, services.scenes.active.value.keys, width, height)
         WidgetKind.NETWORK -> views.network(NetworkLook.parse(store.text(NETWORK)), store.speedHistory().firstOrNull(), height, kind in busy.value)
     }
 
@@ -340,7 +340,7 @@ class Widgets(private val context: Context, private val services: Services) {
     /** Starts a scene. What takes longer than Android waits for a widget goes on for as long as it lets the app. */
     suspend fun begin(id: String) {
         val scene = services.scenes.find(id) ?: return paint(WidgetKind.SCENES)
-        val job = services.scenes.start(scene, isTouched = true)
+        val job = services.scenes.touch(scene)
         paint(WidgetKind.SCENES)
         withTimeoutOrNull(LIMIT - 1_000) { job.join() }
         paint(WidgetKind.SCENES)

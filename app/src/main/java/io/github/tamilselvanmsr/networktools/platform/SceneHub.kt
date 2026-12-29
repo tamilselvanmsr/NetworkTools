@@ -21,6 +21,7 @@ import androidx.core.app.NotificationCompat
 import io.github.tamilselvanmsr.networktools.R
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.attempt
+import io.github.tamilselvanmsr.networktools.core.control.ActiveScene
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Scene
 import io.github.tamilselvanmsr.networktools.core.control.SceneStep
@@ -38,6 +39,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,15 +65,27 @@ class SceneHub(private val context: Context, private val services: Services) {
     private val saved = MutableStateFlow(Scene.parse(store.text(SCENES, "[]")))
     private val steps = MutableStateFlow<Map<String, List<SceneStep>>>(emptyMap())
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val lit = MutableStateFlow(ActiveScene.parse(store.text(ACTIVE, "{}"), System.currentTimeMillis()))
 
     val all: StateFlow<List<Scene>> = saved
 
     /** How far each scene has got since it was last started. */
     val progress: StateFlow<Map<String, List<SceneStep>>> = steps
 
+    /** The scenes that are on, each with how its devices were before. */
+    val active: StateFlow<Map<String, ActiveScene>> = lit
+
     fun find(id: String): Scene? = saved.value.firstOrNull { it.id == id }
     fun save(scene: Scene) = change { all -> if (all.any { it.id == scene.id }) all.map { if (it.id == scene.id) scene else it } else (all + scene).take(Scene.MOST) }
-    fun delete(id: String) = change { all -> all.filterNot { it.id == id } }
+    fun delete(id: String) {
+        light { it - id }
+        change { all -> all.filterNot { it.id == id } }
+    }
+
+    private fun light(edit: (Map<String, ActiveScene>) -> Map<String, ActiveScene>) {
+        lit.update(edit)
+        store.setText(ACTIVE, ActiveScene.write(lit.value))
+    }
 
     private fun change(edit: (List<Scene>) -> List<Scene>) {
         saved.update(edit)
@@ -84,33 +99,85 @@ class SceneHub(private val context: Context, private val services: Services) {
      *
      * @param isTouched whether a person has just asked for it, and so wants to feel it
      */
-    fun start(scene: Scene, isTouched: Boolean): Job = jobs.compute(scene.id) { _, old -> old?.takeIf { it.isActive } ?: scope.launch { run(scene, isTouched) } }!!
+    fun start(scene: Scene, isTouched: Boolean): Job = begin(scene) { run(scene, isTouched) }
+
+    /** Does what a touch on the button means: starts the scene, or puts everything back when it is on. */
+    fun touch(scene: Scene): Job = begin(scene) {
+        val active = lit.value[scene.id]?.takeIf { System.currentTimeMillis() - it.since < ActiveScene.LASTS }
+        // Whoever has turned the lights on again since does not want the evening before back, but the scene.
+        if (active == null || coroutineScope { scene.wishes.map { async { isOver(it) } }.awaitAll() }.any { it }) {
+            light { it - scene.id }
+            run(scene, isTouched = true)
+        } else undo(scene, active)
+    }
+
+    /** Puts everything back, whatever has happened since. */
+    fun putBack(scene: Scene): Job = begin(scene) { lit.value[scene.id]?.let { undo(scene, it) } }
+
+    private fun begin(scene: Scene, work: suspend () -> Unit): Job = jobs.compute(scene.id) { _, old -> old?.takeIf { it.isActive } ?: scope.launch { work() } }!!
+
+    /** Whether a device that is connected already says that the scene has ended. Nobody waits for the others. */
+    private suspend fun isOver(wish: Wish): Boolean {
+        val control = hub.book.find(wish.device)?.let { hub.control(it.best) } ?: return false
+        control.begin(quiet = true)
+        try {
+            if (withTimeoutOrNull(1_500) { control.state.first { it !is ControlState.Connecting } } != ControlState.Ready) return false
+            return control.gadget.way != Way.INFRARED && wish.isOver(control.doing.value)
+        } finally {
+            control.end(quiet = true)
+        }
+    }
 
     /** Waits until every scene that has begun is done. */
     suspend fun finish() = jobs.values.toList().forEach { it.join() }
 
     private suspend fun run(scene: Scene, isTouched: Boolean) {
         if (isTouched) hub.haptics.play(Buzz.STRONG)
-        Journal.step("", "Scene", "“${scene.name}” begins with ${scene.wishes.size} devices")
+        val end = perform(scene, scene.wishes, "“${scene.name}” begins")
+        val old = lit.value[scene.id]?.takeIf { System.currentTimeMillis() - it.since < ActiveScene.LASTS }
+        val before = end.mapNotNull { (_, was) -> was }.map { was -> old?.before?.firstOrNull { it.device == was.device } ?: was }
+        // Another scene with the same devices is over now.
+        val mine = scene.wishes.mapTo(HashSet()) { it.device }
+        light { all -> all.filterKeys { id -> find(id)?.wishes.orEmpty().none { it.device in mine } } + if (end.any { (step, _) -> step.state == SceneStep.State.DONE }) mapOf(scene.id to ActiveScene(System.currentTimeMillis(), before)) else emptyMap() }
+        val steps = end.map { it.first }
+        if (isTouched) hub.haptics.play(if (steps.all { it.state == SceneStep.State.DONE }) Buzz.CONNECTED else Buzz.FAILED) else tell(scene, steps)
+    }
+
+    private suspend fun undo(scene: Scene, active: ActiveScene) {
+        hub.haptics.play(Buzz.STRONG)
+        val (known, unknown) = scene.wishes.map { it to active.back(it) }.partition { it.second != null }
+        val end = perform(scene, known.map { it.second!! }, "“${scene.name}” ends").map { it.first }
+        light { it - scene.id }
+        val isDone = end.all { it.state == SceneStep.State.DONE }
+        hub.haptics.play(if (isDone) Buzz.DISCONNECTED else Buzz.FAILED)
+        if (unknown.isNotEmpty()) steps.update { all -> all + (scene.id to end + unknown.map { (wish, _) -> SceneStep(wish.device, wish.title, SceneStep.State.FAILED, "Stays as it is, since nobody knows how it was before") }) }
+        // The button says by itself that the scene is off.
+        else if (isDone) steps.update { it - scene.id }
+    }
+
+    /** @return what has become of each device, and how it was before, as far as it has said so */
+    private suspend fun perform(scene: Scene, wishes: List<Wish>, what: String): List<Pair<SceneStep, Wish?>> {
+        Journal.step("", "Scene", "$what with ${wishes.size} devices")
+        val before = ConcurrentHashMap<String, Wish>()
         fun show(edit: (List<SceneStep>) -> List<SceneStep>) = steps.update { all -> all + (scene.id to edit(all[scene.id].orEmpty())) }
-        show { scene.wishes.map { SceneStep(it.device, it.title, SceneStep.State.WAITING) } }
+        show { wishes.map { SceneStep(it.device, it.title, SceneStep.State.WAITING) } }
         coroutineScope {
-            for (wish in scene.wishes) launch {
-                val step = attempt { fulfil(wish) } ?: SceneStep(wish.device, wish.title, SceneStep.State.FAILED, "It did not work")
+            for (wish in wishes) launch {
+                val step = attempt { fulfil(wish) { before[wish.device] = it } } ?: SceneStep(wish.device, wish.title, SceneStep.State.FAILED, "It did not work")
                 show { all -> all.map { if (it.device == step.device) step else it } }
             }
         }
         val end = steps.value[scene.id].orEmpty()
         Journal.step("", "Scene", "“${scene.name}”: ${SceneStep.sum(end)}") { end.joinToString("\n") { "${it.title}: ${it.state.name.lowercase()} ${it.text}" } }
-        if (isTouched) hub.haptics.play(if (end.all { it.state == SceneStep.State.DONE }) Buzz.CONNECTED else Buzz.FAILED) else tell(scene, end)
         // After a while, nobody wants to read that everything has worked.
         scope.launch {
             delay(60_000)
             steps.update { all -> if (all[scene.id] === end) all - scene.id else all }
         }
+        return end.map { it to before[it.device] }
     }
 
-    private suspend fun fulfil(wish: Wish): SceneStep {
+    private suspend fun fulfil(wish: Wish, onBefore: (Wish) -> Unit): SceneStep {
         val appliance = hub.book.find(wish.device) ?: return SceneStep(wish.device, wish.title, SceneStep.State.FAILED, "It is not among your devices any more")
         fun step(state: SceneStep.State, text: String = "") = SceneStep(wish.device, appliance.title, state, text)
         val control = hub.control(appliance.best)
@@ -120,6 +187,8 @@ class SceneHub(private val context: Context, private val services: Services) {
             if (control.state.value is ControlState.Failed) control.retry()
             suspend fun settle(limit: Long) = withTimeoutOrNull(limit) { control.state.first { it !is ControlState.Connecting } } == ControlState.Ready
             var isReady = settle(5_500)
+            // What only answers after a wake-up call was asleep before.
+            val wasAsleep = !isReady
             if (!isReady && wish.wantsOn && control.rouse()) isReady = withTimeoutOrNull(24_000) {
                 // A TV takes its time from the wake-up call to the first answer.
                 while (true) {
@@ -131,6 +200,7 @@ class SceneHub(private val context: Context, private val services: Services) {
             if (!isReady) return step(SceneStep.State.SILENT, if (wish.on == false) "Does not answer, so it may be off already" else "Does not answer")
             // Many TVs have one button for on and off, so it has to say first which of them it is.
             if (wish.on != null && control.gadget.way != Way.INFRARED) withTimeoutOrNull(1_500) { control.doing.first { (it.on ?: it.climate?.on) != null } }
+            if (wasAsleep) onBefore(Wish(appliance.id, appliance.title, appliance.kind, on = false)) else if (control.gadget.way != Way.INFRARED || control.doing.value.climate != null) Wish.capture(appliance, control.doing.value, control.skills.value)?.let(onBefore)
             control.problem.value = null
             val done = CompletableDeferred<Unit>()
             control.run { line ->
@@ -234,7 +304,7 @@ class SceneHub(private val context: Context, private val services: Services) {
     private suspend fun isOnWifi(): Boolean = withContext(Dispatchers.IO) { attempt { services.network.lanConnection() } != null }
 
     /** Which of the places the phone is at, "" for none of them, or null when that cannot be told right now. */
-    private suspend fun whereabouts(places: Set<String>): String? = withContext(Dispatchers.IO) {
+    suspend fun whereabouts(places: Set<String>): String? = withContext(Dispatchers.IO) {
         repeat(6) { turn ->
             val lan = attempt { services.network.lanTarget() }
             if (lan?.network == null || lan.target.isShared) return@withContext ""
@@ -271,6 +341,7 @@ class SceneHub(private val context: Context, private val services: Services) {
         const val CAME = "came"
         const val LEFT = "left"
         private const val SCENES = "scenes"
+        private const val ACTIVE = "scenes.active"
         private const val DUE = "scenes.due"
         private const val LEFT_AT = "scenes.left"
         private const val CHANNEL = "scenes"

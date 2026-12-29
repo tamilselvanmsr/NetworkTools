@@ -404,6 +404,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val held by model.hub.held.collectAsState()
     val scenes by model.scenes.all.collectAsState()
     val progress by model.scenes.progress.collectAsState()
+    val active by model.scenes.active.collectAsState()
     // Headphones and speakers belong to Android, which connects them. They are listed while they are connected, or among the others.
     val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
     // Whoever is connected already stands above, with the same button.
@@ -439,7 +440,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                 }
                 if (more != null) item(key = "$name-more") { ListRow(first = false, last = true) { more() } }
             }
-            if (scenes.isNotEmpty()) item(key = "scenes") { SceneBoard(scenes, progress, { model.scenes.start(it, isTouched = true) }, { open(Tool.SCENE, it.id) }) { open(Tool.SCENE, "") } }
+            if (scenes.isNotEmpty()) item(key = "scenes") { SceneBoard(scenes, progress, active.keys, { model.scenes.touch(it) }, { open(Tool.SCENE, it.id) }) { open(Tool.SCENE, "") } }
             item(key = "scan") {
                 ScanPanel(model, onNetwork, overBluetooth, online, access.granted, { if (access.granted) turnOn.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) else access.request() }, open) { model.search(lan, everyone = true) }
             }

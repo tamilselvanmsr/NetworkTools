@@ -117,6 +117,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.WhoisScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WidgetsScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WifiMapScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.WifiScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.WishScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -158,6 +159,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     GADGET("Device", "", Icons.Rounded.SettingsRemote, null),
     LOG("Developer log", "Every signal, code and port", Icons.Rounded.Terminal, null),
     SCENE("Scene", "", Icons.Rounded.AutoAwesome, null),
+    WISH("Device in a scene", "", Icons.Rounded.AutoAwesome, null),
     WIDGETS("Home screen widgets", "Control devices and watch the network from the home screen", Icons.Rounded.Widgets, null),
     NEARBY("Servers nearby", "What this network has to offer", Icons.Rounded.TravelExplore, null),
     SSH_SERVER("SSH server", "Log in to this phone from a PC", Icons.Rounded.SettingsRemote, null),
@@ -276,7 +278,8 @@ fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
                     Tool.BLUETOOTH -> BluetoothScreen(entry.argument, back, open)
                     Tool.LOG -> JournalScreen(entry.argument, back)
                     Tool.WIDGETS -> WidgetsScreen(back)
-                    Tool.SCENE -> SceneScreen(entry, back)
+                    Tool.SCENE -> SceneScreen(entry, back, open)
+                    Tool.WISH -> WishScreen(entry.argument, back)
                     Tool.PRESENCE -> PresenceScreen(back, open)
                     Tool.FIND -> FindScreen(entry.argument, back, open)
                     Tool.WIFI_MAP -> WifiMapScreen(back)
