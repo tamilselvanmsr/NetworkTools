@@ -4,6 +4,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Advert
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
 import io.github.tamilselvanmsr.networktools.core.control.Beacons
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.KnownHere
@@ -135,6 +136,22 @@ class NearbyTest {
         repeat(50) { log += listOf(sighting("$it", 10L + it)) }
         assertEquals(30, log.all.size)
         assertEquals(0, SightingLog.parse("").all.size)
+    }
+
+    @Test
+    fun `vibrates longer for more`() {
+        for (buzz in Buzz.entries) {
+            assertEquals("$buzz", buzz.steps.size, buzz.strengths.size)
+            assertTrue("$buzz", buzz.strengths.all { it in 0..255 } && buzz.length < 500)
+        }
+        assertEquals("Each is longer than the one before", listOf(Buzz.NOTCH, Buzz.KEY, Buzz.STRONG, Buzz.DISCONNECTED, Buzz.CONNECTED), (Buzz.entries - Buzz.FAILED).sortedBy { it.length })
+        assertEquals(listOf(Buzz.CONNECTED, Buzz.DISCONNECTED, Buzz.FAILED), Buzz.entries.filter { it.isEvent })
+        // From one end of a slider to the other.
+        val felt = (0..<100).mapNotNull { Buzz.between(it / 100f, (it + 1) / 100f) }
+        assertEquals(1, felt.count { it == Buzz.STRONG })
+        assertTrue("${felt.size}", felt.size in 18..21)
+        assertNull(Buzz.between(0.5f, 0.5f))
+        assertEquals(Buzz.STRONG, Buzz.between(0.3f, 0f))
     }
 
     @Test

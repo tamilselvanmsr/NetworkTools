@@ -42,8 +42,8 @@
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- From Android 16 on, a connected device may show as a live update. -->
-    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Buttons of remote controls, and devices that connect. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Who used how much data. Given on a page of Android's settings, and only if somebody wants it. -->
     <uses-permission

@@ -8,26 +8,27 @@ import io.github.tamilselvanmsr.networktools.core.control.AirLine
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beam
 import io.github.tamilselvanmsr.networktools.core.control.BroadlinkLine
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.CannotDo
 import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.Host
 import io.github.tamilselvanmsr.networktools.core.control.HubBeam
 import io.github.tamilselvanmsr.networktools.core.control.IrLine
-import io.github.tamilselvanmsr.networktools.core.control.Journal
-import io.github.tamilselvanmsr.networktools.core.control.ToldLine
-import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
+import io.github.tamilselvanmsr.networktools.core.control.Journal
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.KeyboardLine
 import io.github.tamilselvanmsr.networktools.core.control.Line
 import io.github.tamilselvanmsr.networktools.core.control.NotAllowed
 import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.core.control.ToldLine
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.isNear
 import io.github.tamilselvanmsr.networktools.core.control.line
+import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.net.WakeOnLan
@@ -479,7 +480,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
 class Held(val appliance: Appliance, val control: Control)
 
 /** Everything about controlling other devices. Lives as long as the app. */
-class ControlHub(private val context: Context, private val store: Store, private val network: NetworkMonitor) {
+class ControlHub(private val context: Context, private val store: Store, private val network: NetworkMonitor, val haptics: Haptics) {
     val book = ControlBook(context, store)
     val infrared = Infrared(context)
     val bluetooth = Bluetooth(context, store)
@@ -518,21 +519,24 @@ class ControlHub(private val context: Context, private val store: Store, private
         control.keep()
         kept.update { all -> all.filterNot(::isSame) + Held(appliance, control) }
         for (one in before) if (one.control !== control) one.control.letGo()
+        if (before.isEmpty()) haptics.play(Buzz.CONNECTED)
         NearbyService.start(context)
         if (tidying?.isActive != true) tidying = scope.launch {
             while (kept.value.isNotEmpty()) {
                 delay(30_000)
                 val now = SystemClock.elapsedRealtime()
                 // Nobody misses a device that has been gone for minutes, or that nobody has touched for hours.
-                for (one in kept.value) if (one.control.lostAt?.let { now - it > GONE } == true || now - one.control.usedAt > FORGOTTEN) letGo(one.appliance.id)
+                for (one in kept.value) if (one.control.lostAt?.let { now - it > GONE } == true || now - one.control.usedAt > FORGOTTEN) letGo(one.appliance.id, isFelt = false)
             }
         }
     }
 
-    fun letGo(id: String) {
+    /** @param isFelt whether a person has asked for it */
+    fun letGo(id: String, isFelt: Boolean = true) {
         val one = kept.value.firstOrNull { it.appliance.id == id } ?: return
         kept.update { all -> all.filterNot { it.appliance.id == id } }
         one.control.letGo()
+        if (isFelt) haptics.play(Buzz.DISCONNECTED)
     }
 
     /** What sends for an infrared remote. @param hub the key of a hub's gadget, or "" for the phone */

@@ -1,6 +1,7 @@
 package io.github.tamilselvanmsr.networktools.platform
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -24,15 +25,16 @@ import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.Pace
 import io.github.tamilselvanmsr.networktools.core.control.Sighting
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.components.clock
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeTab
-import io.github.tamilselvanmsr.networktools.ui.Tool
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,6 +43,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -71,10 +74,16 @@ class NearbyService : Service() {
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
+            isLocked.value = intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_SCREEN_ON && keyguard.isKeyguardLocked
+            if (intent.action == Intent.ACTION_USER_PRESENT) return
             watch.stir()
             setAlarm()
         }
     }
+    private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
+
+    /** While the phone is locked, the devices have no notifications. Some phones would show them on the lock screen all the same. */
+    private val isLocked by lazy { MutableStateFlow(keyguard.isKeyguardLocked) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -85,7 +94,10 @@ class NearbyService : Service() {
         notifications.createNotificationChannel(NotificationChannel(FOUND, "New devices", NotificationManager.IMPORTANCE_HIGH).apply { description = "When somebody new turns up on the network or over Bluetooth" })
         val first = if (watch.isOn.value) null else hub.held.value.firstOrNull()?.let { liveNotification(live(it.appliance, it.control.state.value, it.control.doing.value, it.control.skills.value)) }
         if (!stand(first ?: searchNotification(watch.look.value, watch.pace.value))) return
-        ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             watch.isOn.collect { isOn ->
                 searching?.cancel()
@@ -102,7 +114,7 @@ class NearbyService : Service() {
         scope.launch { watch.look.map { it.isGoing }.distinctUntilChanged().collect { isGoing -> if (isGoing) awake.acquire(60_000) else if (awake.isHeld) awake.release() } }
         scope.launch {
             // That a look has begun is no news for the notification.
-            combine(watch.isOn, watch.pace, watch.look.map { it.copy(isGoing = false) }.distinctUntilChanged(), connected()) { isOn, pace, look, all -> Scene(isOn, pace, look, all) }.distinctUntilChanged().conflate().collect { scene ->
+            combine(watch.isOn, watch.pace, watch.look.map { it.copy(isGoing = false) }.distinctUntilChanged(), connected(), isLocked) { isOn, pace, look, all, isLocked -> Scene(isOn, pace, look, all, isLocked) }.distinctUntilChanged().conflate().collect { scene ->
                 if (!scene.isOn && scene.connected.isEmpty()) {
                     // If somebody has just asked for the service again, this does nothing.
                     stopSelf(lastStart)
@@ -118,10 +130,10 @@ class NearbyService : Service() {
     /** @return whether Android lets the service go on. After it has ended the app, it may not, and then the app starts the service again as it opens */
     private fun stand(notification: Notification): Boolean = runCatching { ServiceCompat.startForeground(this, NUMBER, notification, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0) }.isSuccess || false.also { stopSelf() }
 
-    private data class Scene(val isOn: Boolean, val pace: Pace, val look: Look, val connected: List<Live>)
+    private data class Scene(val isOn: Boolean, val pace: Pace, val look: Look, val connected: List<Live>, val isLocked: Boolean)
 
     /** A connected device and how it is. */
-    private data class Live(val id: String, val title: String, val kind: GadgetKind, val state: String, val short: String, val actions: List<Pair<String, String>>)
+    private data class Live(val id: String, val title: String, val kind: GadgetKind, val state: String, val actions: List<Pair<String, String>>)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun connected(): Flow<List<Live>> {
@@ -144,13 +156,13 @@ class NearbyService : Service() {
         )
         val canSwitch = skills.keys.any { it == Key.POWER || it == Key.POWER_ON || it == Key.POWER_OFF }
         val actions = if (state !is ControlState.Ready) emptyList() else if (skills.volume || Key.VOLUME_UP in skills.keys) listOf("Vol −" to Key.VOLUME_DOWN.name, "Vol +" to Key.VOLUME_UP.name) else if (canSwitch) listOf((if (isOn == null) "On or off" else if (isOn) "Turn off" else "Turn on") to SWITCH) else emptyList()
-        return Live(appliance.id, appliance.title, appliance.kind, parts.joinToString(" · ").ifEmpty { "Connected over ${appliance.best.way.medium}" }, doing.volume?.let { "Vol $it" } ?: doing.brightness?.let { "$it %" } ?: if (isOn == false) "Off" else "On", actions)
+        return Live(appliance.id, appliance.title, appliance.kind, parts.joinToString(" · ").ifEmpty { "Connected over ${appliance.best.way.medium}" }, actions)
     }
 
     private fun live(beacon: Beacon): Live {
         hub.book.keepForNow(Appliance("sound:${beacon.address}", listOf(beacon.toSound())))
         val purpose = beacon.links.filter { it != "Data" }.joinToString(" and ") { it.lowercase() }
-        return Live("sound:${beacon.address}", beacon.title, beacon.kind, listOfNotNull("Connected" + if (purpose.isEmpty()) "" else " for $purpose", beacon.battery?.let { "Battery $it %" }).joinToString(" · "), beacon.battery?.let { "$it %" } ?: "On", emptyList())
+        return Live("sound:${beacon.address}", beacon.title, beacon.kind, listOfNotNull("Connected" + if (purpose.isEmpty()) "" else " for $purpose", beacon.battery?.let { "Battery $it %" }).joinToString(" · "), emptyList())
     }
 
     private fun show(scene: Scene) {
@@ -158,7 +170,7 @@ class NearbyService : Service() {
         // One of them has to stand for the service itself. That is the search, or else the first device.
         val first = if (scene.isOn) searchNotification(scene.look, scene.pace) else lives.first().second
         if (!stand(first)) return
-        val others = if (scene.isOn) lives else lives.drop(1)
+        val others = if (scene.isLocked) emptyList() else if (scene.isOn) lives else lives.drop(1)
         for ((live, notification) in others) notifications.notify(live.id, NUMBER, notification)
         val now = others.mapTo(HashSet()) { it.first.id }
         for (gone in shown - now) notifications.cancel(gone, NUMBER)
@@ -176,15 +188,15 @@ class NearbyService : Service() {
         val counts = listOf(look.networkCount, look.bluetoothCount).filter { it.isNotEmpty() }.joinToString(" · ")
         val time = if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
         return NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle(if (pace == Pace.AUTO) "Looking for new devices" else "Looking for new devices every ${pace.label}").setContentText(listOf(counts, time).filter { it.isNotEmpty() }.joinToString(" · "))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(listOf(look.networkCount, look.networkNames).filter { it.isNotEmpty() }.joinToString(": "), listOf(look.bluetoothCount, look.bluetoothNames).filter { it.isNotEmpty() }.joinToString(": "), time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(listOf(look.networkCount, look.networkNames).filter { it.isNotEmpty() }.joinToString(": "), listOf(look.bluetoothCount, look.bluetoothNames).filter { it.isNotEmpty() }.joinToString(": "), time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE).setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).addAction(0, "Look now", order(LOOK)).addAction(0, "Stop", order(STOP)).build()
     }
 
     private fun liveNotification(live: Live): Notification {
         val builder = NotificationCompat.Builder(this, CONNECTED).setSmallIcon(live.kind.picture).setContentTitle(live.title).setContentText(live.state).setStyle(NotificationCompat.BigTextStyle().bigText(live.state)).setContentIntent(page(Tool.GADGET.name, live.id))
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_STATUS).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            // From Android 16 on, this shows it in the status bar and on the lock screen as a live update.
-            .setRequestPromotedOngoing(true).setShortCriticalText(live.short)
+            // It belongs into the drawer, with its icon in the status bar: not on the lock screen, and not into the island around the camera.
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET).setRequestPromotedOngoing(false)
         for ((label, key) in live.actions) builder.addAction(0, label, order(PRESS, live.id, key))
         return builder.addAction(0, "Disconnect", order(LET_GO, live.id)).build()
     }
@@ -253,6 +265,7 @@ class NearbyService : Service() {
             LET_GO -> if (argument.startsWith("sound:")) disconnect(argument) else hub.letGo(argument)
             PRESS -> hub.held.value.firstOrNull { it.appliance.id == argument }?.control?.let { control ->
                 val key = intent?.getStringExtra(EXTRA)
+                hub.haptics.play(if (key == SWITCH) Buzz.STRONG else Buzz.KEY)
                 if (key == SWITCH) control.switch() else Key.entries.firstOrNull { it.name == key }?.let(control::press)
             }
             DISMISS -> {
@@ -269,7 +282,7 @@ class NearbyService : Service() {
     private fun disconnect(id: String) {
         scope.launch {
             val address = id.removePrefix("sound:")
-            if (hub.bluetooth.disconnect(address) == Outcome.DONE) return@launch
+            if (hub.bluetooth.disconnect(address) == Outcome.DONE) return@launch hub.haptics.play(Buzz.DISCONNECTED)
             val page = bluetoothDevicePage(address).takeIf { it.resolveActivity(packageManager) != null } ?: Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
             val settings = PendingIntent.getActivity(this@NearbyService, 1, page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             notifications.notify(

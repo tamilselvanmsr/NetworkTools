@@ -618,7 +618,7 @@ private fun BeamButton(sent: Int, onSend: () -> Unit) {
         Canvas(Modifier.fillMaxSize()) {
             if (isGlowing) for (ring in 0..1) ((wave + ring * 0.5f) % 1f).let { drawCircle(color.copy(alpha = 0.35f * (1 - it)), size.minDimension / 2 * (0.62f + 0.38f * it)) }
         }
-        Box(Modifier.size(118.dp).clip(CircleShape).background(if (isPressed) MaterialTheme.colorScheme.primaryContainer else color).semantics { contentDescription = "Send the code" }.holdable("", true, { isPressed = it }, onSend, {}), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(118.dp).clip(CircleShape).background(if (isPressed) MaterialTheme.colorScheme.primaryContainer else color).semantics { contentDescription = "Send the code" }.holdable("", true, { isPressed = it }, onDown = onSend, onUp = {}), contentAlignment = Alignment.Center) {
             Icon(Icons.Rounded.SettingsRemote, contentDescription = null, tint = if (isPressed) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(48.dp))
         }
     }
