@@ -196,6 +196,11 @@ class ToldLine(private val line: Line) : Line(line.gadget, io.github.tamilselvan
         line.choose(choice)
     }
 
+    override fun leave(choice: Choice, before: Doing) {
+        tell("End ${choice.title} (${choice.id})")
+        line.leave(choice, before)
+    }
+
     override fun switch(part: String, on: Boolean) {
         tell("Turn ${if (on) "on" else "off"} part $part")
         line.switch(part, on)

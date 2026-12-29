@@ -10,6 +10,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Beam
 import io.github.tamilselvanmsr.networktools.core.control.BroadlinkLine
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.CannotDo
+import io.github.tamilselvanmsr.networktools.core.control.Choice
 import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.Host
@@ -193,7 +194,7 @@ sealed interface ControlState {
  * The work with one device. Everything that the page wants goes in line here, so the page never waits. What a slider says
  * overtakes what it said before.
  */
-class Control(val gadget: Gadget, private val book: ControlBook, private val scope: CoroutineScope, private val wake: () -> Boolean, private val make: () -> Line, private val onEnd: (Control) -> Unit) {
+class Control(val gadget: Gadget, private val book: ControlBook, private val scope: CoroutineScope, private val wake: () -> Boolean, private val make: () -> Line, /** Whether no device is behind it, but only a draft of what one should do. */ private val isDraft: Boolean = false, private val onEnd: (Control) -> Unit) {
     val state = MutableStateFlow<ControlState>(ControlState.Connecting)
     val ask = MutableStateFlow<Ask?>(null)
     val hint = MutableStateFlow("")
@@ -352,14 +353,19 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         line = fresh
         val watching = scope.launch {
             launch { fresh.skills.collect { skills.value = it } }
-            launch { fresh.state.collect { doing.value = it } }
+            launch {
+                fresh.state.collect {
+                    doing.value = it
+                    if (it.scene.isEmpty() && (it.color != null || it.warmth != null)) plain = it
+                }
+            }
         }
         watchers?.cancel()
         watchers = watching
         try {
             fresh.open(host)
             // Tells the list of devices that it can be used without anybody's help from now on.
-            if (book.secret(gadget.key, SETTLED) == null) book.setSecret(gadget.key, SETTLED, "yes")
+            if (!isDraft && book.secret(gadget.key, SETTLED) == null) book.setSecret(gadget.key, SETTLED, "yes")
             state.value = ControlState.Ready
             Journal.step(gadget.place, gadget.way.label, "Ready") { fresh.skills.value.describe() }
             return true
@@ -420,6 +426,13 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
 
     /** Sends the call that a sleeping TV or computer listens for. Unlike [press], nothing else follows it. @return whether there is somebody to call */
     fun rouse(): Boolean = wake()
+
+    /** How a light was the last time that it had no scene of its own. */
+    @Volatile
+    private var plain = Doing()
+
+    /** Starts a light scene, or ends it when it is the one that is on. */
+    fun toggle(choice: Choice) = run { line -> if (line.state.value.scene == choice.id) line.leave(choice, plain) else line.choose(choice) }
 
     /** Turns it on or off, whichever it is not. */
     fun switch() {

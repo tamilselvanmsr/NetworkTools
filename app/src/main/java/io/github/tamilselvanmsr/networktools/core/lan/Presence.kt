@@ -15,11 +15,12 @@ import org.json.JSONObject
  * @param isUnsure whether nobody was watching when it went silent, so that nobody can say when it left
  * @param tells whether it is worth a notification when it comes and goes
  * @param isPhone whether it looks like one, and so most likely stands for somebody
+ * @param patience how long it has to be silent in an instant watch before it counts as gone. It grows for devices that only sleep
  * @param chosen what the owner says about that, or null
  */
 data class Resident(
     val key: String, val ip: String, val name: String, val label: String = "", val isHere: Boolean = true, val since: Long = 0, val seen: Long = 0, val missed: Int = 0, val missingSince: Long = 0,
-    val isUnsure: Boolean = false, val tells: Boolean = true, val isPhone: Boolean = false, val chosen: Boolean? = null,
+    val isUnsure: Boolean = false, val tells: Boolean = true, val isPhone: Boolean = false, val chosen: Boolean? = null, val patience: Long = 0,
 ) {
     /** Whether it stands for somebody. */
     val isPerson: Boolean get() = chosen ?: isPhone
@@ -53,9 +54,10 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
     /**
      * What a look at the home network tells.
      *
+     * @param isInstant whether somebody looks every few seconds, so that a short silence is enough
      * @return the book after it, and who has just come or left
      */
-    fun look(present: List<Present>, now: Long): Pair<PresenceBook, List<Passage>> {
+    fun look(present: List<Present>, now: Long, isInstant: Boolean = false): Pair<PresenceBook, List<Passage>> {
         val isFirst = residents.isEmpty() && lookedAt == 0L
         // While this phone was elsewhere or switched off, nobody has watched, so what has changed since is nothing that has just happened.
         val isBreak = isFirst || now - lookedAt > GAP || now < lookedAt
@@ -73,11 +75,14 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
             when {
                 answer != null -> {
                     val fresh = one.copy(key = answer.mac ?: one.key, ip = answer.ip, name = answer.name.ifEmpty { one.name }, seen = now, missed = 0, missingSince = 0, isUnsure = false, isPhone = one.isPhone || answer.isPhone)
-                    if (one.isHere) fresh else fresh.copy(isHere = true, since = now).also { events += Passage(it.key, it.title, now, isHere = true, isSeen = !isBreak) }
+                    // Whoever is back at once has not been away, but asleep. The next time, it gets longer.
+                    val isNap = isInstant && !isBreak && one.since > 0 && now - one.since < NAP
+                    val patience = if (!isInstant) one.patience else if (isNap) minOf(maxOf(one.patience, SHORT) * 3 / 2, LONG) else one.patience / 2
+                    if (one.isHere) fresh else fresh.copy(isHere = true, since = now, patience = patience).also { events += Passage(it.key, it.title, now, isHere = true, isSeen = !isBreak) }
                 }
                 !one.isHere -> one
                 isBreak -> one.copy(missed = 1, missingSince = now, isUnsure = true)
-                one.missed + 1 < MISSES || now - (if (one.missed == 0) now else one.missingSince) < PATIENCE -> one.copy(missed = one.missed + 1, missingSince = if (one.missed == 0) now else one.missingSince)
+                one.missed + 1 < (if (isInstant) MISSES_INSTANT else MISSES) || now - (if (one.missed == 0) now else one.missingSince) < (if (isInstant) maxOf(one.patience, SHORT) else PATIENCE) -> one.copy(missed = one.missed + 1, missingSince = if (one.missed == 0) now else one.missingSince)
                 else -> {
                     // It left when it was last heard, not when that was noticed.
                     events += Passage(one.key, one.title, if (one.isUnsure) now else one.seen, isHere = false, isSeen = !one.isUnsure)
@@ -116,7 +121,7 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
     fun toJson(): String = JSONObject().put("home", home).put("homeName", homeName).put("lookedAt", lookedAt)
         .put("residents", JSONArray(residents.map {
             JSONObject().put("key", it.key).put("ip", it.ip).put("name", it.name).put("label", it.label).put("here", it.isHere).put("since", it.since).put("seen", it.seen).put("missed", it.missed).put("missing", it.missingSince)
-                .put("unsure", it.isUnsure).put("tells", it.tells).put("phone", it.isPhone).put("person", it.chosen)
+                .put("unsure", it.isUnsure).put("tells", it.tells).put("phone", it.isPhone).put("person", it.chosen).put("patience", it.patience)
         }))
         .put("passages", JSONArray(passages.map { JSONObject().put("key", it.key).put("title", it.title).put("time", it.time).put("here", it.isHere).put("seen", it.isSeen) })).toString()
 
@@ -126,6 +131,14 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
 
         /** How many looks in a row have to miss a device. */
         const val MISSES = 3
+
+        /** The same for an instant watch, which looks every two seconds. */
+        const val SHORT = 8_000L
+        const val MISSES_INSTANT = 4
+        private const val LONG = 60_000L
+
+        /** Whoever comes back within this time has most likely been asleep. */
+        private const val NAP = 180_000L
 
         /** Longer than the longest pause between two looks. */
         const val GAP = 30 * 60_000L
@@ -149,11 +162,37 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
                 list("residents").map {
                     Resident(
                         it.getString("key"), it.optString("ip"), it.optString("name"), it.optString("label"), it.optBoolean("here"), it.optLong("since"), it.optLong("seen"), it.optInt("missed"), it.optLong("missing"),
-                        it.optBoolean("unsure"), it.optBoolean("tells", true), it.optBoolean("phone"), if (it.has("person")) it.optBoolean("person") else null,
+                        it.optBoolean("unsure"), it.optBoolean("tells", true), it.optBoolean("phone"), if (it.has("person")) it.optBoolean("person") else null, it.optLong("patience"),
                     )
                 },
                 list("passages").map { Passage(it.getString("key"), it.optString("title"), it.optLong("time"), it.optBoolean("here"), it.optBoolean("seen", true)) }, json.optLong("lookedAt"),
             )
         }.getOrDefault(PresenceBook())
     }
+}
+
+/**
+ * Tells who is there from what one round of questions brings. Most devices answer a ping. The others only show in the phone's list of neighbours,
+ * which goes on naming a device for up to a minute after it has left, so it counts for less.
+ */
+class Pulse {
+    private val talkers = HashSet<String>()
+    private var neighbours: Set<String>? = null
+
+    /**
+     * @param answered who has answered a ping in this round
+     * @param confirmed whom the list of neighbours calls reachable. Null when nobody has looked this time
+     * @param heard who has said something without being asked
+     */
+    fun round(answered: Set<String>, confirmed: Set<String>?, heard: Set<String>): Set<String> {
+        talkers += answered
+        val before = neighbours
+        // Somebody who was doubtful and is reachable again has just answered the phone's network card, although the device itself sleeps.
+        val fresh = if (confirmed == null || before == null) emptySet() else confirmed - before
+        if (confirmed != null) neighbours = confirmed
+        return answered + heard + fresh + neighbours.orEmpty().filter { it !in talkers }
+    }
+
+    /** Whether it is this phone that has lost the network. Nobody else can be blamed then. */
+    fun isCutOff(router: String?, answered: Set<String>): Boolean = answered.isEmpty() && router != null && router in talkers
 }

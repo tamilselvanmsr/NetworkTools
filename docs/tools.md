@@ -56,14 +56,18 @@ The app remembers the devices of each network on the phone, so it can say when e
 
 ## Who's home
 
-Touch *This Wi-Fi is my home* once. From then on, the background search of the Control page also writes down which devices are there. A
-high-priority notification with vibration tells you when a device connects or loses the connection. When more than three do so at once, as
+Touch *This Wi-Fi is my home* once. From then on, the app writes down which devices are there. It does so by itself, and does not need *Look around
+in the background*. A high-priority notification with vibration tells you when a device connects or loses the connection. When more than three do so at once, as
 after a restart of the router, one notification names them all.
 
-- **How fast:** the app looks about once a minute while the screen is on, and about every five minutes while it is off. Android can stretch
-  that to fifteen while the phone lies still.
-- **When a device counts as gone:** after three looks in a row and at least five minutes without an answer. Sleeping phones often stay silent for
-  a while. The time you see is when it was last heard.
+- **Instant:** the app asks everybody every two seconds and hears what devices announce when they join. You learn of somebody who connects within a
+  second or two, and of somebody who leaves after about ten. A device that never answers a ping takes up to a minute longer. The phone stays awake for
+  this while it is at home, which takes noticeably more battery. Android wants a quiet line in the notification panel for it, which you can turn off
+  while the watch goes on.
+- **Every 5 minutes:** spares the battery and needs no line in the panel. Android can stretch the pause to fifteen minutes while the phone lies still. A
+  device counts as gone after three looks in a row without an answer.
+- **Sleeping phones** often stay silent for a while. In the instant watch, the app learns which ones do that and waits longer for them, up to a minute.
+  The time you see is when a device was last heard.
 - **People:** turn on *Belongs to somebody* for a phone, and give it a name. It then stands at the top, with a bar for the last 24 hours.
 - **Quiet devices:** touch a device to turn off its notifications, or turn them all off at the top.
 - **While you are away**, this phone cannot see who is at home. What has changed in the meantime is written down without a notification.

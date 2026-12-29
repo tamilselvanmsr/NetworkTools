@@ -200,6 +200,14 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_scenes" />
         </receiver>
+        <!-- Watches who is home: every few minutes, or all the time. -->
+        <receiver
+            android:name=".platform.HomeReceiver"
+            android:exported="false" />
+        <service
+            android:name=".platform.HomeService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <!-- Starts scenes by the clock and when the phone comes home. -->
         <receiver
             android:name=".platform.SceneReceiver"

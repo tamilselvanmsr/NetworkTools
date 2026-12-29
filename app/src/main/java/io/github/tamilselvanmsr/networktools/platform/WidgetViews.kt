@@ -109,7 +109,7 @@ class WidgetViews(private val context: Context) {
         }
     }
 
-    fun scenes(all: List<Scene>, progress: Map<String, List<SceneStep>>, width: Int, height: Int): RemoteViews = layout(R.layout.widget_scenes).apply {
+    fun scenes(all: List<Scene>, progress: Map<String, List<SceneStep>>, active: Set<String>, width: Int, height: Int): RemoteViews = layout(R.layout.widget_scenes).apply {
         setOnClickPendingIntent(R.id.head, context.pageOf(HomeTab.CONTROL.name))
         shows(R.id.empty, all.isEmpty())
         setOnClickPendingIntent(R.id.empty, context.pageOf(Tool.SCENE.name))
@@ -120,7 +120,8 @@ class WidgetViews(private val context: Context) {
             for (scene in line) row.addView(R.id.keys, layout(R.layout.widget_scene).apply {
                 setImageViewResource(R.id.icon, scene.look.picture)
                 setTextViewText(R.id.name, scene.name)
-                setTextViewText(R.id.state, SceneStep.sum(progress[scene.id].orEmpty()).ifEmpty { if (scene.wishes.size == 1) "1 device" else "${scene.wishes.size} devices" })
+                setTextViewText(R.id.state, SceneStep.sum(progress[scene.id].orEmpty()).ifEmpty { if (scene.id in active) "On, touch to undo" else if (scene.wishes.size == 1) "1 device" else "${scene.wishes.size} devices" })
+                setInt(R.id.scene, "setBackgroundResource", if (scene.id in active) R.drawable.widget_button_on else R.drawable.widget_button)
                 setOnClickPendingIntent(R.id.scene, order(WidgetOrders.SCENE, scene.id))
             })
             repeat(columns - line.size) { row.addView(R.id.keys, layout(R.layout.widget_gap)) }

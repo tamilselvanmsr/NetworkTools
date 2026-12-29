@@ -483,7 +483,7 @@ private fun LightPad(pad: Pad) {
             LightFace.SCENES -> Panel {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (row in scenes.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (scene in row) RemoteKey(scene.title, { pad.control.run { it.choose(scene) } }, {}, Modifier.weight(1f), text = scene.title, tint = if (doing.scene == scene.id) MaterialTheme.colorScheme.primary else null, size = 48.dp, shape = RoundedCornerShape(14.dp))
+                        for (scene in row) RemoteKey(scene.title, { pad.control.toggle(scene) }, {}, Modifier.weight(1f), text = scene.title, tint = if (doing.scene == scene.id) MaterialTheme.colorScheme.primary else null, size = 48.dp, shape = RoundedCornerShape(14.dp))
                         if (row.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }

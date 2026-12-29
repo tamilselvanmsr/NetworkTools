@@ -230,6 +230,20 @@ abstract class Line(val gadget: Gadget, protected val binder: NetBinder) : AutoC
     /** @param rgb 0xRRGGBB */
     open fun paint(rgb: Int): Unit = throw CannotDo()
     open fun choose(choice: Choice): Unit = throw CannotDo()
+
+    /** Ends a light scene or an effect. @param before how the light was the last time that it had none */
+    open fun leave(choice: Choice, before: Doing) {
+        val skills = skills.value
+        val warmth = skills.warmth
+        val plain = skills.choices.firstOrNull { it.id != choice.id && it.title.lowercase() in plainLooks }
+        when {
+            plain != null -> choose(plain)
+            warmth != null && (before.color == null || !skills.color) -> turn(Dial.WARMTH, (before.warmth ?: 2700).coerceIn(warmth))
+            skills.color -> paint(before.color ?: 0xFFFFFF)
+            skills.brightness -> turn(Dial.BRIGHTNESS, before.brightness ?: 100)
+            else -> throw CannotDo("This device only knows how to change to another one")
+        }
+    }
     open fun switch(part: String, on: Boolean): Unit = throw CannotDo()
 
     /** Which of the parts the other commands are for. "" for all of them. */
@@ -252,6 +266,7 @@ abstract class Line(val gadget: Gadget, protected val binder: NetBinder) : AutoC
 
     companion object {
         const val PATIENCE = 4000
+        private val plainLooks = setOf("solid", "static", "*solid*", "none")
     }
 }
 
