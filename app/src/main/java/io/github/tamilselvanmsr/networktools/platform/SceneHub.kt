@@ -24,6 +24,7 @@ import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Scene
 import io.github.tamilselvanmsr.networktools.core.control.SceneStep
+import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.Whereabouts
 import io.github.tamilselvanmsr.networktools.core.control.Wish
 import io.github.tamilselvanmsr.networktools.core.control.place
@@ -128,8 +129,8 @@ class SceneHub(private val context: Context, private val services: Services) {
                 }
             } != null
             if (!isReady) return step(SceneStep.State.SILENT, if (wish.on == false) "Does not answer, so it may be off already" else "Does not answer")
-            // Where one button turns it on and off, it has to say first which of them it is.
-            if (wish.on != null && !control.skills.value.switches) withTimeoutOrNull(1_500) { control.doing.first { (it.on ?: it.climate?.on) != null } }
+            // Many TVs have one button for on and off, so it has to say first which of them it is.
+            if (wish.on != null && control.gadget.way != Way.INFRARED) withTimeoutOrNull(1_500) { control.doing.first { (it.on ?: it.climate?.on) != null } }
             control.problem.value = null
             val done = CompletableDeferred<Unit>()
             control.run { line ->
