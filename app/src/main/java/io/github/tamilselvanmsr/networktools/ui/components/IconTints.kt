@@ -10,7 +10,7 @@ private val tints: Map<String, Tint> = buildMap {
     add(Tint.TEAL, "Lan Hub Devices DevicesOther AccountTree WifiTethering Route Router Air WaterDrop Public Explore TravelExplore Cloud CloudDownload CloudOff Image")
     add(Tint.INDIGO, "Dns Storage NetworkPing SettingsRemote LiveTv Keyboard CallReceived Badge Numbers Smartphone PhoneAndroid NetworkCheck Functions PictureAsPdf")
     add(Tint.VIOLET, "Radar Speaker GraphicEq Sensors Headphones Headset MusicNote Audiotrack Business Fingerprint Apps Extension GridOn AltRoute AudioFile")
-    add(Tint.GREEN, "Shield Security Power PowerSettingsNew BatteryFull CheckCircle Payments Verified Home PlayArrow SignalCellularAlt VerifiedUser Eco")
+    add(Tint.GREEN, "Shield Security Power PowerSettingsNew BatteryFull CheckCircle Payments Verified Home PlayArrow SignalCellularAlt VerifiedUser Eco MenuBook")
     add(Tint.ORANGE, "CellTower Speed SwapVert Radio CallMade Thermostat SettingsInputAntenna Upload DriveFolderUpload Factory Bolt Cast Memory DeveloperBoard Code Archive FolderZip")
     add(Tint.YELLOW, "Folder Lightbulb EmojiObjects Key VpnKey Lock Schedule Timer Event History Star LockOpen Password")
     add(Tint.PINK, "ManageSearch Search Print Videocam SportsEsports DataUsage Album Slideshow Person Movie VideoFile Watch Category")

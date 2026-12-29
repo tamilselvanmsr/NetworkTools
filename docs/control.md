@@ -11,7 +11,7 @@ Below that, the page lists them in this order: *Connected now*, *My devices*, *A
 connected*. Each device appears once. *Disconnect* is on the page of the device, and for those without a battery level or a power
 button also in the list.
 
-**Look around in the background**, at the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
+**Look around in the background**, near the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
 closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
 or on the page ends it. The first look at a network only takes stock and reports nobody. While the screen is off, the phone looks
 at most every 5 minutes, which spares the battery.
@@ -55,7 +55,7 @@ confirmation or a login gets one from you.
 
 ## Widgets
 
-Three widgets for the home screen. *Home screen widgets*, at the end of the Control page, shows how they look and adds them.
+Three widgets for the home screen. *Home screen widgets*, among the cards of the Control page, shows how they look and adds them.
 
 | Widget | What it shows and does |
 |---|---|
@@ -69,7 +69,7 @@ hour, or when you touch the arrow.
 ## Developer log
 
 At the end of the Control page and of every device's page, the app writes down what goes back and forth: searches, pairing and
-connecting, each order, the exact bytes, codes and messages, the port and the way they went, and what came back. *Open* leads to
-the whole log, where you can search, filter by device or kind, pause it, and share it as a file.
+connecting, each order, the exact bytes, codes and messages, the port and the way they went, and what came back. The panel there shows the latest lines, sifts them by what was sent, received or failed, and pauses the log. *Search and share
+the whole log* leads to all of it, where you can also filter by device and share it as a file.
 
 Passwords, keys and typed text are never written down. The log stays in memory: it holds the last 2,000 lines and ends with the app.
