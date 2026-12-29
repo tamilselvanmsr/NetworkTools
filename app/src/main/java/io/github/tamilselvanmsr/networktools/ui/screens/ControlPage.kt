@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -53,6 +54,8 @@ import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -136,7 +139,6 @@ import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PermissionState
 import io.github.tamilselvanmsr.networktools.ui.components.Refreshable
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
-import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
@@ -269,7 +271,8 @@ class ControlModel(application: Application) : ToolModel(application) {
         lookAtBluetooth()
         progress = 0f
         coroutineScope {
-            launch { hub.bluetooth.scan(12_000) }
+            // Long enough for one whole question to devices with Classic, which takes 12.8 seconds.
+            launch { hub.bluetooth.scan(14_000) }
             launch { searchNetwork(lan, everyone) }
         }
         searchedAt = System.currentTimeMillis()
@@ -490,7 +493,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
                     NamesCard(model, card) { showsNames = true }
                 }
             }
-            item(key = "watch") { WatchPanel(model, access, open) }
+            item(key = "watch") { WatchPanel(model, access) }
             item(key = "journal") { JournalPanel(open) }
         }
     }
@@ -647,48 +650,59 @@ private fun StrangerRow(stranger: Stranger) {
     }
 }
 
-/** The search in the background: whether it is on, how often it looks, and what the last look has brought. */
+/** The search in the background. Who is around stands at the top of the page, and newcomers have a list of their own, so this only says whether it is on. */
 @Composable
-private fun WatchPanel(model: ControlModel, bluetooth: PermissionState, open: Open) {
+private fun WatchPanel(model: ControlModel, bluetooth: PermissionState) {
     val watch = model.watch
     val isOn by watch.isOn.collectAsState()
     val pace by watch.pace.collectAsState()
     val look by watch.look.collectAsState()
     val notifications = rememberNotifications()
+    val state = if (!isOn) "Tells you when a new device turns up nearby" else if (look.isGoing) "Looking around now…" else if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
     Panel(padding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
-        Toggle("Look around in the background", if (isOn) "A notification tells you when somebody new turns up." else "Tells you when a new device turns up on the Wi-Fi or over Bluetooth, also while you use other apps.", isOn, icon = Icons.Rounded.Radar) { on ->
+        Toggle("Look around in the background", state, isOn, icon = Icons.Rounded.Radar) { on ->
             if (on && !notifications.isAllowed) notifications.ask() else if (on && !bluetooth.granted) bluetooth.request()
             watch.turn(on)
         }
         AnimatedVisibility(isOn) {
-            Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("One look every", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Segments(Pace.entries, pace, { watch.choose(it) }) { it.label }
+            Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (look.isGoing) "Looking around now…" else if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    PaceMenu(pace, watch::choose, Modifier.padding(start = 40.dp))
+                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = watch::lookNow, enabled = !look.isGoing) { Text("Look now") }
                 }
-                Counted(Icons.Rounded.Wifi, look.networkCount, look.networkNames) { open(Tool.LAN, "") }
-                Counted(Icons.Rounded.Bluetooth, look.bluetoothCount.removePrefix("Bluetooth: "), look.bluetoothNames)
-                if (look.note.isNotEmpty()) Text(look.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (look.note.isNotEmpty()) Text(look.note, Modifier.padding(start = 52.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!notifications.isAllowed) Notice("Notifications are off for this app, so it cannot tell you about anybody.", Tone.WARNING, action = "Turn them on") { notifications.ask() }
-                Text("With the screen off, it looks every 5 minutes at most, to spare the battery. “Stop” in its notification ends it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
-/** How many the last look has found, and who they are. */
+/** How often to look. Opens a list with a word on what each choice means. */
 @Composable
-private fun Counted(icon: ImageVector, count: String, names: String, onClick: (() -> Unit)? = null) {
-    if (count.isEmpty()) return
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = null, tint = icon.tint.picture, modifier = Modifier.size(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(count.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.titleSmall)
-            if (names.isNotEmpty()) Text(names, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun PaceMenu(pace: Pace, onChoose: (Pace) -> Unit, modifier: Modifier = Modifier) {
+    var isOpen by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick = { isOpen = true }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+            Text(if (pace == Pace.AUTO) "Automatic" else "Every ${pace.label}")
+            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Change how often", Modifier.padding(start = 4.dp).size(18.dp))
         }
-        if (onClick != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+        DropdownMenu(isOpen, { isOpen = false }, shape = MaterialTheme.shapes.medium, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            for (choice in Pace.entries) DropdownMenuItem(
+                text = {
+                    Column {
+                        Text(if (choice == Pace.AUTO) "Automatic" else "Every ${choice.label}", style = MaterialTheme.typography.titleSmall)
+                        if (choice == Pace.AUTO) Text("Spares the battery: looks less often while nothing changes", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (choice == Pace.TEN_SECONDS) Text("Needs the most battery", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                onClick = {
+                    isOpen = false
+                    onChoose(choice)
+                },
+                trailingIcon = if (choice == pace) ({ Icon(Icons.Rounded.Check, contentDescription = "Chosen", Modifier.size(18.dp)) }) else null,
+            )
+        }
     }
 }
 

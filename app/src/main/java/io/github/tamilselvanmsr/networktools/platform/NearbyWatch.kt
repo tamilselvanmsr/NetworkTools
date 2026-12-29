@@ -2,6 +2,7 @@ package io.github.tamilselvanmsr.networktools.platform
 
 import android.app.ActivityManager
 import android.content.Context
+import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
@@ -69,13 +70,26 @@ class NearbyWatch(private val context: Context, private val services: Services) 
     private val store = services.store
     private val power = context.getSystemService(PowerManager::class.java)
     private val wanted = MutableStateFlow(store.flag(ON, false))
-    private val chosen = MutableStateFlow(Pace.entries.firstOrNull { it.name == store.text(PACE) } ?: Pace.MINUTE)
+    private val chosen = MutableStateFlow(Pace.entries.firstOrNull { it.name == store.text(PACE) } ?: Pace.AUTO)
     private val latest = MutableStateFlow(Look())
     private val written = MutableStateFlow(SightingLog.parse(store.text(LOG, "[]")))
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
+    private val battery = context.getSystemService(BatteryManager::class.java)
+
     @Volatile
     private var lookedAt = Long.MIN_VALUE / 2
+
+    /** Whether a person has asked for the next look, which then spares nothing. */
+    @Volatile
+    private var isAsked = false
+
+    /** How many looks in a row have found everything as it was. */
+    @Volatile
+    private var calm = 0
+
+    /** Where the last look was, who was there, and what they are called. */
+    private var before = Triple("", emptyMap<String, String?>(), emptyList<String>())
 
     val isOn: StateFlow<Boolean> = wanted
     val pace: StateFlow<Pace> = chosen
@@ -105,7 +119,10 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         if (wanted.value) NearbyService.start(context)
     }
 
+    /** The next look is due at once, and with all that the radios can do. */
     fun lookNow() {
+        isAsked = true
+        calm = 0
         lookedAt = Long.MIN_VALUE / 2
         stir()
     }
@@ -124,7 +141,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
     }
 
     /** When the next look is due, in milliseconds since the phone was started. */
-    val dueAt: Long get() = lookedAt + chosen.value.pause(power?.isInteractive != false)
+    val dueAt: Long get() = lookedAt + chosen.value.pause(power?.isInteractive != false, if (battery?.isCharging == true) 0 else calm, power?.isPowerSaveMode == true)
 
     /** Runs until it is cancelled. @param onNew tells the person about newcomers */
     suspend fun run(onNew: (Newcomers) -> Unit) {
@@ -135,18 +152,21 @@ class NearbyWatch(private val context: Context, private val services: Services) 
                 continue
             }
             lookedAt = SystemClock.elapsedRealtime()
-            attempt { lookAround() }?.let(onNew)
+            val effort = if (isAsked) Effort.FULL else Effort.LIGHT
+            isAsked = false
+            attempt { lookAround(effort) }?.let(onNew)
         }
     }
 
-    private suspend fun lookAround(): Newcomers = coroutineScope {
+    private suspend fun lookAround(effort: Effort): Newcomers = coroutineScope {
         latest.update { it.copy(isGoing = true) }
         try {
             val network = async { attempt { lookOnNetwork() } ?: Part(note = "The network could not be searched.") }
-            val bluetooth = async { attempt { lookOverBluetooth() } ?: Part(note = "Bluetooth could not be searched.") }
+            val bluetooth = async { attempt { lookOverBluetooth(effort) } ?: Part(note = "Bluetooth could not be searched.") }
             val (near, air) = network.await() to bluetooth.await()
             val fresh = near.fresh + air.fresh
             if (fresh.isNotEmpty()) write { it + fresh }
+            calm = if (fresh.isEmpty() && near.isSame) calm + 1 else 0
             latest.value = Look(false, System.currentTimeMillis(), near.name, near.count, air.count, listOf(near.note, air.note).filter { it.isNotEmpty() }.joinToString(" "), near.names, air.linked, air.names)
             val counts = listOfNotNull(if (near.isFirst && near.count > 0) "${near.count} on ${near.name}" else null, if (air.isFirst && air.count > 0) "${air.count} over Bluetooth" else null)
             Newcomers(fresh, counts.joinToString(" and "))
@@ -155,7 +175,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         }
     }
 
-    private class Part(val name: String = "", val count: Int = 0, val fresh: List<Sighting> = emptyList(), val isFirst: Boolean = false, val note: String = "", val names: List<String> = emptyList(), val linked: List<String> = emptyList())
+    private class Part(val name: String = "", val count: Int = 0, val fresh: List<Sighting> = emptyList(), val isFirst: Boolean = false, val note: String = "", val names: List<String> = emptyList(), val linked: List<String> = emptyList(), /** Whether everybody is where they were. */ val isSame: Boolean = true)
 
     private suspend fun lookOnNetwork(): Part = withContext(Dispatchers.IO) {
         val lan = services.network.lanTarget() ?: return@withContext Part(note = "No Wi-Fi, so only Bluetooth is searched.")
@@ -174,9 +194,13 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         val after = base.plus(place, keys)
         if (after !== known) store.setText(KNOWN, after.toJson())
         val sightings = if (fresh.isEmpty()) emptyList() else identify(lan, name, fresh.take(MOST), macs) + fresh.drop(MOST).map { ip -> plain(ip, macs[ip], name) }
-        val book = store.book(place)
-        val names = here.mapNotNull { (ip, mac) -> sightings.firstOrNull { it.address == ip }?.title?.takeIf { it != ip } ?: book.find(ip, mac)?.toDevice()?.name?.takeIf { it != ip } }
-        Part(name, here.size, sightings, isFirst && listed.isEmpty(), names = names)
+        val isSame = before.first == place && before.second == here
+        // Working out what everybody is called takes a while, so it is only done when somebody has come or gone, and now and then.
+        val names = if (isSame && sightings.isEmpty() && calm % 10 != 9) before.third else store.book(place).let { book ->
+            here.mapNotNull { (ip, mac) -> sightings.firstOrNull { it.address == ip }?.title?.takeIf { it != ip } ?: book.find(ip, mac)?.toDevice()?.name?.takeIf { it != ip } }
+        }
+        before = Triple(place, here, names)
+        Part(name, here.size, sightings, isFirst && listed.isEmpty(), names = names, isSame = isSame)
     }
 
     /** Who answers on a network right now, with the hardware address where it is known. This phone and the router do not count. */
@@ -232,7 +256,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         }
     }
 
-    private suspend fun lookOverBluetooth(): Part {
+    private suspend fun lookOverBluetooth(effort: Effort): Part {
         val bluetooth = services.controls.bluetooth
         when (bluetooth.state) {
             BluetoothState.READY -> Unit
@@ -243,7 +267,7 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         // These two versions only show Bluetooth devices to an app that is in front.
         if (Build.VERSION.SDK_INT in 29..30 && !isInFront()) return Part(count = latest.value.onBluetooth, note = "On this version of Android, Bluetooth is only searched while the app is open.")
         val isFirst = bluetooth.readBook().devices.isEmpty()
-        val fresh = bluetooth.scan(if (chosen.value == Pace.TEN_SECONDS) 5_500 else 8_000, isQuiet = true)
+        val fresh = bluetooth.scan(if (effort == Effort.FULL) FULL_LOOK else SHORT_LOOK, effort)
         val (linked, near) = bluetooth.beacons.value.filter { it.isHere }.partition { it.isConnected }
         val worth = if (isFirst) emptyList() else fresh.filter { !it.isPaired && (it.signal ?: -100) > FAINT }
         return Part("Bluetooth", near.size, worth.map(::sighting), isFirst, names = near.filter { it.name.isNotEmpty() }.map { it.title }, linked = linked.map { it.title })
@@ -265,6 +289,12 @@ class NearbyWatch(private val context: Context, private val services: Services) 
         const val PACE = "nearby.pace"
         const val LOG = "nearby.log"
         const val KNOWN = "nearby.known"
+
+        /** At its lighter pace, Android listens for one second in four. This covers two of those seconds, just as three seconds more would. */
+        const val SHORT_LOOK = 5_500L
+
+        /** Asking for devices with Classic takes 12.8 seconds. */
+        const val FULL_LOOK = 14_000L
 
         /** A closer look takes seconds, so when many come at once, the rest only gets a name. */
         const val MOST = 6

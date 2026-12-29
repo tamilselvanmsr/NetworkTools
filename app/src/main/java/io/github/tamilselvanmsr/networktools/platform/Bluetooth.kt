@@ -94,6 +94,22 @@ enum class Outcome {
     REFUSED,
 }
 
+/**
+ * How hard the radio listens.
+ *
+ * @param classicEvery how long to wait before asking for devices with Classic again, in milliseconds. That takes the most power of all
+ */
+enum class Effort(val classicEvery: Long) {
+    /** For looks in the background: about a quarter of the time. */
+    LIGHT(300_000),
+
+    /** For a page that shows how strong a signal is: all the time. */
+    STEADY(60_000),
+
+    /** For somebody who has asked for a search: all the time, Classic included. */
+    FULL(0),
+}
+
 /** What stands in the way of using Bluetooth. */
 enum class BluetoothState { READY, OFF, NOT_ALLOWED, NONE }
 
@@ -377,9 +393,10 @@ class Bluetooth(private val context: Context, private val store: Store) {
      * @param isQuiet for looking around in the background: with less power, and with the old kind once a minute at most
      * @return those who have never been around before
      */
-    suspend fun scan(durationMs: Long, isQuiet: Boolean = false): List<Beacon> = scanning.withLock { listenAround(durationMs, isQuiet) }
+    suspend fun scan(durationMs: Long, effort: Effort = Effort.FULL): List<Beacon> = scanning.withLock { listenAround(durationMs, effort) }
 
-    private suspend fun listenAround(durationMs: Long, isQuiet: Boolean): List<Beacon> = withContext(Dispatchers.IO) {
+    private suspend fun listenAround(durationMs: Long, effort: Effort): List<Beacon> = withContext(Dispatchers.IO) {
+        val isQuiet = effort != Effort.FULL
         if (state != BluetoothState.READY) return@withContext emptyList()
         val begin = SystemClock.elapsedRealtime()
         val scanner = adapter?.bluetoothLeScanner
@@ -403,12 +420,16 @@ class Bluetooth(private val context: Context, private val store: Store) {
         lookAtPaired()
         ContextCompat.registerReceiver(context, receiver, IntentFilter(BluetoothDevice.ACTION_FOUND), ContextCompat.RECEIVER_EXPORTED)
         try {
-            val settings = ScanSettings.Builder().setScanMode(if (isQuiet) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY).apply { if (adapter?.isLeExtendedAdvertisingSupported == true) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED) }.build()
+            val settings = ScanSettings.Builder().setScanMode(if (effort == Effort.LIGHT) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY).apply {
+                // Hears the faintest too, and every message of each.
+                if (effort != Effort.LIGHT) setMatchMode(ScanSettings.MATCH_MODE_AGGRESSIVE).setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
+                if (adapter?.isLeExtendedAdvertisingSupported == true) setLegacy(false).setPhy(ScanSettings.PHY_LE_ALL_SUPPORTED)
+            }.build()
             // While the screen is off, Android only passes on what somebody has asked for by name.
             val filters = if (power?.isInteractive == false) Beacons.wanted.map { (maker, service) -> ScanFilter.Builder().apply { if (maker != null) setManufacturerData(maker, ByteArray(0)) else setServiceUuid(ParcelUuid(UUID.fromString("%08x-0000-1000-8000-00805f9b34fb".format(service)))) }.build() } else null
             runCatching { scanner?.startScan(filters, settings, listener) }
             // Asking for the old kind of Bluetooth takes the radio away from headphones, which then stutter.
-            val asks = !isPlaying && (!isQuiet || begin - discoveredAt > 60_000)
+            val asks = !isPlaying && begin - discoveredAt > effort.classicEvery
             if (asks) {
                 discoveredAt = begin
                 runCatching { adapter?.startDiscovery() }

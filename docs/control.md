@@ -11,10 +11,14 @@ Below that, the page lists them in this order: *Connected now*, *My devices*, *A
 connected*. Each device appears once. *Disconnect* is on the page of the device, and for those without a battery level or a power
 button also in the list.
 
-**Look around in the background**, near the end of the page, does the same by itself every 10, 30 or 60 seconds, or every 5 or 10 minutes, also while the app is
-closed. A notification names each new device, with a button to connect, pair or see its details. *Stop* in the notification
-or on the page ends it. The first look at a network only takes stock and reports nobody. While the screen is off, the phone looks
-at most every 5 minutes, which spares the battery.
+**Look around in the background**, near the end of the page, does the same by itself, also while the app is closed. A notification
+names each new device, with a button to connect, pair or see its details. *Stop* in the notification or the switch on the page ends
+it. The first look at a network only takes stock and reports nobody.
+
+*Automatic* spares the battery: it looks every 30 seconds while devices come and go, and ever less often while nothing changes, down
+to every 5 minutes. You can also choose a fixed time from 10 seconds to 10 minutes. With the screen off, the phone looks at most every
+5 minutes, and with the battery saver every 10. Looks in the background listen lightly. *Look now* and *Scan everything nearby* use
+all that the radios can do.
 
 A device stays connected after you leave its page, and has a notification of its own, with its battery level, buttons for the volume or the power, and
 *Disconnect*. Tap it to get to the device's page.
