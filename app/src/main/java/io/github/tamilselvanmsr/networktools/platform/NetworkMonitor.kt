@@ -26,6 +26,7 @@ import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import io.github.tamilselvanmsr.networktools.core.wifi.BeaconParser
 import io.github.tamilselvanmsr.networktools.core.wifi.WifiChannel
+import io.github.tamilselvanmsr.networktools.core.wifi.WifiGroup
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -333,6 +334,20 @@ class NetworkMonitor(context: Context, private val store: Store) {
         val point = link.wifi?.takeIf { it.ssid.isNotEmpty() || it.bssid.isNotEmpty() } ?: return null
         val beacon = runCatching { wifi.scanResults.orEmpty().firstOrNull { it.BSSID.equals(point.bssid, ignoreCase = true) }?.let { BeaconParser.parse(elementsOf(it)) } }.getOrNull()
         return WifiPoint(point.ssid, point.bssid, name = beacon?.wpsDevice.orEmpty(), maker = beacon?.wpsManufacturer.orEmpty(), model = beacon?.wpsModel.orEmpty())
+    }
+
+    /** What else is on the air: strong networks of others on the same channel, and whether the own one can be heard on a faster band. Null where Android does not tell. */
+    @SuppressLint("MissingPermission")
+    fun rivals(link: WifiLink): Pair<Int, Boolean>? {
+        val heard = runCatching { wifi.scanResults }.getOrNull().orEmpty().filter { it.frequency > 0 }
+        if (heard.isEmpty() || link.frequency <= 0) return null
+        fun isOwn(ssid: String?, bssid: String?) = link.ssid.isNotEmpty() && ssid == link.ssid || bssid.orEmpty().let { it.equals(link.bssid, ignoreCase = true) || WifiGroup.isSameRouter(it, link.bssid) }
+        // Below 3 GHz, channels are 5 MHz apart but 20 wide, so the next ones disturb as well.
+        val reach = if (link.frequency < 3000) 15 else 5
+        @Suppress("DEPRECATION")
+        val others = heard.count { !isOwn(it.SSID, it.BSSID) && it.level > -72 && kotlin.math.abs(it.frequency - link.frequency) <= reach }
+        @Suppress("DEPRECATION")
+        return others to heard.any { link.ssid.isNotEmpty() && it.SSID == link.ssid && it.frequency >= 4900 && it.level > -70 }
     }
 
     /** Networks that this phone makes for others: its hotspot and its tethering. */

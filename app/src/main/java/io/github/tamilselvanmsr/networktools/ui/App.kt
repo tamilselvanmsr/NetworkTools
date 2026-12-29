@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.ManageSearch
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -68,6 +69,7 @@ import io.github.tamilselvanmsr.networktools.ui.screens.AccessPointScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.BluetoothScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CaptureScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.CellScreen
+import io.github.tamilselvanmsr.networktools.ui.screens.CheckupScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.ConnectionScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.DeviceScreen
 import io.github.tamilselvanmsr.networktools.ui.screens.DnsScreen
@@ -129,6 +131,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
     FIREWALL("Firewall", "Keep apps, hosts and ports offline", Icons.Rounded.Shield, ToolGroup.PROTECT),
     MALWARE("Malware detection", "Warns of harmful hosts and blocks them", Icons.Rounded.GppMaybe, ToolGroup.PROTECT),
+    CHECKUP("Internet check-up", "Finds out why the internet is slow", Icons.Rounded.MonitorHeart, ToolGroup.MEASURE),
     PING("Ping", "Latency, jitter and loss", Icons.Rounded.NetworkPing, ToolGroup.MEASURE),
     TRACE("Traceroute", "The path to a host, hop by hop", Icons.Rounded.Route, ToolGroup.MEASURE),
     SPEED("Speed test", "Download, upload, latency", Icons.Rounded.Speed, ToolGroup.MEASURE),
@@ -279,6 +282,7 @@ fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
                     Tool.FIREWALL -> FirewallScreen(back, open)
                     Tool.MALWARE -> MalwareScreen(back, open)
                     Tool.UNLOCK -> UnlockScreen(back)
+                    Tool.CHECKUP -> CheckupScreen(back, open)
                     Tool.PING -> PingScreen(entry, back)
                     Tool.TRACE -> TraceScreen(entry, back, open)
                     Tool.SPEED -> SpeedScreen(back)

@@ -7,19 +7,20 @@ import android.os.StrictMode
 import androidx.core.content.edit
 import io.github.tamilselvanmsr.networktools.BuildConfig
 import io.github.tamilselvanmsr.networktools.core.Problems
+import io.github.tamilselvanmsr.networktools.core.checkup.Readings
 import io.github.tamilselvanmsr.networktools.core.lan.DeviceBook
 import io.github.tamilselvanmsr.networktools.core.lan.ModelDatabase
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Everything the screens share. Created once with the process. */
 class Services(private val context: Context, val problems: ProblemBook) {
@@ -117,6 +118,11 @@ class Store(context: Context) {
         }
         preferences.edit { putString("speed.history", array.toString()) }
     }
+
+    /** Earlier check-ups, the latest first. */
+    fun checkups(): List<Readings> = Readings.parse(text("checkups", "[]"))
+
+    fun setCheckups(all: List<Readings>) = setText("checkups", Readings.write(all.take(40)))
 
     fun clearSpeed() = preferences.edit { remove("speed.history") }
 }

@@ -167,7 +167,7 @@ router. **Servers** keeps your terminals and shared folders, and finds those nea
 |---|---|
 | **Discover** | Local network · Port scanner (TCP and UDP, names, ranges and blocks) · Wi-Fi scanner · Cell towers |
 | **Watch and protect** | Packet capture (PCAP and PCAPNG) · App data usage · Firewall 🔑 · Malware detection 🔑 |
-| **Measure** | Ping (ICMP and TCP) · Traceroute (like `mtr`) · Speed test (Cloudflare or your own LibreSpeed) · iPerf3 client and server |
+| **Measure** | Internet check-up: why is it slow, and what helps? · Ping (ICMP and TCP) · Traceroute (like `mtr`) · Speed test (Cloudflare or your own LibreSpeed) · iPerf3 client and server |
 | **Look up** | Connection info · DNS, also over HTTPS · Whois · Web and TLS inspector · Subnet calculator · Wake-on-LAN |
 | **Servers** | SMB, FTP, FTPS, SFTP and WebDAV files · SSH and Telnet terminals · SSH and FTP server on the phone · SSH keys |
 | **Control** | Devices on the Wi-Fi · Bluetooth devices · Infrared remotes · Record or import a remote · Phone as keyboard · Search in the background |

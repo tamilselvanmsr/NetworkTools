@@ -167,6 +167,7 @@ private fun OverviewList(open: Open, overview: OverviewModel, lan: LanModel, pro
             val path = internetPath(overview, lan.entries.firstOrNull { it.device.isGateway || it.device.ip == overview.connection.gateway }, open)
             Panel { PathView(path.nodes, path.links) }
         }
+        item(key = "check-up") { CheckupCard { open(Tool.CHECKUP, "") } }
         if (overview.connection.kind != LinkKind.NONE) item { ServicesPanel(overview.health) }
         val wifi = overview.connection.wifi
         val subnet = lan.subnet.takeIf { lan.chosen?.isShared != true }
