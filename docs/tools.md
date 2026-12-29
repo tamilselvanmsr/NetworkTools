@@ -7,7 +7,10 @@
 | **Local network** | Finds the devices on your network: name, maker, model, system, MAC and IPv6 addresses, services, response time, and who is online. Tap a service to open it, in this app or in the right one. Pick the network to look at: Wi-Fi, Ethernet, your hotspot, mobile data, a VPN and what lies behind it, the provider's network after your router, or one that you type in. *Aggressive* checks up to 10,000 ports per device and asks services for more detail. |
 | **Port scanner** | TCP and UDP, for a name, an address, a range (`192.168.1.1-50`) or a block (`192.168.1.0/24`). Identifies services by their banner, web title, certificate and version. |
 | **Wi-Fi scanner** | Your own Wi-Fi connection with its speed, addresses and the devices on it. All networks in reach by name, with their access points, channel, width, Wi-Fi generation, security, maker and signal history. A page for each access point puts everything it announces into words and shows the bytes. Also a channel graph, and the quietest channels. *Saved* lists the networks that you have used or added: password, last connection, how often and how long, best speed and addresses, each with a QR code. See [below](#saved-networks). |
+| **Who's home** | Watches which devices are on your home Wi-Fi, and tells with sound and vibration when one connects or loses the connection. See [below](#whos-home). |
+| **Find my device** | Leads you to earbuds, a watch, a tracker or anything else with Bluetooth: the phone vibrates faster and a circle grows, the closer you get. See [below](#find-my-device). |
 | **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Says how good each value is, how busy the cell seems and what speed to expect. Tap a cell or a SIM for everything the phone knows, and any value to read what it means. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
+| **Wi-Fi map of my home** | Shows on a map where the Wi-Fi is weak and where the router might be better off. See [below](#wi-fi-map-of-my-home). |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
@@ -50,6 +53,40 @@ Power over the network cable (PoE) cannot be seen over Wi-Fi. Only such a switch
 for access points that are sold with no other supply and for an Airtel connection whose router and Wi-Fi box have two makers.
 
 The app remembers the devices of each network on the phone, so it can say when each was first and last seen.
+
+## Who's home
+
+Touch *This Wi-Fi is my home* once. From then on, the background search of the Control page also writes down which devices are there. A
+high-priority notification with vibration tells you when a device connects or loses the connection. When more than three do so at once, as
+after a restart of the router, one notification names them all.
+
+- **How fast:** the app looks about once a minute while the screen is on, and about every five minutes while it is off. Android can stretch
+  that to fifteen while the phone lies still.
+- **When a device counts as gone:** after three looks in a row and at least five minutes without an answer. Sleeping phones often stay silent for
+  a while. The time you see is when it was last heard.
+- **People:** turn on *Belongs to somebody* for a phone, and give it a name. It then stands at the top, with a bar for the last 24 hours.
+- **Quiet devices:** touch a device to turn off its notifications, or turn them all off at the top.
+- **While you are away**, this phone cannot see who is at home. What has changed in the meantime is written down without a notification.
+
+The history covers 30 days and stays on the phone. Tell the people you live with that you use it.
+
+## Find my device
+
+Choose a device from the list, or touch *Find it* on the page of a Bluetooth device. Walk slowly and stop now and then: the signal takes a second or
+two to follow you, and it jumps by itself when somebody stands in the way.
+
+It only works while the device is on and sends something. Earbuds in a closed case are silent. Headphones that are connected to this phone are
+often silent for a search as well. For those, *Play a tone* helps. Phones and some trackers change their address every few minutes, so they can only
+be followed for as long as they keep it.
+
+## Wi-Fi map of my home
+
+The square stands for your home seen from above. Go to a room, touch where you stand on the square, name the room and wait six seconds. The app
+measures the signal, the speed of the link and the delay to the router. After four places it says what would help: nothing, another place for the
+router, or a second access point. For that, mark where the router stands.
+
+The colours between the measured places and the advice are guesses from distances. The app knows nothing of your walls, so measure again after a
+change. Each floor can have a map of its own.
 
 ## Mobile, VPN and provider networks
 

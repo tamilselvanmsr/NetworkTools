@@ -291,7 +291,7 @@ class PresenceTest {
         look(phone)
         assertFalse("the owner knows better", book.find("AA:BB:CC:01:02:03")!!.isPerson)
         book = book.without("AA:BB:CC:01:02:04")
-        assertEquals(1, book.passages.size)
+        assertEquals("what is left is about the phone", setOf("AA:BB:CC:01:02:03"), book.passages.map { it.key }.toSet())
     }
 
     @Test

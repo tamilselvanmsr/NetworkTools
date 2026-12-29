@@ -87,6 +87,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.AtTime
+import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.OnArrival
 import io.github.tamilselvanmsr.networktools.core.control.Scene
 import io.github.tamilselvanmsr.networktools.core.control.SceneLook
@@ -261,9 +262,10 @@ private enum class Aim(val label: String) { NONE("Leave it alone"), SAME("As it 
 private fun WishRow(appliance: Appliance, model: SceneModel) {
     val gadget = appliance.best
     val control = remember(gadget) { model.hub.control(gadget) }
-    // An infrared remote only looks up its codes, so all of them can be asked.
-    LifecycleStartEffect(control) {
-        val isAsked = gadget.way != Way.BLUETOOTH && gadget.way != Way.KEYBOARD
+    var isOpen by rememberSaveable { mutableStateOf(false) }
+    // Some TVs show something on their screen when they are asked, so those have to wait until somebody opens their row.
+    val isAsked = isOpen || gadget.way.tells
+    LifecycleStartEffect(control, isAsked) {
         if (isAsked) control.begin(quiet = true)
         onStopOrDispose { if (isAsked) control.end(quiet = true) }
     }
@@ -273,7 +275,6 @@ private fun WishRow(appliance: Appliance, model: SceneModel) {
     val wish = model.draft.wishes.firstOrNull { it.device == appliance.id }
     val current = Wish.capture(appliance, doing, skills)
     val canTurn = Wish.canTurn(skills, doing)
-    var isOpen by rememberSaveable { mutableStateOf(false) }
     val plain = Wish(appliance.id, appliance.title, appliance.kind)
     fun choose(aim: Aim) = model.change { scene ->
         when (aim) {
@@ -290,7 +291,7 @@ private fun WishRow(appliance: Appliance, model: SceneModel) {
             Column(Modifier.weight(1f)) {
                 Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    wish?.describe() ?: ("Not in the scene" + if (gadget.way.tells && state is ControlState.Failed) " · does not answer" else doing.brief().let { if (it.isEmpty()) "" else " · now: $it" }),
+                    wish?.describe() ?: ("Not in the scene" + if (isAsked && state is ControlState.Failed) " · does not answer" else doing.brief().let { if (it.isEmpty()) "" else " · now: $it" }),
                     style = MaterialTheme.typography.bodySmall, color = if (wish != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -304,7 +305,7 @@ private fun WishRow(appliance: Appliance, model: SceneModel) {
                             Aim.NONE -> true
                             Aim.SAME -> current != null
                             // A device that sleeps right now does not say what it can do, but it will.
-                            Aim.OFF, Aim.ON -> canTurn || wish?.on != null || skills == Skills() && gadget.way.tells
+                            Aim.OFF, Aim.ON -> canTurn || wish?.on != null || skills == Skills() && gadget.way != Way.INFRARED && gadget.way != Way.KEYBOARD
                             Aim.KEYS -> skills.keys.isNotEmpty() || wish?.keys?.isNotEmpty() == true
                         }
                         if (!isThere) continue
@@ -318,8 +319,9 @@ private fun WishRow(appliance: Appliance, model: SceneModel) {
                         FilterChip(selected = isChosen, onClick = { choose(aim) }, label = { Text(aim.label) })
                     }
                 }
+                if (skills == Skills()) Text(if (state is ControlState.Failed) "It does not answer right now, so the app cannot ask it what it can do." else "Asking the device what it can do…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (wish != null && (wish.keys.isNotEmpty() || wish.isEmpty)) KeysOf(wish, skills, model)
-                if (!gadget.way.tells && !canTurn && skills.keys.isNotEmpty()) Text("Nobody can tell whether it is on. Its button for on and off may do the opposite of what you want.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!canTurn && Key.POWER in skills.keys) Text("Nobody can tell whether it is on. Its button for on and off may do the opposite of what you want.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

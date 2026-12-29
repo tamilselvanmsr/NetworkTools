@@ -4,6 +4,7 @@ import android.app.Application
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.os.SystemClock
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -33,9 +34,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -117,10 +116,15 @@ class FindModel(application: Application) : ToolModel(application) {
             }
         }
         launch {
-            while (true) {
+            // One that lets nobody measure it will not change its mind.
+            var tries = 0
+            while (tries < 3) {
                 // Whoever is connected falls silent for everybody else, but the phone still knows how well it hears it.
                 val beacon = bluetooth.beacons.value.firstOrNull { it.address == address || it.twin == address }
-                if (beacon?.isConnected == true && homing.lead(SystemClock.elapsedRealtime()).closeness == null) attempt { bluetooth.measure(beacon.address) }
+                if (beacon?.isConnected == true && homing.lead(SystemClock.elapsedRealtime()).closeness == null) {
+                    tries++
+                    attempt { bluetooth.measure(beacon.address) }
+                }
                 delay(4_000)
             }
         }
@@ -220,9 +224,8 @@ fun FindScreen(address: String, onBack: () -> Unit, open: Open, model: FindModel
 fun Heart(lead: Homing.Lead) {
     val closeness by animateFloatAsState(lead.closeness ?: 0f, tween(400), label = "closeness")
     val isHeard = lead.closeness != null
-    val cold = Tint.BLUE.picture
-    val warm = Tint.RED.picture
-    val color = if (!isHeard) MaterialTheme.colorScheme.outlineVariant else lerp(cold, warm, closeness)
+    val tint = if (closeness > 0.75f) Tint.RED else if (closeness > 0.5f) Tint.ORANGE else if (closeness > 0.25f) Tint.VIOLET else Tint.BLUE
+    val color by animateColorAsState(if (isHeard) tint.picture else MaterialTheme.colorScheme.outlineVariant, tween(400), label = "warmth")
     val rings = MaterialTheme.colorScheme.outlineVariant
     Panel {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -234,7 +237,7 @@ fun Heart(lead: Homing.Lead) {
                     drawCircle(color.copy(alpha = 0.22f), radius)
                     drawCircle(color, radius * 0.72f)
                 }
-                Text(if (isHeard) "${(closeness * 100).toInt()}" else "–", style = MaterialTheme.typography.headlineMedium, color = if (isHeard) Color.White else MaterialTheme.colorScheme.onSurface)
+                Text(if (isHeard) "${(closeness * 100).toInt()}" else "–", style = MaterialTheme.typography.headlineMedium, color = if (isHeard) tint.onPicture else MaterialTheme.colorScheme.onSurface)
             }
             Text(lead.trend.label, style = MaterialTheme.typography.titleLarge, color = when (lead.trend) {
                 Homing.Trend.WARMER -> AppTheme.signals.good

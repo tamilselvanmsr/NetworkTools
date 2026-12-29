@@ -85,6 +85,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.wifiLevel
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import java.io.IOException
 import java.util.UUID
+import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -276,7 +277,7 @@ fun WifiMapScreen(onBack: () -> Unit, model: WifiMapModel = viewModel()) {
             }
         }
         item(key = "how") {
-            Text("Think of the square as your home seen from above. Go to a room, touch the place on the square where you stand, and wait a few seconds. Two or three places in each large room make a good map. Between them, the colours are a guess.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Think of the square as your home seen from above. Go to a room, touch the place on the square where you stand, and wait a few seconds. Two or three places in each large room make a good map. Between them, the colours are a guess. The numbers are dBm below zero, so a smaller one is better.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     asked?.let { (x, y) ->
@@ -380,7 +381,14 @@ fun MapView(map: HomeMap, target: Pair<Float, Float>?, progress: Float, modifier
             },
     ) {
         val cell = size.width / CELLS
-        fields.forEachIndexed { index, field -> if (field != null) drawRect(colors.getValue(field.first).copy(alpha = 0.5f * field.second), Offset(index % CELLS * cell, index / CELLS * cell), Size(cell + 0.5f, cell + 0.5f)) }
+        // On whole pixels, so that no seams show between the fields.
+        fun edge(step: Int) = floor(step * cell)
+        fields.forEachIndexed { index, field ->
+            if (field == null) return@forEachIndexed
+            val column = index % CELLS
+            val row = index / CELLS
+            drawRect(colors.getValue(field.first).copy(alpha = 0.5f * field.second), Offset(edge(column), edge(row)), Size(edge(column + 1) - edge(column), edge(row + 1) - edge(row)))
+        }
         for (step in 1..<5) {
             drawLine(line.copy(alpha = 0.5f), Offset(size.width * step / 5, 0f), Offset(size.width * step / 5, size.height), 1.dp.toPx())
             drawLine(line.copy(alpha = 0.5f), Offset(0f, size.height * step / 5), Offset(size.width, size.height * step / 5), 1.dp.toPx())

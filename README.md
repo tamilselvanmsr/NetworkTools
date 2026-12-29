@@ -35,7 +35,7 @@ whom, and switches the TV on while it is at it.
   <tr>
     <td valign="top"><h3>🗂️ Connect</h3>SSH and Telnet terminals. Files over SMB, FTP, SFTP and WebDAV. The phone can be the server, too.</td>
     <td valign="top"><h3>🛡️ Protect</h3>Packet capture without root, a firewall for each app, and warnings about harmful hosts.</td>
-    <td valign="top"><h3>🏠 At hand</h3>Three home screen widgets, and notifications that keep your devices one touch away.</td>
+    <td valign="top"><h3>🏠 At hand</h3>Scenes for several devices at once, who is home, four home screen widgets, and notifications that keep your devices one touch away.</td>
   </tr>
 </table>
 
@@ -86,6 +86,8 @@ and how many are available, and each of them gets the buttons, sliders or colour
 - **Bluetooth:** headphones, mice, keyboards, LED strips and sensors, with battery and signal.
 - **Infrared:** 212 remotes come with the app. About 2,000 more can be saved for use without the internet.
 - **Phone as keyboard:** a Bluetooth keyboard, touchpad and remote for TVs, consoles and computers.
+- **[Scenes](docs/control.md#scenes):** one button for several devices, also by the clock or when you come home.
+- **[Find my device](docs/tools.md#find-my-device):** the phone vibrates faster, the closer you get to your earbuds or watch.
 
 ### Keep it on the home screen
 
@@ -198,8 +200,8 @@ addresses of other devices. A second build follows the rules of Google Play inst
 
 | Guide | What is in it |
 |---|---|
-| 🎛️ [Remote control](docs/control.md) | Which devices, how to pair them, infrared, Bluetooth, background search, widgets and the developer log |
-| 🧰 [Tools](docs/tools.md) | Every tool in detail, how devices are recognised, port scanner options, how capture and firewall work |
+| 🎛️ [Remote control](docs/control.md) | Which devices, how to pair them, infrared, Bluetooth, background search, scenes, widgets and the developer log |
+| 🧰 [Tools](docs/tools.md) | Every tool in detail, who's home, the Wi-Fi map, how devices are recognised, port scanner options, how capture and firewall work |
 | 🗂️ [Servers](docs/servers.md) | Files, terminals, keys, and the servers on the phone |
 | 🔒 [Permissions and privacy](docs/privacy.md) | What leaves the phone, and why |
 | 🚧 [Limits](docs/limits.md) | What Android does not allow |
@@ -224,7 +226,7 @@ cpp        the few lines of C that open a terminal
 tools      scripts for the lists of makers, models and remotes
 ```
 
-Every push is built and tested. A pushed tag also publishes the APK as a release. [More about building](docs/building.md)
+Every push is built and tested. A pushed tag, or a commit on master that names one, also publishes the APK as a release. [More about building](docs/building.md)
 
 ## Credits
 
