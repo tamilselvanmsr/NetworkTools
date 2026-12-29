@@ -1,6 +1,5 @@
 package io.github.tamilselvanmsr.networktools.ui.components
 
-import android.view.HapticFeedbackConstants
 import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -76,7 +75,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Paint
+import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -87,8 +88,18 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** A short bump under the finger, as if there were a button. */
-fun View.tick(isStrong: Boolean = false) {
-    performHapticFeedback(if (isStrong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.VIRTUAL_KEY)
+fun View.tick(buzz: Buzz = Buzz.KEY) {
+    (context.applicationContext as? NetworkToolsApp)?.services?.haptics?.play(buzz)
+}
+
+/** [action] with a bump, for the buttons, chips and switches that Android draws. */
+@Composable
+fun felt(buzz: Buzz = Buzz.KEY, action: () -> Unit): () -> Unit {
+    val view = LocalView.current
+    return {
+        view.tick(buzz)
+        action()
+    }
 }
 
 /**
@@ -97,12 +108,12 @@ fun View.tick(isStrong: Boolean = false) {
  * @param onDown comes right away, [onUp] follows in any case
  */
 @Composable
-fun Modifier.holdable(label: String, enabled: Boolean = true, onPressed: (Boolean) -> Unit = {}, onDown: () -> Unit, onUp: () -> Unit): Modifier {
+fun Modifier.holdable(label: String, enabled: Boolean = true, onPressed: (Boolean) -> Unit = {}, buzz: Buzz = Buzz.KEY, onDown: () -> Unit, onUp: () -> Unit): Modifier {
     val view = LocalView.current
     val down by rememberUpdatedState(onDown)
     val up by rememberUpdatedState(onUp)
     val pressed by rememberUpdatedState(onPressed)
-    return pointerInput(enabled) {
+    return pointerInput(enabled, buzz) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             awaitFirstDown()
@@ -117,7 +128,7 @@ fun Modifier.holdable(label: String, enabled: Boolean = true, onPressed: (Boolea
                 pressed(false)
                 return@awaitEachGesture
             }
-            view.tick()
+            view.tick(buzz)
             down()
             if (quick == null) waitForUpOrCancellation()
             up()
@@ -146,13 +157,13 @@ fun keyColors(isPressed: Boolean, tint: Color? = null): Pair<Color, Color> {
 /** A button of a remote control: a picture or a word on a disc. */
 @Composable
 fun RemoteKey(
-    label: String, onDown: () -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, text: String = "", tint: Color? = null, enabled: Boolean = true, size: Dp = 60.dp, shape: Shape = CircleShape, caption: Boolean = false,
+    label: String, onDown: () -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, text: String = "", tint: Color? = null, enabled: Boolean = true, size: Dp = 60.dp, shape: Shape = CircleShape, caption: Boolean = false, buzz: Buzz = Buzz.KEY,
 ) {
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (isPressed) 0.92f else 1f, label = "scale")
     val (back, front) = keyColors(isPressed, tint)
     Column(modifier.alpha(if (enabled) 1f else 0.38f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.scale(scale).then(if (shape == CircleShape) Modifier.size(size) else Modifier.fillMaxWidth().height(size)).clip(shape).background(back).holdable(label, enabled, { isPressed = it }, onDown, onUp), contentAlignment = Alignment.Center) {
+        Box(Modifier.scale(scale).then(if (shape == CircleShape) Modifier.size(size) else Modifier.fillMaxWidth().height(size)).clip(shape).background(back).holdable(label, enabled, { isPressed = it }, buzz, onDown, onUp), contentAlignment = Alignment.Center) {
             if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(size * 0.42f))
             else Text(text.ifEmpty { label }, Modifier.padding(horizontal = 6.dp), style = if (text.length in 1..2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -250,7 +261,7 @@ fun Rocker(label: String, more: ImageVector, less: ImageVector, moreLabel: Strin
         fun Half(isMore: Boolean) {
             var isPressed by remember { mutableStateOf(false) }
             val (back, front) = keyColors(isPressed)
-            Box(Modifier.fillMaxWidth().height(62.dp).background(if (isPressed) back else Color.Transparent).holdable(if (isMore) moreLabel else lessLabel, enabled, { isPressed = it }, { onDown(isMore) }, onUp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().height(62.dp).background(if (isPressed) back else Color.Transparent).holdable(if (isMore) moreLabel else lessLabel, enabled, { isPressed = it }, onDown = { onDown(isMore) }, onUp = onUp), contentAlignment = Alignment.Center) {
                 Icon(if (isMore) more else less, contentDescription = null, tint = front, modifier = Modifier.size(26.dp))
             }
         }
@@ -285,7 +296,7 @@ fun BroadSlider(label: String, value: Float, text: String, onChange: (Float) -> 
                     val next = ((x / size.width).coerceIn(0f, 1f) * steps).roundToInt() / steps.toFloat()
                     own = next
                     if (next == last) return
-                    if (last >= 0 && (next == 0f || next == 1f)) view.tick()
+                    if (last >= 0) Buzz.between(last, next)?.let(view::tick)
                     last = next
                     change(next)
                 }
@@ -368,8 +379,11 @@ fun ColorWheel(rgb: Int?, onChange: (Int) -> Unit, modifier: Modifier = Modifier
                 val radius = min(size.width, size.height) / 2f
                 fun follow(at: Offset) {
                     val (x, y) = at.x - size.width / 2f to at.y - size.height / 2f
+                    val before = own
                     val next = ((atan2(y, x) * 180 / PI.toFloat() + 360) % 360) to (hypot(x, y) / (radius * 0.94f)).coerceIn(0f, 1f)
                     own = next
+                    // The hues have twelve notches, as the hours of a clock.
+                    if (before != null && (before.first / 30).toInt() != (next.first / 30).toInt()) view.tick(Buzz.NOTCH)
                     change(Paint.rgb(next.first, next.second))
                 }
                 if (hypot(down.position.x - size.width / 2f, down.position.y - size.height / 2f) > radius) return@awaitEachGesture
@@ -440,7 +454,7 @@ fun ArcDial(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit,
                     if (own != null && abs(next - before) > (range.last - range.first) / 2) return
                     if (next == before && own != null) return
                     own = next
-                    view.tick()
+                    view.tick(if (next == range.first || next == range.last) Buzz.STRONG else Buzz.NOTCH)
                     change(next)
                 }
                 down.consume()

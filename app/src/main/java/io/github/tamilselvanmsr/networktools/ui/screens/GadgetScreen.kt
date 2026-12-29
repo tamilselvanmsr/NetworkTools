@@ -68,6 +68,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.BluetoothLine
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Gatt
@@ -146,19 +147,34 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     val notifications = rememberNotifications()
     val held by model.hub.held.collectAsState()
     val isHeld = held.any { it.appliance.id == id }
+    val vibrates by model.hub.haptics.isOn.collectAsState()
     // Once the person has said "Disconnect", the page does not hold on to the device again by itself.
     var hasLetGo by remember(control) { mutableStateOf(false) }
+    var hasFailed by remember(control) { mutableStateOf(false) }
     LaunchedEffect(state, appliance, hasLetGo, doing.on == true) {
         if (state != ControlState.Ready || hasLetGo || isHub) return@LaunchedEffect
         if (gadget.way != Way.INFRARED && gadget.way != Way.SOUND) notifications.askOnce()
         model.hub.hold(appliance, control)
+    }
+    // A connection that breaks off, or does not come about, is felt as long as somebody looks at the page.
+    LaunchedEffect(control) {
+        var before = control.state.value
+        control.state.collect { now ->
+            if (now is ControlState.Failed && before !is ControlState.Failed && !hasFailed) model.hub.haptics.play(Buzz.FAILED)
+            // It tries again every few seconds, and nobody has to feel each time.
+            if (now !is ControlState.Connecting) hasFailed = now is ControlState.Failed
+            before = now
+        }
     }
     if (problem != null) LaunchedEffect(problem) {
         delay(4000)
         control.problem.value = null
     }
     if (Key.VOLUME_UP in skills.keys && gadget.way != Way.SOUND) DisposableEffect(control) {
-        HardKeys.onVolume = { isUp, isDown -> if (isDown) control.hold(if (isUp) Key.VOLUME_UP else Key.VOLUME_DOWN) else control.release() }
+        HardKeys.onVolume = { isUp, isDown ->
+            if (isDown) model.hub.haptics.play(Buzz.KEY)
+            if (isDown) control.hold(if (isUp) Key.VOLUME_UP else Key.VOLUME_DOWN) else control.release()
+        }
         onDispose { HardKeys.onVolume = null }
     }
     val remote by produceState<SavedRemote?>(null, gadget) { value = if (gadget.way == Way.INFRARED) withContext(Dispatchers.IO) { model.hub.book.remote(gadget.key.removePrefix("ir:")) } else null }
@@ -187,6 +203,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                     Entry("Add or change buttons") { open(Tool.LEARN, "edit $id ${own.id}") }
                     Entry("Share as a file") { context.shareRemote(own.remote) }
                 }
+                if (model.hub.haptics.isThere) Entry(if (vibrates) "Turn vibration off" else "Turn vibration on") { model.hub.haptics.turn(!vibrates) }
                 if (isHeld) Entry("Disconnect", ::leave)
                 if (mine != null) Entry("Remove") { isRemoving = true }
             }

@@ -66,6 +66,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.core.control.AcMode
 import io.github.tamilselvanmsr.networktools.core.control.AcState
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Choice
 import io.github.tamilselvanmsr.networktools.core.control.Dial
 import io.github.tamilselvanmsr.networktools.core.control.Doing
@@ -101,9 +103,11 @@ import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.Touchpad
 import io.github.tamilselvanmsr.networktools.ui.components.Way4
 import io.github.tamilselvanmsr.networktools.ui.components.color
+import io.github.tamilselvanmsr.networktools.ui.components.felt
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
 import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.keyColors
+import io.github.tamilselvanmsr.networktools.ui.components.tick
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import kotlin.math.roundToInt
 
@@ -132,7 +136,7 @@ fun PadFor(pad: Pad) {
 
 @Composable
 private fun PadKey(pad: Pad, key: Key, modifier: Modifier = Modifier, size: Dp = 60.dp, caption: Boolean = false, icon: ImageVector? = key.icon, text: String = "", tint: Color? = key.color) {
-    RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, modifier, icon, text, tint, size = size, caption = caption)
+    RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, modifier, icon, text, tint, size = size, caption = caption, buzz = if (key == Key.POWER || key == Key.POWER_ON || key == Key.POWER_OFF) Buzz.STRONG else Buzz.KEY)
 }
 
 @Composable
@@ -314,11 +318,11 @@ private fun TypeField(pad: Pad, /** By the person, who then gets the keyboard at
         Modifier.fillMaxWidth().focusRequester(focus), label = { Text("Type on the device") }, singleLine = true, shape = MaterialTheme.shapes.medium,
         trailingIcon = {
             Row {
-                IconButton(onClick = {
+                IconButton(onClick = felt {
                     send("\b")
                     if (value.text.isNotEmpty()) value = value.text.dropLast(1).let { TextFieldValue(it, TextRange(it.length)) }
                 }) { @Suppress("DEPRECATION") Icon(Icons.Rounded.Backspace, contentDescription = "Delete", Modifier.size(20.dp)) }
-                IconButton(onClick = {
+                IconButton(onClick = felt {
                     send("\n")
                     value = TextFieldValue()
                 }) { Icon(Icons.AutoMirrored.Rounded.KeyboardReturn, contentDescription = "Enter", Modifier.size(20.dp)) }
@@ -341,7 +345,7 @@ private fun LinkField(pad: Pad) {
     }
     OutlinedTextField(
         link, { link = it }, Modifier.fillMaxWidth(), label = { Text("Open or play a link") }, placeholder = { Text("https://…", color = MaterialTheme.colorScheme.outline) }, singleLine = true, shape = MaterialTheme.shapes.medium,
-        trailingIcon = { IconButton(onClick = { open() }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open on the device", Modifier.size(20.dp)) } },
+        trailingIcon = { IconButton(onClick = felt { open() }) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Open on the device", Modifier.size(20.dp)) } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { open() }),
     )
 }
@@ -355,7 +359,7 @@ private fun AppGrid(pad: Pad, apps: List<Choice>) {
             for (app in row) {
                 val isOn = pad.doing.scene.isNotEmpty() && pad.doing.scene == app.id
                 Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (isOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button) { pad.control.run { it.choose(app) } }.padding(10.dp),
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (isOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button, onClick = felt { pad.control.run { it.choose(app) } }).padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.size(36.dp).background(Color(0xFF000000.toInt() or Paint.rgb((app.title.hashCode() and 0xFFFF) % 360f, 0.55f, 0.62f)), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
@@ -376,7 +380,7 @@ private fun ChoiceGroups(pad: Pad, groups: Map<String, List<Choice>>) {
         for ((group, choices) in groups) Column {
             if (group.isNotEmpty()) Text(group, style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (choice in choices) FilterChip(pad.doing.scene == choice.id || pad.doing.source.isNotEmpty() && pad.doing.source == choice.title, { pad.control.run { it.choose(choice) } }, { Text(choice.title) })
+                for (choice in choices) FilterChip(pad.doing.scene == choice.id || pad.doing.source.isNotEmpty() && pad.doing.source == choice.title, felt { pad.control.run { it.choose(choice) } }, { Text(choice.title) })
             }
         }
     }
@@ -390,7 +394,7 @@ private fun PowerDisc(pad: Pad, size: Dp = 132.dp, icon: ImageVector = Icons.Rou
     var isPressed by remember { mutableStateOf(false) }
     val (back, front) = keyColors(isPressed, null)
     Box(
-        Modifier.size(size).clip(CircleShape).background(if (tint != null && !isPressed) tint else back).semantics { contentDescription = if (on == true) "Turn off" else "Turn on" }.holdable("", true, { isPressed = it }, { toggle(pad) }, {}),
+        Modifier.size(size).clip(CircleShape).background(if (tint != null && !isPressed) tint else back).semantics { contentDescription = if (on == true) "Turn off" else "Turn on" }.holdable("", true, { isPressed = it }, Buzz.STRONG, { toggle(pad) }, {}),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = null, tint = if (tint != null && !isPressed) MaterialTheme.colorScheme.onPrimary else front, modifier = Modifier.size(size * 0.42f).rotate(spin)) }
 }
@@ -403,10 +407,14 @@ private val Doing.word: String get() = if (on == true) "On" else if (on == false
 @Composable
 private fun Parts(pad: Pad) {
     if (pad.skills.parts.isEmpty()) return
+    val view = LocalView.current
     Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         for (part in pad.skills.parts) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(part.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Switch(pad.doing.parts[part.id] == true, { on -> pad.control.run { it.switch(part.id, on) } })
+            Switch(pad.doing.parts[part.id] == true, { on ->
+                view.tick(Buzz.STRONG)
+                pad.control.run { it.switch(part.id, on) }
+            })
         }
     }
 }
@@ -453,7 +461,7 @@ private fun LightPad(pad: Pad) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         for (rgb in swatches) Box(
                             Modifier.size(34.dp).then(if (doing.color == rgb) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier).padding(4.dp).background(Color(0xFF000000.toInt() or rgb), CircleShape).clip(CircleShape)
-                                .clickable(onClickLabel = "Use this colour", role = Role.Button) { pad.control.run("color") { it.paint(rgb) } }.semantics { contentDescription = "Colour #%06X".format(rgb) },
+                                .clickable(onClickLabel = "Use this colour", role = Role.Button, onClick = felt { pad.control.run("color") { it.paint(rgb) } }).semantics { contentDescription = "Colour #%06X".format(rgb) },
                         )
                     }
                 }
@@ -612,7 +620,7 @@ private fun AirPad(pad: Pad) {
                         RemoteKey("Warmer", { send { it.copy(on = true, temperature = (it.temperature + 1).coerceIn(range)) } }, {}, icon = Icons.Rounded.Add, size = 48.dp)
                     }
                 }
-                RemoteKey(if (now.on) "Turn off" else "Turn on", { send { it.copy(on = !it.on) } }, {}, icon = Icons.Rounded.PowerSettingsNew, tint = if (now.on) Color(0xFFE5484D) else Color(0xFF2E9E50), size = 64.dp, caption = true)
+                RemoteKey(if (now.on) "Turn off" else "Turn on", { send { it.copy(on = !it.on) } }, {}, buzz = Buzz.STRONG, icon = Icons.Rounded.PowerSettingsNew, tint = if (now.on) Color(0xFFE5484D) else Color(0xFF2E9E50), size = 64.dp, caption = true)
             }
         }
         Panel {
@@ -634,7 +642,7 @@ private fun AirPad(pad: Pad) {
 private fun Tile(label: String, icon: ImageVector, isOn: Boolean, modifier: Modifier = Modifier, dots: Int = 0, onClick: () -> Unit) {
     val front = if (isOn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.RadioButton, onClick = onClick).padding(vertical = 10.dp).heightIn(min = 52.dp),
+        modifier.clip(RoundedCornerShape(16.dp)).background(if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.RadioButton, onClick = felt(action = onClick)).padding(vertical = 10.dp).heightIn(min = 52.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     ) {
         Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(22.dp))

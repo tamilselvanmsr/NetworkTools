@@ -14,6 +14,7 @@ import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.attempt
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacons
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Journal
 import io.github.tamilselvanmsr.networktools.core.control.Key
@@ -331,6 +332,7 @@ class Widgets(private val context: Context, private val services: Services) {
             tiles()
             hub.book.find(id)
         } ?: return
+        hub.haptics.play(if (quick == Quick.POWER) Buzz.STRONG else Buzz.KEY)
         hub.use(id)
         val control = hub.control(appliance.best)
         Journal.step(control.gadget.place, "Widget", "Somebody has touched “${quick.label}”")

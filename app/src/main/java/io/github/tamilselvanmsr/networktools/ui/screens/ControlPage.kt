@@ -4,6 +4,7 @@ import android.app.Application
 import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -98,6 +99,7 @@ import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
 import io.github.tamilselvanmsr.networktools.core.control.Beacons
+import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Finder
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
@@ -208,24 +210,48 @@ class ControlModel(application: Application) : ToolModel(application) {
     var outcome by mutableStateOf("")
         private set
 
+    /** Which device is about to connect or disconnect because a person wants it, and until when that counts. */
+    private var expected = "" to 0L
+
     init {
         viewModelScope.launch(Problems.handler) { hub.book.load() }
         viewModelScope.launch(Problems.handler) { hub.bluetooth.readBook() }
+        viewModelScope.launch(Problems.handler) { feelConnections() }
     }
 
     /** @param onAndroid leads to where Android does it, for what it keeps to its own pages */
     fun connect(address: String, onAndroid: () -> Unit) = ask(address, "It has not answered. It has to be on, near, and not busy with another phone or computer.", onAndroid) { hub.bluetooth.connect(address) }
     fun disconnect(address: String, onAndroid: () -> Unit) = ask(address, "Android has taken the order, but it is still connected.", onAndroid) { hub.bluetooth.disconnect(address) }
 
+    /** Lets people feel when it has happened, also where Android's own page has done it. */
+    private suspend fun feelConnections() {
+        var before = emptyMap<String, Boolean>()
+        hub.bluetooth.beacons.collect { beacons ->
+            val now = beacons.associate { it.address to it.isConnected }
+            val (address, until) = expected
+            val isOn = now[address] == true
+            if (address.isNotEmpty() && address in before && before[address] != isOn) {
+                expected = "" to 0L
+                if (SystemClock.elapsedRealtime() < until) hub.haptics.play(if (isOn) Buzz.CONNECTED else Buzz.DISCONNECTED)
+            }
+            before = now
+        }
+    }
+
     private fun ask(address: String, silence: String, onAndroid: () -> Unit, work: suspend () -> Outcome) {
         if (busyWith != null) return
+        expected = address to SystemClock.elapsedRealtime() + 60_000
         busyWith = address
         outcome = ""
         viewModelScope.launch(Problems.handler) {
             try {
                 when (work()) {
                     Outcome.DONE -> hub.bluetooth.beacons.value.firstOrNull { it.address == address && it.kind.isSound }?.let { hub.control(it.toSound()).run { line -> line.refresh() } }
-                    Outcome.SILENT -> outcome = silence
+                    Outcome.SILENT -> {
+                        outcome = silence
+                        expected = "" to 0L
+                        hub.haptics.play(Buzz.FAILED)
+                    }
                     Outcome.REFUSED -> onAndroid()
                 }
             } finally {
@@ -610,7 +636,7 @@ private fun Gadget.turnsOn(skills: Skills): Boolean = way != Way.SOUND && !(way 
 private fun QuickPower(control: Control, isOn: Boolean, isHeld: Boolean) {
     var isPressed by remember { mutableStateOf(false) }
     Box(
-        Modifier.size(42.dp).clip(CircleShape).background(if (isOn) MaterialTheme.colorScheme.primary else if (isPressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).semantics { contentDescription = if (isOn) "Turn off" else "Turn on or off" }.holdable("", true, { isPressed = it }, {
+        Modifier.size(42.dp).clip(CircleShape).background(if (isOn) MaterialTheme.colorScheme.primary else if (isPressed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).semantics { contentDescription = if (isOn) "Turn off" else "Turn on or off" }.holdable("", true, { isPressed = it }, Buzz.STRONG, {
             // The others are only called for this one command.
             if (!isHeld) control.begin(quiet = true)
             val skills = control.skills.value
