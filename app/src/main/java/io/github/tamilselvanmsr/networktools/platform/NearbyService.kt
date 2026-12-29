@@ -1,7 +1,6 @@
 package io.github.tamilselvanmsr.networktools.platform
 
 import android.app.AlarmManager
-import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,6 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
@@ -20,6 +23,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import io.github.tamilselvanmsr.networktools.R
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.attempt
@@ -43,7 +47,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,16 +77,10 @@ class NearbyService : Service() {
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            isLocked.value = intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_SCREEN_ON && keyguard.isKeyguardLocked
-            if (intent.action == Intent.ACTION_USER_PRESENT) return
             watch.stir()
             setAlarm()
         }
     }
-    private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
-
-    /** While the phone is locked, the devices have no notifications. Some phones would show them on the lock screen all the same. */
-    private val isLocked by lazy { MutableStateFlow(keyguard.isKeyguardLocked) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -94,10 +91,7 @@ class NearbyService : Service() {
         notifications.createNotificationChannel(NotificationChannel(FOUND, "New devices", NotificationManager.IMPORTANCE_HIGH).apply { description = "When somebody new turns up on the network or over Bluetooth" })
         val first = if (watch.isOn.value) null else hub.held.value.firstOrNull()?.let { liveNotification(live(it.appliance, it.control.state.value, it.control.doing.value, it.control.skills.value)) }
         if (!stand(first ?: searchNotification(watch.look.value, watch.pace.value))) return
-        ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_USER_PRESENT)
-        }, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             watch.isOn.collect { isOn ->
                 searching?.cancel()
@@ -114,7 +108,7 @@ class NearbyService : Service() {
         scope.launch { watch.look.map { it.isGoing }.distinctUntilChanged().collect { isGoing -> if (isGoing) awake.acquire(60_000) else if (awake.isHeld) awake.release() } }
         scope.launch {
             // That a look has begun is no news for the notification.
-            combine(watch.isOn, watch.pace, watch.look.map { it.copy(isGoing = false) }.distinctUntilChanged(), connected(), isLocked) { isOn, pace, look, all, isLocked -> Scene(isOn, pace, look, all, isLocked) }.distinctUntilChanged().conflate().collect { scene ->
+            combine(watch.isOn, watch.pace, watch.look.map { it.copy(isGoing = false) }.distinctUntilChanged(), connected()) { isOn, pace, look, all -> Scene(isOn, pace, look, all) }.distinctUntilChanged().conflate().collect { scene ->
                 if (!scene.isOn && scene.connected.isEmpty()) {
                     // If somebody has just asked for the service again, this does nothing.
                     stopSelf(lastStart)
@@ -130,7 +124,7 @@ class NearbyService : Service() {
     /** @return whether Android lets the service go on. After it has ended the app, it may not, and then the app starts the service again as it opens */
     private fun stand(notification: Notification): Boolean = runCatching { ServiceCompat.startForeground(this, NUMBER, notification, if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0) }.isSuccess || false.also { stopSelf() }
 
-    private data class Scene(val isOn: Boolean, val pace: Pace, val look: Look, val connected: List<Live>, val isLocked: Boolean)
+    private data class Scene(val isOn: Boolean, val pace: Pace, val look: Look, val connected: List<Live>)
 
     /** A connected device and how it is. */
     private data class Live(val id: String, val title: String, val kind: GadgetKind, val state: String, val actions: List<Pair<String, String>>)
@@ -170,7 +164,7 @@ class NearbyService : Service() {
         // One of them has to stand for the service itself. That is the search, or else the first device.
         val first = if (scene.isOn) searchNotification(scene.look, scene.pace) else lives.first().second
         if (!stand(first)) return
-        val others = if (scene.isLocked) emptyList() else if (scene.isOn) lives else lives.drop(1)
+        val others = if (scene.isOn) lives else lives.drop(1)
         for ((live, notification) in others) notifications.notify(live.id, NUMBER, notification)
         val now = others.mapTo(HashSet()) { it.first.id }
         for (gone in shown - now) notifications.cancel(gone, NUMBER)
@@ -188,15 +182,35 @@ class NearbyService : Service() {
         val counts = listOf(look.networkCount, look.bluetoothCount).filter { it.isNotEmpty() }.joinToString(" · ")
         val time = if (look.at == 0L) "The first look is on its way" else "Last look at ${clock(look.at)}"
         return NotificationCompat.Builder(this, SEARCH).setSmallIcon(R.drawable.ic_monitor).setContentTitle(if (pace == Pace.AUTO) "Looking for new devices" else "Looking for new devices every ${pace.label}").setContentText(listOf(counts, time).filter { it.isNotEmpty() }.joinToString(" · "))
-            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(listOf(look.networkCount, look.networkNames).filter { it.isNotEmpty() }.joinToString(": "), listOf(look.bluetoothCount, look.bluetoothNames).filter { it.isNotEmpty() }.joinToString(": "), time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE).setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(listOf(listOf(look.networkCount, look.networkNames).filter { it.isNotEmpty() }.joinToString(": "), listOf(look.bluetoothCount, look.bluetoothNames).filter { it.isNotEmpty() }.joinToString(": "), time, look.note).filter { it.isNotEmpty() }.joinToString("\n"))).setContentIntent(page(HomeTab.CONTROL.name, "")).setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).addAction(0, "Look now", order(LOOK)).addAction(0, "Stop", order(STOP)).build()
+    }
+
+    private val portraits = HashMap<GadgetKind, Bitmap>()
+
+    /** The picture of a kind of device on a disc. Some phones show the app's own icon in place of the small one. */
+    private fun portrait(kind: GadgetKind): Bitmap = synchronized(portraits) {
+        portraits.getOrPut(kind) {
+            val size = (48 * resources.displayMetrics.density).toInt()
+            val bitmap = createBitmap(size, size)
+            val canvas = Canvas(bitmap)
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DISC })
+            ContextCompat.getDrawable(this, kind.picture)?.mutate()?.run {
+                setTint(Color.WHITE)
+                setBounds(size / 4, size / 4, size * 3 / 4, size * 3 / 4)
+                draw(canvas)
+            }
+            bitmap
+        }
     }
 
     private fun liveNotification(live: Live): Notification {
         val builder = NotificationCompat.Builder(this, CONNECTED).setSmallIcon(live.kind.picture).setContentTitle(live.title).setContentText(live.state).setStyle(NotificationCompat.BigTextStyle().bigText(live.state)).setContentIntent(page(Tool.GADGET.name, live.id))
             .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).setCategory(NotificationCompat.CATEGORY_STATUS).setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            // It belongs into the drawer, with its icon in the status bar: not on the lock screen, and not into the island around the camera.
-            .setVisibility(NotificationCompat.VISIBILITY_SECRET).setRequestPromotedOngoing(false)
+            // No live update, which would take up the island around the camera all the time.
+            .setRequestPromotedOngoing(false)
+            // Android folds the notifications of an app into one, and then nobody sees which devices they are. Each in a group of its own stays apart.
+            .setGroup("device ${live.id}").setLargeIcon(portrait(live.kind))
         for ((label, key) in live.actions) builder.addAction(0, label, order(PRESS, live.id, key))
         return builder.addAction(0, "Disconnect", order(LET_GO, live.id)).build()
     }
@@ -307,6 +321,9 @@ class NearbyService : Service() {
         private const val CONNECTED = "connected"
         private const val FOUND = "found"
         private const val NUMBER = 60
+
+        /** The blue of the app. */
+        private const val DISC = 0xFF1F6FD6.toInt()
         private const val FOUND_NUMBER = 61
         private const val GREETING = 62
         private const val MOST = 4

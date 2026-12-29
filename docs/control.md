@@ -21,8 +21,8 @@ to every 5 minutes. You can also choose a fixed time from 10 seconds to 10 minut
 all that the radios can do.
 
 A device stays connected after you leave its page, and has a notification of its own, with its battery level, buttons for the volume or the power, and
-*Disconnect*. Tap it to get to the device's page. These notifications are in the drawer, with their icons in the status bar. They stay off
-the lock screen and out of the island around the camera.
+*Disconnect*. Tap it to get to the device's page. Each device keeps its own icon there. None of
+them takes up the island around the camera.
 
 The phone **vibrates** with what you do: a click for each button, a stronger one for on and off, and a notch now and then while you drag a
 slider or turn a dial. A device that connects is felt as a short and a long buzz, one that disconnects as a single shorter one, and a failure
