@@ -1,8 +1,11 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
+import android.Manifest
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,16 +55,21 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -80,6 +89,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.core.control.AcMode
 import io.github.tamilselvanmsr.networktools.core.control.AcState
+import io.github.tamilselvanmsr.networktools.core.control.AndroidTvLine
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Choice
 import io.github.tamilselvanmsr.networktools.core.control.Dial
@@ -89,7 +99,9 @@ import io.github.tamilselvanmsr.networktools.core.control.IrLine
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.Paint
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.platform.Control
+import io.github.tamilselvanmsr.networktools.platform.Microphone
 import io.github.tamilselvanmsr.networktools.ui.components.ArcDial
 import io.github.tamilselvanmsr.networktools.ui.components.BroadSlider
 import io.github.tamilselvanmsr.networktools.ui.components.ColorWheel
@@ -104,12 +116,18 @@ import io.github.tamilselvanmsr.networktools.ui.components.Touchpad
 import io.github.tamilselvanmsr.networktools.ui.components.Way4
 import io.github.tamilselvanmsr.networktools.ui.components.color
 import io.github.tamilselvanmsr.networktools.ui.components.felt
+import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
 import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.keyColors
+import io.github.tamilselvanmsr.networktools.ui.components.rememberPermissions
 import io.github.tamilselvanmsr.networktools.ui.components.tick
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
+import java.io.IOException
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** What a page of buttons works with. */
 class Pad(val control: Control, val kind: GadgetKind, val skills: Skills, val doing: Doing, val isReady: Boolean) {
@@ -142,7 +160,7 @@ private fun PadKey(pad: Pad, key: Key, modifier: Modifier = Modifier, size: Dp =
 @Composable
 private fun KeyRow(pad: Pad, keys: List<Key>, size: Dp = 56.dp, caption: Boolean = true) {
     if (keys.isEmpty()) return
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { for (key in keys) PadKey(pad, key, Modifier.widthIn(min = 64.dp), size, caption) }
+    Row(Modifier.fillMaxWidth()) { for (key in keys) PadKey(pad, key, Modifier.weight(1f), size, caption) }
 }
 
 /** Buttons that have no place of their own, by their names. */
@@ -196,15 +214,38 @@ private fun ScreenPad(pad: Pad) {
     var chosen by rememberSaveable { mutableStateOf<Face?>(null) }
     val face = chosen?.takeIf { it in faces } ?: faces.firstOrNull() ?: Face.REMOTE
     var isTyping by rememberSaveable { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val talk = remember(pad.control) { Talk(pad.control) }
+    DisposableEffect(talk) { onDispose { talk.stop() } }
+    val ear = rememberPermissions(listOf(Manifest.permission.RECORD_AUDIO))
+    // Whoever has just allowed the microphone wants to speak, and not to touch the button again.
+    var wantsToTalk by remember { mutableStateOf(false) }
+    LaunchedEffect(ear.granted, wantsToTalk) {
+        if (!ear.granted || !wantsToTalk) return@LaunchedEffect
+        wantsToTalk = false
+        scope.launch { talk.begin() }
+    }
+    // Boxes with Android TV have no inputs to choose from, so the button for that comes later there.
+    val isAndroidTv = pad.control.gadget.way == Way.ANDROID_TV
+    val order = if (isAndroidTv) pad.of(Key.ASSISTANT, Key.SETTINGS, Key.SOURCE) else pad.of(Key.SOURCE, Key.ASSISTANT, Key.SEARCH, Key.SETTINGS)
+    val room = if (pad.skills.text) 2 else 3
+    val first = order.take(room)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (faces.size > 1) Segments(faces, face, { chosen = it }) { it.title }
         Panel(padding = PaddingValues(horizontal = 14.dp, vertical = 18.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 val power = if (Key.POWER in pad) listOf(Key.POWER) else pad.of(Key.POWER_ON, Key.POWER_OFF)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    for (key in power + pad.of(Key.SOURCE, Key.ASSISTANT, Key.SEARCH, Key.SETTINGS).take(if (pad.skills.text) 2 else 3)) PadKey(pad, key, Modifier.widthIn(min = 64.dp), 56.dp, caption = true)
-                    if (pad.skills.text) RemoteKey("Keyboard", { isTyping = !isTyping }, {}, Modifier.widthIn(min = 64.dp), Icons.Rounded.Keyboard, tint = if (isTyping) MaterialTheme.colorScheme.primary else null, size = 56.dp, caption = true)
+                Row(Modifier.fillMaxWidth()) {
+                    for (key in power + first) if (key == Key.ASSISTANT && pad.skills.voice) RemoteKey("Speak", {
+                        if (talk.level != null) talk.stop() else if (ear.granted) scope.launch { talk.begin() } else {
+                            wantsToTalk = true
+                            ear.request()
+                        }
+                    }, {}, Modifier.weight(1f), key.icon, tint = if (talk.level != null) MaterialTheme.colorScheme.primary else null, size = 56.dp, caption = true)
+                    else PadKey(pad, key, Modifier.weight(1f), 56.dp, caption = true)
+                    if (pad.skills.text) RemoteKey("Keyboard", { isTyping = !isTyping }, {}, Modifier.weight(1f), Icons.Rounded.Keyboard, tint = if (isTyping) MaterialTheme.colorScheme.primary else null, size = 56.dp, caption = true)
                 }
+                TalkPanel(talk)
                 if (pad.skills.text && (isTyping || pad.doing.wantsText)) TypeField(pad, isWanted = isTyping)
                 when (face) {
                     Face.SOUND -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -215,6 +256,7 @@ private fun ScreenPad(pad: Pad) {
                         val ways = mapOf(Way4.UP to Key.UP, Way4.RIGHT to Key.RIGHT, Way4.DOWN to Key.DOWN, Way4.LEFT to Key.LEFT)
                         DirectionRing({ pad.control.hold(it?.let(ways::getValue) ?: Key.OK) }, pad.control::release, Modifier.widthIn(max = 260.dp))
                         KeyRow(pad, pad.of(Key.BACK, Key.HOME, Key.MENU).let { keys -> if (keys.size == 3) keys else (keys + pad.of(Key.EXIT, Key.INFO)).take(3) })
+                        if (isAndroidTv) Text("Menu only does something inside some apps. On the TV's home screen, hold OK instead.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
                     Face.TOUCH -> Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
                         Touchpad({ x, y -> move(pad, x, y) }, { pad.control.run { it.click() } }, { y -> pad.control.run("scroll") { it.scroll(y) } }, Modifier.fillMaxWidth().height(300.dp)) {
@@ -242,7 +284,7 @@ private fun ScreenPad(pad: Pad) {
             }
             val shown = screenKeys + pad.of(Key.POWER_ON, Key.POWER_OFF)
             // The row at the top has room for a few of them only.
-            val hidden = pad.of(Key.SOURCE, Key.ASSISTANT, Key.SEARCH, Key.SETTINGS).drop(if (pad.skills.text) 2 else 3) + (if (pad.of(Key.BACK, Key.HOME, Key.MENU).size == 3) pad.of(Key.EXIT, Key.INFO) else emptyList())
+            val hidden = order.drop(room) + (if (pad.of(Key.BACK, Key.HOME, Key.MENU).size == 3) pad.of(Key.EXIT, Key.INFO) else emptyList())
             MoreKeys(pad, shown - hidden.toSet())
         }
         NowPlaying(pad)
@@ -281,13 +323,94 @@ private fun Rockers(pad: Pad) {
     }
 }
 
+/** The buttons of a player on one bar: the one that everybody wants in the middle, and as much room for a thumb on each of the others. */
 @Composable
 private fun MediaKeys(pad: Pad) {
     val play = if (Key.PLAY_PAUSE in pad) listOf(Key.PLAY_PAUSE) else pad.of(Key.PLAY, Key.PAUSE)
-    val keys = pad.of(Key.PREVIOUS, Key.REWIND) + play + pad.of(Key.FORWARD, Key.NEXT, Key.STOP)
-    if (keys.isEmpty()) return
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        for (key in keys) PadKey(pad, key, size = if (key == Key.PLAY_PAUSE) 58.dp else 46.dp, icon = if (key == Key.PLAY_PAUSE && pad.doing.playing == true) Icons.Rounded.Pause else key.icon)
+    val before = pad.of(Key.PREVIOUS, Key.REWIND)
+    val after = pad.of(Key.FORWARD, Key.NEXT)
+    val hasStop = Key.STOP in pad
+    if (before.isEmpty() && play.isEmpty() && after.isEmpty() && !hasStop) return
+    // Google Cast only controls what was sent to it, so without that there is nothing to press.
+    val isIdle = pad.control.gadget.way == Way.CAST && pad.doing.playing == null
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            Modifier.fillMaxWidth().widthIn(max = 420.dp).clip(RoundedCornerShape(36.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (key in before) PlayerKey(pad, key, Modifier.weight(1f), !isIdle)
+            for (key in play) PlayerKey(pad, key, Modifier.weight(1.15f), !isIdle, isMain = true)
+            for (key in after) PlayerKey(pad, key, Modifier.weight(1f), !isIdle)
+            // Without the others around it, the button to stop finds its place here.
+            if (hasStop && play.isEmpty()) PlayerKey(pad, Key.STOP, Modifier.weight(1f), !isIdle)
+        }
+        if (isIdle) Text("Nothing is being cast right now. These buttons only control what was started with Cast.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        else if (hasStop && play.isNotEmpty()) RemoteKey(Key.STOP.label, { pad.control.hold(Key.STOP) }, pad.control::release, Modifier.width(120.dp), text = Key.STOP.label, size = 40.dp, shape = RoundedCornerShape(20.dp))
+    }
+}
+
+/** One button of the bar. The whole field answers, and lights up at once. */
+@Composable
+private fun PlayerKey(pad: Pad, key: Key, modifier: Modifier, isEnabled: Boolean, isMain: Boolean = false) {
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (isPressed) 0.9f else 1f, label = "player key")
+    val colors = MaterialTheme.colorScheme
+    val back by animateColorAsState(if (isMain) (if (isPressed) colors.primaryContainer else colors.primary) else if (isPressed) colors.primaryContainer else Color.Transparent, label = "player back")
+    val front = if (isPressed) colors.onPrimaryContainer else if (isMain) colors.onPrimary else colors.onSurface
+    val label = if (key == Key.PLAY_PAUSE && pad.doing.playing != null) (if (pad.doing.playing == true) "Pause" else "Play") else key.label
+    val icon = if (key == Key.PLAY_PAUSE && pad.doing.playing == true) Icons.Rounded.Pause else key.icon
+    Box(modifier.height(60.dp).alpha(if (isEnabled) 1f else 0.38f).holdable(label, isEnabled, { isPressed = it }, onDown = { pad.control.hold(key) }, onUp = pad.control::release), contentAlignment = Alignment.Center) {
+        Box(Modifier.scale(scale).then(if (isMain) Modifier.size(60.dp) else Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(52.dp)).clip(RoundedCornerShape(30.dp)).background(back), contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(if (isMain) 34.dp else 28.dp)) else Text(key.label, style = MaterialTheme.typography.labelLarge, color = front)
+        }
+    }
+}
+
+/** Speaking to a TV through the phone. @param control the work with the TV */
+@Stable
+private class Talk(private val control: Control) {
+    /** How loud it is right now, or null while nobody listens. */
+    var level by mutableStateOf<Float?>(null)
+        private set
+    var trouble by mutableStateOf("")
+        private set
+
+    @Volatile
+    private var isWanted = false
+
+    fun stop() {
+        isWanted = false
+    }
+
+    suspend fun begin() = withContext(Dispatchers.IO) {
+        val line = control.line as? AndroidTvLine ?: return@withContext
+        isWanted = true
+        trouble = ""
+        level = 0f
+        try {
+            Microphone({ isWanted }) { level = it }.use { microphone -> line.talk(microphone::next) }
+        } catch (error: IOException) {
+            trouble = error.friendly()
+        } finally {
+            isWanted = false
+            level = null
+        }
+    }
+}
+
+/** What the phone hears, while it listens for the TV. */
+@Composable
+private fun TalkPanel(talk: Talk) {
+    val level = talk.level
+    if (level == null) {
+        if (talk.trouble.isNotEmpty()) Text(talk.trouble, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        return
+    }
+    val shown by animateFloatAsState((level * 6).coerceIn(0.06f, 1f), label = "level")
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable(onClickLabel = "Finish") { talk.stop() }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Speak now", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Meter(shown, MaterialTheme.colorScheme.primary)
+        Text("It ends by itself when you stop, or when you touch it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 

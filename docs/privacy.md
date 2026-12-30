@@ -37,6 +37,7 @@ whole and compared there. A capture leaves the app only when you share or save i
 | Location | Android counts nearby Wi-Fi networks and cell towers as location. Only those two tools, *Connection info* and the saved networks (for the name of your Wi-Fi) ask for it. Up to Android 11, looking for Bluetooth devices needs it, too. |
 | Bluetooth, nearby devices | Optional. Finds and controls devices over Bluetooth, and makes the phone a keyboard. |
 | Infrared | Not asked for. Sends the codes of remote controls. |
+| Microphone | Optional. Asked for when you first touch *Speak* on the remote of an Android TV. The phone only listens until you stop, and what you say goes straight to your TV. The app keeps none of it. The TV passes it on to its own assistant. |
 | Phone | Optional. Shows both SIMs and the type of mobile network. |
 | VPN connection | Android asks when you first start the packet capture, the firewall or the malware detection. |
 | Usage access | Optional. *App data usage* needs it. You give it in Android's settings. |

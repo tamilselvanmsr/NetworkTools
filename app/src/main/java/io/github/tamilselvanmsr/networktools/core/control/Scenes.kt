@@ -161,7 +161,7 @@ class WishLine(gadget: Gadget, private val known: Skills, before: Wish, private 
 
     init {
         // Text and a pointer only make sense while somebody watches the screen.
-        can(known.copy(text = false, pointer = false))
+        can(known.copy(text = false, pointer = false, voice = false))
         now { before.over(current) }
     }
 

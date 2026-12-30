@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,11 +56,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -211,6 +215,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     }) {
         item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
         if (appliance.ways.size > 1) item(key = "ways") { Choices(appliance.ways, gadget, { way = it.key }) { it.way.label } }
+        ask?.let { question -> item(key = "ask") { AskPanel(question) } }
         if (hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
         if (problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
         (state as? ControlState.Failed)?.let { failed ->
@@ -220,7 +225,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
             }
         }
         if (skills != Skills()) item(key = "pad") { PadFor(Pad(control, appliance.kind, skills, doing, state == ControlState.Ready)) }
-        else if (state == ControlState.Connecting && hint.isEmpty() && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
+        else if (state == ControlState.Connecting && hint.isEmpty() && ask == null && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
         if (gadget.way == Way.SOUND) item(key = "sound") { SoundPanel(gadget.address, model, open) }
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
@@ -235,7 +240,6 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         item(key = "journal") { JournalPanel(open, appliance.ways.mapTo(HashSet()) { it.place }) }
         if (gadget.way == Way.INFRARED) item(key = "blind") { Text("Infrared goes one way only: the device never answers, so the app cannot know whether it has listened. ${if (sender == null) "Point the phone's upper edge at it." else "Nothing may stand between it and $sender."}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
-    ask?.let { question -> AskDialog(question) }
     if (isRenaming) RenameDialog(appliance.name.ifEmpty { appliance.title }, { isRenaming = false }) { name -> model.change { if (mine == null) model.hub.book.save(appliance.copy(name = name)) else model.hub.book.update(id) { it.copy(name = name) } } }
     if (isRemoving) AlertDialog(
         onDismissRequest = { isRemoving = false }, title = { Text("Remove ${appliance.title}?") }, text = { Text("The app forgets this device and what was agreed with it. Nothing changes on the device itself.") },
@@ -303,45 +307,67 @@ private fun Hint(text: String) {
     }
 }
 
-/** For the code that a TV shows, or for the login of the maker's app. */
+/**
+ * For the code that a TV shows, or for the login of the maker's app. It is a part of the page and no window of its own, so the keyboard never covers it.
+ */
 @Composable
-private fun AskDialog(ask: Ask) {
-    var first by remember(ask) { mutableStateOf("") }
-    var second by remember(ask) { mutableStateOf("") }
+private fun AskPanel(ask: Ask) {
+    // The writing mark always stays behind the last digit, wherever somebody touches the boxes.
+    var typed by remember(ask) { mutableStateOf(TextFieldValue()) }
+    var name by remember(ask) { mutableStateOf("") }
+    var password by remember(ask) { mutableStateOf("") }
     val focus = remember(ask) { FocusRequester() }
-    val isFull = if (ask.length > 0) first.length == ask.length else first.isNotBlank() && second.isNotEmpty()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val isCode = ask.length > 0
+    val isFull = if (isCode) typed.text.length == ask.length else name.isNotBlank() && password.isNotEmpty()
     fun done() {
-        if (isFull) ask.answer(if (ask.length > 0) listOf(first) else listOf(first.trim(), second))
+        if (!isFull) return
+        keyboard?.hide()
+        ask.answer(if (isCode) listOf(typed.text) else listOf(name.trim(), password))
     }
-    LaunchedEffect(ask) { runCatching { focus.requestFocus() } }
-    AlertDialog(
-        onDismissRequest = { ask.answer(null) },
-        title = { Text(ask.title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(ask.text, style = MaterialTheme.typography.bodyMedium)
-                if (ask.length > 0) BasicTextField(
-                    first, { typed -> first = typed.uppercase().filter { if (ask.isHex) it in "0123456789ABCDEF" else it.isDigit() }.take(ask.length) }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, textStyle = TextStyle(color = androidx.compose.ui.graphics.Color.Transparent),
-                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = if (ask.isHex) KeyboardType.Password else KeyboardType.Number, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { done() }),
-                    decorationBox = { field ->
-                        Box {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (index in 0..<ask.length) Box(Modifier.weight(1f).heightIn(min = 52.dp).background(if (index == first.length) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                    Text(first.getOrNull(index)?.toString().orEmpty(), style = MaterialTheme.typography.headlineSmall)
-                                }
+    LaunchedEffect(ask) {
+        // The page first has to be there before the keyboard comes.
+        delay(150)
+        if (isCode) runCatching { focus.requestFocus() }.onSuccess { keyboard?.show() }
+    }
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(ask.title, style = MaterialTheme.typography.titleMedium)
+            Text(ask.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (isCode) BasicTextField(
+                typed, { next ->
+                    val text = next.text.uppercase().filter { if (ask.isHex) it in "0123456789ABCDEF" else it.isDigit() }.take(ask.length)
+                    val isNew = text != typed.text
+                    typed = TextFieldValue(text, TextRange(text.length))
+                    // Nobody has to look for a button after the last one.
+                    if (isNew && text.length == ask.length) done()
+                }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, textStyle = TextStyle(color = androidx.compose.ui.graphics.Color.Transparent), cursorBrush = SolidColor(androidx.compose.ui.graphics.Color.Transparent),
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = if (ask.isHex) KeyboardType.Password else KeyboardType.Number, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { done() }),
+                decorationBox = { field ->
+                    Box {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (index in 0..<ask.length) {
+                                val isNext = index == typed.text.length
+                                Box(
+                                    Modifier.weight(1f).height(56.dp).clip(RoundedCornerShape(12.dp)).background(if (isNext) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
+                                        .then(if (isNext) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else Modifier),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text(typed.text.getOrNull(index)?.toString().orEmpty(), style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false) }
                             }
-                            Box(Modifier.matchParentSize()) { field() }
                         }
-                    },
-                ) else {
-                    PlainField(first, { first = it }, "Email address or name")
-                    SecretField(second, { second = it }, "Password", onGo = { done() })
-                }
+                        Box(Modifier.matchParentSize()) { field() }
+                    }
+                },
+            ) else {
+                PlainField(name, { name = it }, "Email address or name")
+                SecretField(password, { password = it }, "Password", onGo = { done() })
             }
-        },
-        confirmButton = { Button(onClick = { done() }, enabled = isFull) { Text("Connect") } },
-        dismissButton = { TextButton(onClick = { ask.answer(null) }) { Text("Cancel") } },
-    )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { ask.answer(null) }, Modifier.weight(1f).height(48.dp), shape = MaterialTheme.shapes.medium) { Text("Cancel") }
+                Button(onClick = { done() }, Modifier.weight(1f).height(48.dp), enabled = isFull, shape = MaterialTheme.shapes.medium) { Text("Connect") }
+            }
+        }
+    }
 }
 
 @Composable
