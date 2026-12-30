@@ -167,7 +167,7 @@ fun RemoteKey(
             if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(size * 0.42f))
             else Text(text.ifEmpty { label }, Modifier.padding(horizontal = 6.dp), style = if (text.length in 1..2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (caption) Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (caption) Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

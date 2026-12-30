@@ -344,7 +344,7 @@ private fun MediaKeys(pad: Pad) {
             // Without the others around it, the button to stop finds its place here.
             if (hasStop && play.isEmpty()) PlayerKey(pad, Key.STOP, Modifier.weight(1f), !isIdle)
         }
-        if (isIdle) Text("Nothing that this phone could control is playing. Start something with Cast, or use the TV's own remote page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        if (isIdle) Text("Nothing is being cast right now. These buttons only control what was started with Cast.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         else if (hasStop && play.isNotEmpty()) RemoteKey(Key.STOP.label, { pad.control.hold(Key.STOP) }, pad.control::release, Modifier.width(120.dp), text = Key.STOP.label, size = 40.dp, shape = RoundedCornerShape(20.dp))
     }
 }
@@ -357,7 +357,7 @@ private fun PlayerKey(pad: Pad, key: Key, modifier: Modifier, isEnabled: Boolean
     val colors = MaterialTheme.colorScheme
     val back by animateColorAsState(if (isMain) (if (isPressed) colors.primaryContainer else colors.primary) else if (isPressed) colors.primaryContainer else Color.Transparent, label = "player back")
     val front = if (isPressed) colors.onPrimaryContainer else if (isMain) colors.onPrimary else colors.onSurface
-    val label = if (key == Key.PLAY_PAUSE && pad.doing.playing != null) (if (pad.doing.playing) "Pause" else "Play") else key.label
+    val label = if (key == Key.PLAY_PAUSE && pad.doing.playing != null) (if (pad.doing.playing == true) "Pause" else "Play") else key.label
     val icon = if (key == Key.PLAY_PAUSE && pad.doing.playing == true) Icons.Rounded.Pause else key.icon
     Box(modifier.height(60.dp).alpha(if (isEnabled) 1f else 0.38f).holdable(label, isEnabled, { isPressed = it }, onDown = { pad.control.hold(key) }, onUp = pad.control::release), contentAlignment = Alignment.Center) {
         Box(Modifier.scale(scale).then(if (isMain) Modifier.size(60.dp) else Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(52.dp)).clip(RoundedCornerShape(30.dp)).background(back), contentAlignment = Alignment.Center) {
