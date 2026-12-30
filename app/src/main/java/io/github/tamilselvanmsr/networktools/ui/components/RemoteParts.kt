@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Paint
 import io.github.tamilselvanmsr.networktools.platform.NetworkToolsApp
@@ -168,7 +169,7 @@ fun RemoteKey(
             if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(size * 0.42f))
             else Text(text.ifEmpty { label }, Modifier.padding(horizontal = 6.dp), style = if (text.length in 1..2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (caption) Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (caption) Text(label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -256,19 +257,21 @@ private const val INNER = 0.42f
 
 /** Two buttons on one long key, for more and less of something. */
 @Composable
-fun Rocker(label: String, more: ImageVector, less: ImageVector, moreLabel: String, lessLabel: String, onDown: (isMore: Boolean) -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, value: String = "", enabled: Boolean = true) {
-    Column(modifier.width(76.dp).clip(RoundedCornerShape(38.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).alpha(if (enabled) 1f else 0.38f), horizontalAlignment = Alignment.CenterHorizontally) {
+fun Rocker(label: String, more: ImageVector, less: ImageVector, moreLabel: String, lessLabel: String, onDown: (isMore: Boolean) -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, value: String = "", enabled: Boolean = true, /** The height comes from the [modifier], if it is to differ. */ width: Dp = 76.dp) {
+    val isUsual = width == 76.dp
+    Column(modifier.width(width).clip(RoundedCornerShape(width / 2)).background(MaterialTheme.colorScheme.surfaceContainerHigh).alpha(if (enabled) 1f else 0.38f), horizontalAlignment = Alignment.CenterHorizontally) {
         @Composable
-        fun Half(isMore: Boolean) {
+        fun Half(isMore: Boolean, share: Modifier) {
             var isPressed by remember { mutableStateOf(false) }
             val (back, front) = keyColors(isPressed)
-            Box(Modifier.fillMaxWidth().height(62.dp).background(if (isPressed) back else Color.Transparent).holdable(if (isMore) moreLabel else lessLabel, enabled, { isPressed = it }, onDown = { onDown(isMore) }, onUp = onUp), contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxWidth().then(share).background(if (isPressed) back else Color.Transparent).holdable(if (isMore) moreLabel else lessLabel, enabled, { isPressed = it }, onDown = { onDown(isMore) }, onUp = onUp), contentAlignment = Alignment.Center) {
                 Icon(if (isMore) more else less, contentDescription = null, tint = front, modifier = Modifier.size(26.dp))
             }
         }
-        Half(true)
-        Text(value.ifEmpty { label }, style = if (value.isEmpty()) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        Half(false)
+        val share = if (isUsual) Modifier.height(62.dp) else Modifier.weight(1f)
+        Half(true, share)
+        Text(value.ifEmpty { label }, style = if (value.isEmpty() || value.length > 3) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Half(false, share)
     }
 }
 

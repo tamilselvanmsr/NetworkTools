@@ -1,6 +1,5 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
-import android.Manifest
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -37,7 +36,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.BrightnessMedium
-import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MusicNote
@@ -56,13 +54,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,32 +102,31 @@ import io.github.tamilselvanmsr.networktools.platform.Microphone
 import io.github.tamilselvanmsr.networktools.ui.components.ArcDial
 import io.github.tamilselvanmsr.networktools.ui.components.BroadSlider
 import io.github.tamilselvanmsr.networktools.ui.components.ColorWheel
-import io.github.tamilselvanmsr.networktools.ui.components.DirectionRing
 import io.github.tamilselvanmsr.networktools.ui.components.FanIcon
 import io.github.tamilselvanmsr.networktools.ui.components.Meter
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RemoteKey
 import io.github.tamilselvanmsr.networktools.ui.components.Rocker
 import io.github.tamilselvanmsr.networktools.ui.components.Segments
-import io.github.tamilselvanmsr.networktools.ui.components.Touchpad
-import io.github.tamilselvanmsr.networktools.ui.components.Way4
 import io.github.tamilselvanmsr.networktools.ui.components.color
 import io.github.tamilselvanmsr.networktools.ui.components.felt
 import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
 import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.keyColors
-import io.github.tamilselvanmsr.networktools.ui.components.rememberPermissions
 import io.github.tamilselvanmsr.networktools.ui.components.tick
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** What a page of buttons works with. */
-class Pad(val control: Control, val kind: GadgetKind, val skills: Skills, val doing: Doing, val isReady: Boolean) {
+/**
+ * What a page of buttons works with.
+ *
+ * @param net the same device over the network, for what infrared cannot do: speech, apps and writing. Null when there is no such way
+ */
+class Pad(val control: Control, val kind: GadgetKind, val skills: Skills, val doing: Doing, val isReady: Boolean, val net: Pad? = null) {
     operator fun contains(key: Key) = key in skills.keys
 
     /** Keys that a part of the page has taken. The others are listed at its end. */
@@ -146,7 +141,10 @@ fun PadFor(pad: Pad) {
     when {
         skills.climate != null -> AirPad(pad)
         pad.kind == GadgetKind.FAN || skills.speeds > 0 -> FanPad(pad)
-        Key.UP in skills.keys && Key.OK in skills.keys || skills.pointer -> ScreenPad(pad)
+        pad.hasScreen -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            TvPad(pad)
+            TvExtras(pad)
+        }
         skills.brightness || skills.color || pad.kind == GadgetKind.LIGHT -> LightPad(pad)
         skills.volume || skills.position && Key.PLAY_PAUSE in skills.keys || pad.kind.isSound || Key.PLAY_PAUSE in skills.keys -> SoundPad(pad)
         skills.keys.isNotEmpty() || skills.parts.isNotEmpty() || skills.choices.isNotEmpty() || skills.position -> SwitchPad(pad)
@@ -154,7 +152,7 @@ fun PadFor(pad: Pad) {
 }
 
 @Composable
-private fun PadKey(pad: Pad, key: Key, modifier: Modifier = Modifier, size: Dp = 60.dp, caption: Boolean = false, icon: ImageVector? = key.icon, text: String = "", tint: Color? = key.color) {
+internal fun PadKey(pad: Pad, key: Key, modifier: Modifier = Modifier, size: Dp = 60.dp, caption: Boolean = false, icon: ImageVector? = key.icon, text: String = "", tint: Color? = key.color) {
     RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, modifier, icon, text, tint, size = size, caption = caption, buzz = if (key == Key.POWER || key == Key.POWER_ON || key == Key.POWER_OFF) Buzz.STRONG else Buzz.KEY)
 }
 
@@ -167,7 +165,7 @@ private fun KeyRow(pad: Pad, keys: List<Key>, size: Dp = 56.dp, caption: Boolean
 /** Buttons that have no place of their own, by their names. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MoreKeys(pad: Pad, shown: Set<Key>) {
+internal fun MoreKeys(pad: Pad, shown: Set<Key>) {
     // What a collection calls "On" and "Off" goes by one button here.
     val rest = pad.skills.keys.filter { it !in shown }
     val named = pad.skills.choices.filter { it.group == IrLine.BUTTONS }
@@ -196,118 +194,6 @@ private fun colorNamed(name: String): Color? = when (name.lowercase().filter { i
     else -> null
 }
 
-private enum class Face(val title: String) { SOUND("Sound"), REMOTE("Remote"), TOUCH("Touchpad"), NUMBERS("Numbers"), APPS("Apps"), INPUTS("Inputs") }
-
-/** For everything with a screen: a TV, a box, a projector, or a computer that takes the phone for a keyboard. */
-@Composable
-private fun ScreenPad(pad: Pad) {
-    val apps = pad.choices("Apps").values.flatten()
-    val others = pad.skills.choices.filter { it.group != "Apps" && it.group != IrLine.BUTTONS }
-    val faces = buildList {
-        // A receiver has menus as well, but people turn it up and down far more often.
-        if (pad.kind.isSound && pad.skills.volume) add(Face.SOUND)
-        if (Key.UP in pad) add(Face.REMOTE)
-        if (pad.skills.pointer) add(Face.TOUCH)
-        if (Key.D1 in pad) add(Face.NUMBERS)
-        if (apps.isNotEmpty() || pad.skills.links) add(Face.APPS)
-        if (others.isNotEmpty()) add(Face.INPUTS)
-    }
-    var chosen by rememberSaveable { mutableStateOf<Face?>(null) }
-    val face = chosen?.takeIf { it in faces } ?: faces.firstOrNull() ?: Face.REMOTE
-    var isTyping by rememberSaveable { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val talk = remember(pad.control) { Talk(pad.control) }
-    DisposableEffect(talk) { onDispose { talk.stop() } }
-    val ear = rememberPermissions(listOf(Manifest.permission.RECORD_AUDIO))
-    // Whoever has just allowed the microphone wants to speak, and not to touch the button again.
-    var wantsToTalk by remember { mutableStateOf(false) }
-    LaunchedEffect(ear.granted, wantsToTalk) {
-        if (!ear.granted || !wantsToTalk) return@LaunchedEffect
-        wantsToTalk = false
-        scope.launch { talk.begin() }
-    }
-    // Boxes with Android TV have no inputs to choose from, so the button for that comes later there.
-    val isAndroidTv = pad.control.gadget.way == Way.ANDROID_TV
-    val order = if (isAndroidTv) pad.of(Key.ASSISTANT, Key.SETTINGS, Key.SOURCE) else pad.of(Key.SOURCE, Key.ASSISTANT, Key.SEARCH, Key.SETTINGS)
-    val room = if (pad.skills.text) 2 else 3
-    val first = order.take(room)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (faces.size > 1) Segments(faces, face, { chosen = it }) { it.title }
-        Panel(padding = PaddingValues(horizontal = 14.dp, vertical = 18.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                val power = if (Key.POWER in pad) listOf(Key.POWER) else pad.of(Key.POWER_ON, Key.POWER_OFF)
-                Row(Modifier.fillMaxWidth()) {
-                    for (key in power + first) if (key == Key.ASSISTANT && pad.skills.voice) RemoteKey("Speak", {
-                        if (talk.level != null) talk.stop() else if (ear.granted) scope.launch { talk.begin() } else {
-                            wantsToTalk = true
-                            ear.request()
-                        }
-                    }, {}, Modifier.weight(1f), key.icon, tint = if (talk.level != null) MaterialTheme.colorScheme.primary else null, size = 56.dp, caption = true)
-                    else PadKey(pad, key, Modifier.weight(1f), 56.dp, caption = true)
-                    if (pad.skills.text) RemoteKey("Keyboard", { isTyping = !isTyping }, {}, Modifier.weight(1f), Icons.Rounded.Keyboard, tint = if (isTyping) MaterialTheme.colorScheme.primary else null, size = 56.dp, caption = true)
-                }
-                TalkPanel(talk)
-                if (pad.skills.text && (isTyping || pad.doing.wantsText)) TypeField(pad, isWanted = isTyping)
-                when (face) {
-                    Face.SOUND -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        VolumeDial(pad)
-                        KeyRow(pad, pad.of(Key.VOLUME_DOWN, Key.MUTE, Key.VOLUME_UP))
-                    }
-                    Face.REMOTE -> Column(verticalArrangement = Arrangement.spacedBy(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        val ways = mapOf(Way4.UP to Key.UP, Way4.RIGHT to Key.RIGHT, Way4.DOWN to Key.DOWN, Way4.LEFT to Key.LEFT)
-                        DirectionRing({ pad.control.hold(it?.let(ways::getValue) ?: Key.OK) }, pad.control::release, Modifier.widthIn(max = 260.dp))
-                        KeyRow(pad, pad.of(Key.BACK, Key.HOME, Key.MENU).let { keys -> if (keys.size == 3) keys else (keys + pad.of(Key.EXIT, Key.INFO)).take(3) })
-                        if (isAndroidTv) Text("Menu only does something inside some apps. On the TV's home screen, hold OK instead.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                    }
-                    Face.TOUCH -> Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Touchpad({ x, y -> move(pad, x, y) }, { pad.control.run { it.click() } }, { y -> pad.control.run("scroll") { it.scroll(y) } }, Modifier.fillMaxWidth().height(300.dp)) {
-                            Text("Tap to click, two fingers to scroll", Modifier.align(Alignment.BottomCenter).padding(14.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        KeyRow(pad, pad.of(Key.BACK, Key.HOME, Key.MENU))
-                    }
-                    Face.NUMBERS -> NumberPad(pad)
-                    Face.APPS -> AppGrid(pad, apps)
-                    Face.INPUTS -> ChoiceGroups(pad, others.groupBy { it.group })
-                }
-                if (face == Face.REMOTE || face == Face.NUMBERS || face == Face.TOUCH) Rockers(pad)
-                if (face == Face.REMOTE || face == Face.TOUCH || face == Face.SOUND) MediaKeys(pad)
-            }
-        }
-        if (face == Face.REMOTE) {
-            val shortcuts = pad.of(Key.NETFLIX, Key.YOUTUBE, Key.PRIME, Key.DISNEY)
-            val colors = pad.of(Key.RED, Key.GREEN, Key.YELLOW, Key.BLUE)
-            if (shortcuts.isNotEmpty() || colors.isNotEmpty()) Panel {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    for (row in listOf(shortcuts, colors).filter { it.isNotEmpty() }) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (key in row) RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, Modifier.weight(1f), text = if (key in colors) "●" else key.label, tint = key.color, size = 44.dp, shape = RoundedCornerShape(14.dp))
-                    }
-                }
-            }
-            val shown = screenKeys + pad.of(Key.POWER_ON, Key.POWER_OFF)
-            // The row at the top has room for a few of them only.
-            val hidden = order.drop(room) + (if (pad.of(Key.BACK, Key.HOME, Key.MENU).size == 3) pad.of(Key.EXIT, Key.INFO) else emptyList())
-            MoreKeys(pad, shown - hidden.toSet())
-        }
-        NowPlaying(pad)
-    }
-}
-
-/** Steps of the pointer come faster than most TVs take them, so those that wait are joined into one. */
-private val waiting = java.util.concurrent.atomic.AtomicReference(0 to 0)
-
-private fun move(pad: Pad, x: Int, y: Int) {
-    waiting.updateAndGet { (a, b) -> a + x to b + y }
-    pad.control.run("move") { line ->
-        val (a, b) = waiting.getAndSet(0 to 0)
-        if (a != 0 || b != 0) line.move(a, b)
-    }
-}
-
-private val screenKeys = setOf(
-    Key.POWER, Key.SOURCE, Key.ASSISTANT, Key.SEARCH, Key.SETTINGS, Key.UP, Key.DOWN, Key.LEFT, Key.RIGHT, Key.OK, Key.BACK, Key.HOME, Key.MENU, Key.EXIT, Key.INFO, Key.VOLUME_UP, Key.VOLUME_DOWN, Key.MUTE, Key.CHANNEL_UP, Key.CHANNEL_DOWN, Key.GUIDE, Key.LAST,
-    Key.PREVIOUS, Key.REWIND, Key.PLAY, Key.PAUSE, Key.PLAY_PAUSE, Key.FORWARD, Key.NEXT, Key.STOP, Key.NETFLIX, Key.YOUTUBE, Key.PRIME, Key.DISNEY, Key.RED, Key.GREEN, Key.YELLOW, Key.BLUE, Key.DASH,
-) + Key.digits
-
 /** Louder and softer on one side, the channels on the other, and what goes with them in between. */
 @Composable
 private fun Rockers(pad: Pad) {
@@ -326,7 +212,7 @@ private fun Rockers(pad: Pad) {
 
 /** The buttons of a player on one bar: the one that everybody wants in the middle, and as much room for a thumb on each of the others. */
 @Composable
-private fun MediaKeys(pad: Pad) {
+internal fun MediaKeys(pad: Pad, /** of a button */ size: Dp = 60.dp, /** Whether there is room for words and a button to stop below it. */ hasMore: Boolean = true) {
     val play = if (Key.PLAY_PAUSE in pad) listOf(Key.PLAY_PAUSE) else pad.of(Key.PLAY, Key.PAUSE)
     val before = pad.of(Key.PREVIOUS, Key.REWIND)
     val after = pad.of(Key.FORWARD, Key.NEXT)
@@ -339,12 +225,13 @@ private fun MediaKeys(pad: Pad) {
             Modifier.fillMaxWidth().widthIn(max = 420.dp).clip(RoundedCornerShape(36.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            for (key in before) PlayerKey(pad, key, Modifier.weight(1f), !isIdle)
-            for (key in play) PlayerKey(pad, key, Modifier.weight(1.15f), !isIdle, isMain = true)
-            for (key in after) PlayerKey(pad, key, Modifier.weight(1f), !isIdle)
+            for (key in before) PlayerKey(pad, key, size, Modifier.weight(1f), !isIdle)
+            for (key in play) PlayerKey(pad, key, size, Modifier.weight(1.15f), !isIdle, isMain = true)
+            for (key in after) PlayerKey(pad, key, size, Modifier.weight(1f), !isIdle)
             // Without the others around it, the button to stop finds its place here.
-            if (hasStop && play.isEmpty()) PlayerKey(pad, Key.STOP, Modifier.weight(1f), !isIdle)
+            if (hasStop && play.isEmpty()) PlayerKey(pad, Key.STOP, size, Modifier.weight(1f), !isIdle)
         }
+        if (!hasMore) return@Column
         if (isIdle) Text("Nothing is being cast right now. These buttons only control what was started with Cast.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         else if (hasStop && play.isNotEmpty()) RemoteKey(Key.STOP.label, { pad.control.hold(Key.STOP) }, pad.control::release, Modifier.width(120.dp), text = Key.STOP.label, size = 40.dp, shape = RoundedCornerShape(20.dp))
     }
@@ -352,7 +239,7 @@ private fun MediaKeys(pad: Pad) {
 
 /** One button of the bar. The whole field answers, and lights up at once. */
 @Composable
-private fun PlayerKey(pad: Pad, key: Key, modifier: Modifier, isEnabled: Boolean, isMain: Boolean = false) {
+private fun PlayerKey(pad: Pad, key: Key, size: Dp, modifier: Modifier, isEnabled: Boolean, isMain: Boolean = false) {
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (isPressed) 0.9f else 1f, label = "player key")
     val colors = MaterialTheme.colorScheme
@@ -360,16 +247,16 @@ private fun PlayerKey(pad: Pad, key: Key, modifier: Modifier, isEnabled: Boolean
     val front = if (isPressed) colors.onPrimaryContainer else if (isMain) colors.onPrimary else colors.onSurface
     val label = if (key == Key.PLAY_PAUSE && pad.doing.playing != null) (if (pad.doing.playing == true) "Pause" else "Play") else key.label
     val icon = if (key == Key.PLAY_PAUSE && pad.doing.playing == true) Icons.Rounded.Pause else key.icon
-    Box(modifier.height(60.dp).alpha(if (isEnabled) 1f else 0.38f).holdable(label, isEnabled, { isPressed = it }, onDown = { pad.control.hold(key) }, onUp = pad.control::release), contentAlignment = Alignment.Center) {
-        Box(Modifier.scale(scale).then(if (isMain) Modifier.size(60.dp) else Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(52.dp)).clip(RoundedCornerShape(30.dp)).background(back), contentAlignment = Alignment.Center) {
-            if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(if (isMain) 34.dp else 28.dp)) else Text(key.label, style = MaterialTheme.typography.labelLarge, color = front)
+    Box(modifier.height(size).alpha(if (isEnabled) 1f else 0.38f).holdable(label, isEnabled, { isPressed = it }, onDown = { pad.control.hold(key) }, onUp = pad.control::release), contentAlignment = Alignment.Center) {
+        Box(Modifier.scale(scale).then(if (isMain) Modifier.size(size) else Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(size - 8.dp)).clip(RoundedCornerShape(30.dp)).background(back), contentAlignment = Alignment.Center) {
+            if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(if (isMain) size * 0.56f else size * 0.46f)) else Text(key.label, style = MaterialTheme.typography.labelLarge, color = front)
         }
     }
 }
 
 /** Speaking to a TV through the phone. @param control the work with the TV */
 @Stable
-private class Talk(private val control: Control) {
+internal class Talk(private val control: Control) {
     /** How loud it is right now, or null while nobody listens. */
     var level by mutableStateOf<Float?>(null)
         private set
@@ -417,7 +304,7 @@ private class Talk(private val control: Control) {
 
 /** What the phone hears, while it listens for the TV. */
 @Composable
-private fun TalkPanel(talk: Talk) {
+internal fun TalkPanel(talk: Talk) {
     val level = talk.level
     if (level == null) {
         if (talk.trouble.isNotEmpty()) Text(talk.trouble, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
@@ -433,18 +320,9 @@ private fun TalkPanel(talk: Talk) {
     }
 }
 
-@Composable
-private fun NumberPad(pad: Pad) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        for (row in listOf(listOf(Key.D1, Key.D2, Key.D3), listOf(Key.D4, Key.D5, Key.D6), listOf(Key.D7, Key.D8, Key.D9), listOf(if (Key.DASH in pad) Key.DASH else Key.LAST, Key.D0, Key.OK))) {
-            Row(horizontalArrangement = Arrangement.spacedBy(26.dp)) { for (key in row) if (key in pad) PadKey(pad, key, size = 62.dp, icon = if (key == Key.LAST) key.icon else null, text = key.label) else Spacer(Modifier.size(62.dp)) }
-        }
-    }
-}
-
 /** What is typed here appears on the other screen, letter by letter. */
 @Composable
-private fun TypeField(pad: Pad, /** By the person, who then gets the keyboard at once. */ isWanted: Boolean) {
+internal fun TypeField(pad: Pad, /** By the person, who then gets the keyboard at once. */ isWanted: Boolean) {
     var value by remember { mutableStateOf(TextFieldValue()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(isWanted) { if (isWanted) runCatching { focus.requestFocus() } }
@@ -479,7 +357,7 @@ private fun TypeField(pad: Pad, /** By the person, who then gets the keyboard at
 }
 
 @Composable
-private fun LinkField(pad: Pad) {
+internal fun LinkField(pad: Pad) {
     var link by rememberSaveable { mutableStateOf("") }
     fun open() {
         val address = link.trim().let { if (it.isEmpty() || "://" in it) it else "https://$it" }
@@ -492,36 +370,9 @@ private fun LinkField(pad: Pad) {
     )
 }
 
-/** Two in a row, each with the first letter of its name in a colour of its own. */
-@Composable
-private fun AppGrid(pad: Pad, apps: List<Choice>) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (pad.skills.links) LinkField(pad)
-        // What the TV does not have makes room for the others.
-        for (row in apps.sortedBy { it.isMissing }.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (app in row) {
-                val isOn = pad.doing.scene.isNotEmpty() && pad.doing.scene == app.id
-                Row(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (isOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button, onClick = felt { pad.control.run { it.choose(app) } }).padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(36.dp).alpha(if (app.isMissing) 0.4f else 1f).background(Color(0xFF000000.toInt() or Paint.rgb((app.title.hashCode() and 0xFFFF) % 360f, 0.55f, 0.62f)), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                        Text(app.title.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    }
-                    Column {
-                        Text(app.title, style = MaterialTheme.typography.labelLarge, color = if (app.isMissing) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        if (app.isMissing) Text("Not on this TV", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
-        }
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChoiceGroups(pad: Pad, groups: Map<String, List<Choice>>) {
+internal fun ChoiceGroups(pad: Pad, groups: Map<String, List<Choice>>) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         for ((group, choices) in groups) Column {
             if (group.isNotEmpty()) Text(group, style = MaterialTheme.typography.titleSmall)
@@ -651,7 +502,7 @@ private fun KeyPanel(pad: Pad, rows: List<List<Key>>) {
 
 /** What is on, with a line to jump along. */
 @Composable
-private fun NowPlaying(pad: Pad) {
+internal fun NowPlaying(pad: Pad) {
     val doing = pad.doing
     if (doing.title.isEmpty() && doing.length == null) return
     Panel {
@@ -674,7 +525,7 @@ private fun NowPlaying(pad: Pad) {
 private fun clock(seconds: Int): String = if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)
 
 @Composable
-private fun VolumeDial(pad: Pad) {
+internal fun VolumeDial(pad: Pad) {
     val doing = pad.doing
     ArcDial("Volume", doing.volume ?: 0, 0..100, { value -> pad.control.run("volume") { it.turn(Dial.VOLUME, value) } }, Modifier.widthIn(max = 250.dp), colors = listOf(AppTheme.signals.series3, AppTheme.signals.series1)) {
         Text(if (doing.muted == true) "Muted" else doing.volume?.toString() ?: "–", style = if (doing.muted == true) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displayMedium)

@@ -84,7 +84,7 @@ and how many are available, and each of them gets the buttons, sliders or colour
 - **Wi-Fi:** Android TV, Samsung, LG, Sony, Philips, Roku, Fire TV, Chromecast and Kodi. Hue, WiZ, Yeelight, LIFX, Kasa, Tapo, Govee, Shelly
   and more. Sonos, Denon, Yamaha, Bose and other speakers.
 - **Bluetooth:** headphones, mice, keyboards, LED strips and sensors, with battery and signal.
-- **Infrared:** 223 remotes come with the app. About 2,000 more can be saved for use without the internet.
+- **Infrared:** 265 remotes come with the app. About 2,000 more can be saved for use without the internet.
 - **Phone as keyboard:** a Bluetooth keyboard, touchpad and remote for TVs, consoles and computers.
 - **[Scenes](docs/control.md#scenes):** one button for several devices, also by the clock or when you come home.
 - **[Find my device](docs/tools.md#find-my-device):** the phone vibrates faster, the closer you get to your earbuds or watch.

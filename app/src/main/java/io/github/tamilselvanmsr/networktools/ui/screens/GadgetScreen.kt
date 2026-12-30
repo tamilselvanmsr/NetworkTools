@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.AlertDialog
@@ -63,10 +65,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -82,6 +87,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.BluetoothLine
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
+import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Gatt
@@ -131,6 +137,7 @@ import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
 /** The remote control for one device, with a choice where it understands several languages. */
@@ -158,6 +165,16 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     val ask by control.ask.collectAsState()
     val problem by control.problem.collectAsState()
     val context = LocalContext.current
+    val typing = remember(control) { TvTyping() }
+    // Infrared carries no voice and opens no apps. Where the same box is on the network as well, those go there.
+    val partner = appliance.ways.firstOrNull { it.way == Way.ANDROID_TV && model.hub.book.isSettled(it) }?.takeIf { gadget.way == Way.INFRARED }
+    val net = partner?.let { NetPad(it, appliance.kind, model) }
+    val netTrouble = remember(net?.control) { net?.control?.problem ?: MutableStateFlow(null) }
+    val netProblem by netTrouble.collectAsState()
+    if (netProblem != null) LaunchedEffect(netProblem) {
+        delay(4000L + netProblem!!.length * 35L)
+        netTrouble.value = null
+    }
     val isHub = gadget.way == Way.BROADLINK && gadget.kind == GadgetKind.HUB
     // What has worked once is worth keeping. Headphones have a place of their own on the front page, as Android keeps them already.
     LaunchedEffect(state, skills) { if (state == ControlState.Ready && (skills != Skills() || isHub) && mine == null && gadget.way != Way.SOUND) model.hub.book.save(appliance) }
@@ -184,7 +201,8 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         }
     }
     if (problem != null) LaunchedEffect(problem) {
-        delay(4000)
+        // Long sentences take longer to read.
+        delay(4000L + problem!!.length * 35L)
         control.problem.value = null
     }
     if (Key.VOLUME_UP in skills.keys && gadget.way != Way.SOUND) DisposableEffect(control) {
@@ -226,20 +244,50 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
             }
         }
     }) {
-        item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
-        if (appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget, { it.way.asks && !model.hub.book.isSettled(it) }) { way = it.key } }
+        val pad = Pad(control, appliance.kind, skills, doing, state == ControlState.Ready, net)
+        // A remote control gets the whole window, so what there is to say goes into one line above it.
+        val isRemote = pad.hasScreen && ask == null && state != ControlState.Unpaired
+        if (isRemote) {
+            item(key = "remote") {
+                // The keyboard takes half of the window, and small windows have no room for everything.
+                val isTall = LocalConfiguration.current.screenHeightDp >= 620 && !typing.isOn && !doing.wantsText
+                TvPad(pad, if (isTall) Modifier.fillParentMaxHeight() else Modifier, typing) {
+                    val failed = state as? ControlState.Failed
+                    val canWake = "mac" in gadget.details && !gadget.way.isNear
+                    StatusLine(gadget, appliance.ways, state, net?.doing ?: doing, hint, problem ?: failed?.message ?: netProblem, if (failed == null) "" else if (canWake) "Wake up" else "Try again", { if (canWake) control.press(Key.POWER) else control.retry() }) { way = it.key }
+                }
+            }
+            item(key = "extras") { TvExtras(pad) }
+            if (gadget.way == Way.INFRARED && net == null) saved.orEmpty().filter { other -> other.id != id && other.ways.none { it.way == Way.INFRARED } && other.ways.any { it.way == Way.ANDROID_TV } }.takeIf { it.isNotEmpty() && appliance.ways.size == 1 && mine != null }?.let { boxes ->
+                item(key = "join") {
+                    JoinPanel(boxes) { box ->
+                        model.change {
+                            model.hub.book.join(id, box.id)
+                            onBack()
+                            open(Tool.GADGET, box.id)
+                        }
+                    }
+                }
+            }
+            if (gadget.way == Way.INFRARED) remote?.takeIf { it.scheme == null }?.let { own ->
+                item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", "Tries the codes that are still free, one by one, such as those for apps", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
+            }
+        }
+        if (!isRemote) item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
+        if (!isRemote && appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget, { it.way.asks && !model.hub.book.isSettled(it) }) { way = it.key } }
         if (state == ControlState.Unpaired) item(key = "pair") { PairPanel(gadget, control::pair) }
         ask?.let { question -> item(key = "ask") { AskPanel(question) } }
-        if (hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
-        if (problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
-        (state as? ControlState.Failed)?.let { failed ->
+        if (!isRemote && hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
+        if (!isRemote && problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
+        (state as? ControlState.Failed)?.takeIf { !isRemote }?.let { failed ->
             item(key = "failed") {
                 val canWake = "mac" in gadget.details && !gadget.way.isNear && !control.isStrange
                 Notice(failed.message, Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else if (control.isStrange) control.pair() else control.retry() }
             }
         }
-        if (skills != Skills()) item(key = "pad") { PadFor(Pad(control, appliance.kind, skills, doing, state == ControlState.Ready)) }
-        else if (state == ControlState.Connecting && hint.isEmpty() && ask == null && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
+        if (skills != Skills()) {
+            if (!pad.hasScreen) item(key = "pad") { PadFor(pad) }
+        } else if (state == ControlState.Connecting && hint.isEmpty() && ask == null && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
         if (gadget.way == Way.SOUND) item(key = "sound") { SoundPanel(gadget.address, model, open) }
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
@@ -288,6 +336,64 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
             ControlState.Ready -> if (isAway) Label("Not connected", Tint.SLATE) else Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
             is ControlState.Failed -> Label("Not connected", Tint.RED)
             ControlState.Unpaired -> Label("Not paired", Tint.SLATE)
+        }
+    }
+}
+
+/**
+ * How a TV is, in one line above its remote control, with a small button for each way to control it.
+ *
+ * @param trouble what has just gone wrong, or null
+ * @param action what can be done about it, or ""
+ */
+@Composable
+private fun StatusLine(gadget: Gadget, ways: List<Gadget>, state: ControlState, doing: Doing, hint: String, trouble: String?, action: String, onAction: () -> Unit, onWay: (Gadget) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        val colors = MaterialTheme.colorScheme
+        if (state == ControlState.Connecting || hint.isNotEmpty()) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        else Box(Modifier.size(9.dp).background(if (state == ControlState.Ready && trouble == null) AppTheme.signals.good else AppTheme.signals.critical, CircleShape))
+        Column(Modifier.weight(1f)) {
+            if (trouble != null || hint.isNotEmpty()) Text(trouble ?: hint, style = MaterialTheme.typography.bodySmall, color = if (trouble != null) colors.error else colors.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            else {
+                Text(if (state == ControlState.Connecting) "Connecting…" else doing.brief().ifEmpty { "Connected" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(gadget.way.label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (action.isNotEmpty()) TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(action) }
+        if (ways.size > 1) Row(Modifier.background(colors.surfaceContainer, RoundedCornerShape(14.dp)).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (one in ways) {
+                val isChosen = one == gadget
+                Box(
+                    Modifier.size(width = 42.dp, height = 36.dp).clip(RoundedCornerShape(11.dp)).background(if (isChosen) one.way.tint.picture else Color.Transparent).selectable(isChosen, role = Role.RadioButton) { onWay(one) }.semantics { contentDescription = "${one.way.label}: ${one.way.purpose}" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(one.way.icon, contentDescription = null, tint = if (isChosen) one.way.tint.onPicture else colors.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
+            }
+        }
+    }
+}
+
+/** What a device can do over the network, for a remote control whose buttons are infrared. Connected for as long as the page is open. */
+@Composable
+private fun NetPad(gadget: Gadget, kind: GadgetKind, model: ControlModel): Pad {
+    val control = remember(gadget) { model.hub.control(gadget) }
+    LifecycleStartEffect(control) {
+        control.begin(quiet = true)
+        onStopOrDispose { control.end(quiet = true) }
+    }
+    val state by control.state.collectAsState()
+    val skills by control.skills.collectAsState()
+    val doing by control.doing.collectAsState()
+    return Pad(control, kind, if (state == ControlState.Ready) skills else Skills(), doing, state == ControlState.Ready)
+}
+
+/** For an infrared remote whose box is among the devices already. As one device, it has the buttons of both. */
+@Composable
+private fun JoinPanel(boxes: List<Appliance>, onJoin: (Appliance) -> Unit) {
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Speak, Apps and Keyboard on this remote", style = MaterialTheme.typography.titleSmall)
+            Text("Infrared only carries buttons. If this is one of your devices on the Wi-Fi, join them, and the rest goes over the Wi-Fi from here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            for (box in boxes.take(4)) OutlinedButton(onClick = { onJoin(box) }, Modifier.fillMaxWidth().height(48.dp), shape = MaterialTheme.shapes.medium) { Text("It is ${box.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

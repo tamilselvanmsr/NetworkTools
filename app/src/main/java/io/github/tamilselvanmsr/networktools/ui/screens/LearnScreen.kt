@@ -16,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,9 +41,11 @@ import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -51,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,6 +78,7 @@ import io.github.tamilselvanmsr.networktools.core.control.IrCode
 import io.github.tamilselvanmsr.networktools.core.control.IrFile
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.KnownIr
 import io.github.tamilselvanmsr.networktools.core.control.RadioCode
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.platform.Quiet
@@ -86,6 +92,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Choices
 import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
+import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.PlainField
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
@@ -99,6 +106,7 @@ import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -154,6 +162,7 @@ class LearnModel(application: Application) : ToolModel(application) {
             name = saved.remote.title
             kind = saved.remote.kind
             buttons.addAll(saved.remote.buttons)
+            survey()
         }
     }
 
@@ -186,6 +195,42 @@ class LearnModel(application: Application) : ToolModel(application) {
         }
     }
 
+    /** The codes that no button has yet, and how far the search has come. */
+    var free by mutableStateOf<List<KnownIr>>(emptyList())
+        private set
+    var at by mutableIntStateOf(-1)
+        private set
+    var goesOn by mutableStateOf(false)
+        private set
+    private var trying: Job? = null
+
+    /** Looks once more what is left to try. */
+    fun survey() {
+        halt()
+        free = IrRemote("", "", kind, buttons.toList()).free()
+        at = -1
+    }
+
+    /** Sends the next code that is still free. @param isSteady goes on by itself until somebody says stop */
+    fun tryNext(isSteady: Boolean) {
+        halt()
+        goesOn = isSteady
+        trying = viewModelScope.launch(Problems.handler) {
+            do {
+                if (at >= free.lastIndex) break
+                at++
+                check(free[at])
+                if (isSteady) delay(1_800)
+            } while (isSteady)
+            goesOn = false
+        }
+    }
+
+    fun halt() {
+        trying?.cancel()
+        goesOn = false
+    }
+
     /** Sends what has just been recorded, to see whether the device takes it. */
     fun check(code: IrCode) {
         viewModelScope.launch(Problems.handler) {
@@ -205,6 +250,7 @@ class LearnModel(application: Application) : ToolModel(application) {
     }
 
     fun quit() {
+        halt()
         work?.cancel()
         listening = null
         line?.let { old -> viewModelScope.launch(Dispatchers.IO + Problems.handler) { runCatching { old.close() } } }
@@ -323,6 +369,7 @@ fun LearnScreen(entry: Entry, onBack: () -> Unit, swap: Open, model: LearnModel 
         if (hubs.isEmpty() && !model.isImport) item(key = "nohub") {
             Notice("Phones can send infrared, but none of them can receive it. A Broadlink hub on your Wi-Fi hears the remote for the app and tells its frequency and code: scan once with the hub turned on, and open it, then it is offered here. Without one, open a file or paste codes from the web.")
         } else if (hubs.size > 1) item(key = "hubs") { Choices(hubs, hubs.firstOrNull { it.key == model.recorder } ?: hubs.first(), { model.recorder = it.key }, title = "Record with") { it.title } }
+        if (model.free.isNotEmpty()) item(key = "free") { FreeCodes(model) }
         item(key = "bring") {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, Modifier.weight(1f).height(48.dp), shape = MaterialTheme.shapes.medium) {
@@ -369,6 +416,61 @@ fun LearnScreen(entry: Entry, onBack: () -> Unit, swap: Open, model: LearnModel 
     model.listening?.let { ListenDialog(it, model, shown = usual(model.kind)) }
     isTyping?.let { name -> TypeDialog(name, { isTyping = null }, model::type) }
     if (isNaming) RenameDialog("", { isNaming = false }, "Name of the button") { if (hubs.isNotEmpty()) model.listen(it) else isTyping = it }
+}
+
+/** The buttons that a remote may have besides those that people have published, such as for speech or an app. */
+private val rare = listOf(Key.HOME, Key.ASSISTANT, Key.APPS, Key.NETFLIX, Key.YOUTUBE, Key.PRIME, Key.DISNEY, Key.SETTINGS, Key.SEARCH, Key.GUIDE, Key.INFO, Key.SOURCE, Key.MENU, Key.LIVE_TV, Key.AUDIO, Key.SUBTITLE, Key.MUTE, Key.LAST, Key.ASPECT, Key.SLEEP)
+
+/** Tries the codes that are still free. The device tells by what it does which button each of them is. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FreeCodes(model: LearnModel) {
+    var isFound by remember { mutableStateOf(false) }
+    var chosen by remember { mutableIntStateOf(-1) }
+    var isNaming by remember { mutableStateOf(false) }
+    fun name(name: String) {
+        model.free.getOrNull(chosen)?.let { model.put(name, it) }
+        isFound = false
+    }
+    Panel {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (isFound) "Which one was it?" else "Find missing buttons", style = MaterialTheme.typography.titleMedium)
+            if (!isFound) {
+                Text("The real remote may have buttons whose codes nobody has published. The app sends the ${model.free.size} codes that are still free, one by one. Watch the device, and say when something happens. A code may also open a menu or change a setting, so stop when that is not what you want.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (model.at >= 0) {
+                    LinearProgressIndicator(progress = { (model.at + 1f) / model.free.size }, Modifier.fillMaxWidth())
+                    Text("${model.at + 1} of ${model.free.size} · ${model.free[model.at].summary}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { model.tryNext(isSteady = false) }, Modifier.weight(1f).height(50.dp), enabled = !model.goesOn && model.at < model.free.lastIndex, shape = MaterialTheme.shapes.medium) { Text("Next one", maxLines = 1) }
+                    OutlinedButton(onClick = { if (model.goesOn) model.halt() else model.tryNext(isSteady = true) }, Modifier.weight(1f).height(50.dp), enabled = model.goesOn || model.at < model.free.lastIndex, shape = MaterialTheme.shapes.medium) { Text(if (model.goesOn) "Stop" else "One by one", maxLines = 1) }
+                }
+                Button(onClick = {
+                    model.halt()
+                    chosen = model.at
+                    isFound = true
+                }, Modifier.fillMaxWidth().height(50.dp), enabled = model.at >= 0, shape = MaterialTheme.shapes.medium) { Text("Something happened") }
+            } else {
+                Text("Send them again until it happens once more.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (index in maxOf(0, model.at - 2)..model.at) Row(
+                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(if (index == chosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable {
+                        chosen = index
+                        model.check(model.free[index])
+                    }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (index == model.at) "The last one" else if (index == model.at - 1) "The one before" else "Two before", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Icon(Icons.Rounded.SettingsRemote, contentDescription = "Send again", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                Text("What did it do?", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (key in rare) if (model.buttons.none { it.key == key }) AssistChip(onClick = { name(key.plain) }, label = { Text(key.label) })
+                    AssistChip(onClick = { isNaming = true }, label = { Text("Something else…") })
+                }
+                TextButton(onClick = { isFound = false }) { Text("It was nothing, go on") }
+            }
+        }
+    }
+    if (isNaming) RenameDialog("", { isNaming = false }, "Name of the button", ::name)
 }
 
 private fun LazyListScope.learned(model: LearnModel) {

@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mouse
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SettingsRemote
+import androidx.compose.material.icons.rounded.Shop
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Slideshow
@@ -100,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import io.github.tamilselvanmsr.networktools.core.control.AcMode
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Key
+import io.github.tamilselvanmsr.networktools.core.control.Paint
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 
@@ -184,6 +187,41 @@ val GadgetKind.tint: Tint
         GadgetKind.VACUUM -> Tint.OLIVE
         GadgetKind.OTHER -> Tint.SLATE
     }
+
+/** The colour that people know an app by. Others get one from their name, which stays the same. */
+fun appColor(name: String): Color = when (name.lowercase().filter { it.isLetterOrDigit() || it == '+' }) {
+    "youtube" -> Color(0xFFE62117)
+    "youtubemusic" -> Color(0xFFC4001D)
+    "netflix" -> Color(0xFFB20710)
+    "primevideo", "amazonprimevideo", "prime" -> Color(0xFF0F79AF)
+    "disney+", "disneyplus" -> Color(0xFF0E2A7B)
+    "jiohotstar", "hotstar", "disney+hotstar" -> Color(0xFF1F2A8A)
+    "sonyliv" -> Color(0xFFD98200)
+    "zee5" -> Color(0xFF7A2BBF)
+    "spotify", "spotifymusicandpodcasts" -> Color(0xFF1AA34A)
+    "appletv", "appletv+" -> Color(0xFF3A3A3C)
+    "plex" -> Color(0xFFE5A00D)
+    "kodi" -> Color(0xFF1787B5)
+    "vlc" -> Color(0xFFE67300)
+    "stremio" -> Color(0xFF6A4FBF)
+    "twitch" -> Color(0xFF8A44F0)
+    "hbomax", "max" -> Color(0xFF4B1FA8)
+    "hulu" -> Color(0xFF149E62)
+    "smarttube" -> Color(0xFFB3362B)
+    "jellyfin" -> Color(0xFF8456B8)
+    "playstore" -> Color(0xFF0B8060)
+    "settings" -> Color(0xFF5B6675)
+    else -> Color(0xFF000000.toInt() or Paint.rgb((name.hashCode() and 0xFFFF) % 360f, 0.55f, 0.62f))
+}
+
+/** A plain picture for the few apps that everybody would draw the same way. The others go by their first letter. */
+fun appPicture(name: String): ImageVector? = when (name.lowercase()) {
+    "youtube" -> Icons.Rounded.PlayArrow
+    "youtube music", "spotify" -> Icons.Rounded.MusicNote
+    "play store" -> Icons.Rounded.Shop
+    "settings" -> Icons.Rounded.Settings
+    else -> null
+}
 
 /** How the phone reaches a device. */
 val Way.path: Pair<String, Tint>

@@ -34,12 +34,16 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
 | | *Lights and plugs:* WiZ, Philips Hue, Yeelight, LIFX, Kasa, Tapo, Govee, Nanoleaf, Elgato, Shelly, Tasmota, WLED, Magic Home | Hue and Nanoleaf: press the button on the device. Tapo: the login of its app |
 | | *Speakers and receivers:* Google Cast, Sonos and other UPnP players, Denon, Marantz, Yamaha, Onkyo, Pioneer, Bose SoundTouch | Nothing |
 | **Bluetooth** | LED strips and bulbs (Lotus Lantern, Triones, LEDnetWF, Govee, iLink, SP110E, Playbulb and more), SwitchBot | Nothing, not even pairing |
-| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 223 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
+| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 265 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
 | **Phone as keyboard** | Anything that takes a Bluetooth keyboard: TVs, consoles, computers. With a touchpad | Pair once |
 
 - **Infrared remotes** finds the right codes: choose the device and its brand, and the app sends one power code after the other
   until you say that it reacted. After the codes of your brand it goes on with those of the brands from the same factory, and then with all
   others, since small brands often share a remote. It needs a phone with an infrared lamp, or a Broadlink hub.
+- **Speech, apps and writing on an infrared remote:** infrared only carries buttons. If the box is on the Wi-Fi as well, touch *It is …* below the
+  infrared remote to join the two. From then on the remote sends its buttons by infrared, and the rest over the Wi-Fi.
+- **Find missing buttons** below an infrared remote sends the codes that are still free, one by one, and you say when something happens. That way you find
+  buttons whose codes nobody has published. A code may also open a menu or change a setting, so stop when that is not what you want.
 - **Boxes in India:** Airtel Digital TV, Tata Play and d2h come with the app. Nobody has published codes for Jio, Dish TV, Sun Direct and the Airtel
   Xstream box. Boxes with Android TV need no infrared: the app controls them over the Wi-Fi.
 - **Get the collection** there fetches a public collection of about 2,000 more remotes once (13 MB) and keeps it on the phone, with
@@ -68,12 +72,16 @@ confirmation or a login gets one from you.
 ## Android TV and Google TV
 
 These often answer in two ways at the same address. That is one TV, so the app shows one device, and its page lets you choose the way. Each way has
-an icon and says what it is good for. **Android TV remote** wants a code from the screen once, and then has all the buttons, the apps and speech.
+an icon at the top of the page, and the cards before you pair say what it is good for. **Android TV remote** wants a code from the screen once, and then has all the buttons, the apps and speech.
 **Google Cast** needs no code, but only controls the volume and what was sent to it.
 
 The code only appears on the TV after you touch **Connect and pair** on its page. The same goes for all devices that ask something first, such as TVs by
 Samsung, LG and Sony, the bridge of Philips Hue, and Tapo. Everything else, Google Cast included, connects as soon as you open its page.
 
+- **The whole remote fits into the window.** *123* puts the numbers in the place of the arrows, and *Apps* shows all apps. Volume and channels stand beside
+  the arrows, and the apps that your TV has in a row below. What few people need, such as the coloured buttons, stands further down.
+- **Apps in colour are on your TV, grey ones are not, or nobody knows yet.** An Android TV never tells a remote what it has. The app remembers what it has
+  seen, and *Find* opens each of the others for a moment to find out. A touch on a grey one opens it, or its page in the Play Store.
 - **Speak** passes what you say into the phone on to the TV's assistant. That takes about a second to open and to silence the film. The phone
   vibrates and shows *Speak now* when it is ready. It ends by itself about two seconds after your last word, or when the TV has heard enough. Then the microphone
   is off, and the TV looks for the answer.

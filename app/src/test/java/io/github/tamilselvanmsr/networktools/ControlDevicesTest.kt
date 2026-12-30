@@ -819,6 +819,17 @@ class ControlDevicesTest {
                     assertEquals("a link that nothing opens goes out once", 1, links().size)
                     assertTrue(line.isAlive)
 
+                    // The TV never says which apps it has. Those that were in front are there, and the others are looked for one by one.
+                    assertTrue(app("YouTube").isThere && app("Disney+").isThere && app("Settings").isThere)
+                    assertTrue(app("Netflix").isThere && !app("Plex").isThere && !app("Plex").isMissing)
+                    var turns = 0
+                    val missing = line.skills.value.choices.count { it.isMissing }
+                    heard.clear()
+                    line.findApps { turns++ < 2 }
+                    assertEquals("It ends as soon as nobody waits any more", missing + 2, line.skills.value.choices.count { it.isMissing })
+                    assertTrue("nothing is opened in the store meanwhile", links().none { "details" in it })
+                    until("It ends on the home screen") { keys().lastOrNull() == 3L to 3L }
+
                     // Speech goes out in pieces that the TV takes, and only once it listens.
                     heard.clear()
                     assertTrue(line.skills.value.voice)

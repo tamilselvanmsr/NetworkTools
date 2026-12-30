@@ -175,8 +175,11 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                             front = name
                             fronts.notifyAll()
                         }
-                        // Somebody has opened it with the TV's own remote, so it is there after all, and its links get another chance.
-                        if (person?.get(MISSING + name) != null) {
+                        // Somebody may have opened it with the TV's own remote. Then it is there after all, and its links get another chance.
+                        val isNews = apps.any { app -> app.id == name } && person?.let { it[SEEN + name] == null || it[MISSING + name] != null } == true
+                        // Before everything is known, nobody needs a part of it.
+                        if (isNews && skills.value.keys.isEmpty()) person?.set(SEEN + name, "yes") else if (isNews) {
+                            person?.set(SEEN + name, "yes")
                             person?.set(MISSING + name, null)
                             person?.set(BAD + name, null)
                             can(skills.value.copy(choices = choices()))
@@ -350,7 +353,33 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         repeat(minOf(kotlin.math.abs(steps), 40)) { press(if (steps > 0) Key.VOLUME_UP else Key.VOLUME_DOWN) }
     }
 
-    private fun choices(): List<Choice> = apps.map { Choice(it.id, it.name, "Apps", isMissing = person?.get(MISSING + it.id) != null) }
+    private fun choices(): List<Choice> = apps.map { app ->
+        val isMissing = person?.get(MISSING + app.id) != null
+        Choice(app.id, app.name, "Apps", isMissing, isThere = !isMissing && (app.ways.first().startsWith(KEY) || person?.let { it[SEEN + app.id] ?: it[OPENS + app.id] } != null))
+    }
+
+    /**
+     * Finds out which of the apps are on the TV, by opening each that nobody knows about for a moment. There is no other way to learn that. Ends
+     * on the home screen.
+     *
+     * @param isWanted whether somebody still waits for it
+     */
+    fun findApps(isWanted: () -> Boolean) {
+        try {
+            val unknown = skills.value.choices.filter { it.group == "Apps" && !it.isThere && !it.isMissing }
+            for ((index, choice) in unknown.withIndex()) {
+                if (!isWanted()) break
+                person?.hint("Looking for ${choice.title}, ${index + 1} of ${unknown.size}")
+                val app = apps.first { it.id == choice.id }
+                val isThere = opens(app, SLOWLY)
+                person?.set((if (isThere) SEEN else MISSING) + app.id, "yes")
+                can(skills.value.copy(choices = choices()))
+            }
+            inject(codes.getValue(Key.HOME), SHORT)
+        } finally {
+            person?.hint("")
+        }
+    }
 
     /**
      * Opens an app. Google has broken the way by the name of its package, which was the same for all of them, so each has links of its own. The TV
@@ -361,22 +390,36 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     override fun choose(choice: Choice) {
         // Scenes from before may still have the old way.
         val app = apps.firstOrNull { it.id == choice.id.removePrefix(MARKET) } ?: return show(choice.id)
+        if (person?.get(MISSING + app.id) == null && opens(app, ARRIVES)) return
+        person?.set(MISSING + app.id, "yes")
+        can(skills.value.copy(choices = choices()))
+        throw CannotDo(
+            if (opensStore(app)) "${app.name} did not open. The TV shows its page in the Play Store now: press OK there to open or to install it."
+            else "${app.name} did not open. It does not seem to be on this TV. Open it once with the TV's own remote, and this button tries again.",
+        )
+    }
+
+    /** Tries one way after the other. @param patience how long the app may take to come to the front, in milliseconds @return whether it is there now */
+    private fun opens(app: App, patience: Long): Boolean {
         var first = front
         val host = person
         val bad = host?.get(BAD + app.id).orEmpty().split(' ').toHashSet()
         val best = host?.get(OPENS + app.id)
         val ways = app.ways.filter { it !in bad && !(it.startsWith(MARKET) && host?.get(NO_MARKET) != null) }.sortedByDescending { it == best }
-        if (host?.get(MISSING + app.id) == null) for ((index, way) in ways.withIndex()) {
+        for ((index, way) in ways.withIndex()) {
             if (index == 1) host?.hint("Trying another way to open ${app.name}…")
             try {
                 val before = errors
                 val isSent = runCatching { go(way) }.isSuccess
                 // Some TVs never say what is in front. Then the first way has to do.
-                if (isSent && way.startsWith(KEY)) return
-                val isThere = isSent && if (front.isEmpty()) staysOpen() else arrives(app.id, first, before)
+                if (isSent && way.startsWith(KEY)) return true
+                val isThere = isSent && if (front.isEmpty()) staysOpen() else arrives(app.id, first, before, patience)
                 if (isThere) {
-                    if (first != app.id) host?.set(OPENS + app.id, way)
-                    return
+                    if (first != app.id && host?.get(OPENS + app.id) != way) {
+                        host?.set(OPENS + app.id, way)
+                        can(skills.value.copy(choices = choices()))
+                    }
+                    return true
                 }
                 if (isAlive) continue
                 bad += way
@@ -384,19 +427,12 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 // This one fails for all apps or for none.
                 if (way.startsWith(MARKET)) host?.set(NO_MARKET, "yes")
                 reopen()
-                // It tells anew what is in front, which may have changed when it stumbled.
-                Thread.sleep(400)
                 first = front
             } finally {
                 if (index > 0) host?.hint("")
             }
         }
-        host?.set(MISSING + app.id, "yes")
-        can(skills.value.copy(choices = choices()))
-        throw CannotDo(
-            if (opensStore(app)) "${app.name} did not open. The TV shows its page in the Play Store now: press OK there to open or to install it."
-            else "${app.name} did not open. It does not seem to be on this TV. Open it once with the TV's own remote, and this button tries again.",
-        )
+        return false
     }
 
     /** Shows the page of an app in the TV's Play Store, unless this TV hangs up at that as well. */
@@ -423,7 +459,10 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         Journal.step(gadget.address, gadget.way.label, "The TV has hung up, since it knows nobody for this link. The connection comes back by itself")
         for (pause in listOf(300L, 700L, 1_200L, 2_000L)) {
             Thread.sleep(pause)
-            if (runCatching { connect(identity) }.getOrDefault(false)) return
+            if (!runCatching { connect(identity) }.getOrDefault(false)) continue
+            // It tells anew what is in front, which may have changed when it stumbled.
+            Thread.sleep(400)
+            return
         }
         throw IOException("The TV has closed the connection")
     }
@@ -438,8 +477,8 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     }
 
     /** Waits until an app is in front, or a relative of it with another name. False when it does not come, or when the TV has refused. */
-    private fun arrives(app: String, first: String, errorsBefore: Int): Boolean = synchronized(fronts) {
-        val end = System.nanoTime() + ARRIVES * 1_000_000L
+    private fun arrives(app: String, first: String, errorsBefore: Int, patience: Long): Boolean = synchronized(fronts) {
+        val end = System.nanoTime() + patience * 1_000_000L
         while (front != app && (front == first || strangers.any { it in front } || front == "android")) {
             val left = (end - System.nanoTime()) / 1_000_000
             if (left <= 0 || errors != errorsBefore || !isAlive) return@synchronized false
@@ -591,6 +630,9 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
 
         /** How long an app may take to come to the front, and the TV to listen. In milliseconds. */
         private const val ARRIVES = 2_500L
+
+        /** The same for a search, where a wrong "no" would stay. Cheap boxes take their time with an app that has not been used for long. */
+        private const val SLOWLY = 6_000L
         private const val LISTENS = 3_000L
 
         /** In bytes. */
@@ -608,6 +650,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         /** How the notes about an app begin: which way opens it, which ways make the TV hang up, and that it is not there. */
         private const val OPENS = "opens "
         private const val BAD = "bad "
+        private const val SEEN = "seen "
         private const val MISSING = "missing "
         private const val NO_MARKET = "no market"
         private const val NO_STORE = "no store"

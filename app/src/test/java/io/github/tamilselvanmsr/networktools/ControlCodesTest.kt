@@ -227,6 +227,19 @@ class ControlCodesTest {
     }
 
     @Test
+    fun `knows which commands of a device are still free`() {
+        fun remote(vararg codes: String) = IrRemote("", "", GadgetKind.BOX, codes.mapIndexed { index, code -> IrButton("B$index", IrCode.parse(code)!!) })
+        val box = remote("RCMM32 260026 c", "RCMM32 260026 d", "RCMM32 260026 10", "RCMM32 260026 11", "RCMM32 260026 54", "NEC 4 8")
+        val free = box.free()
+        assertEquals(251, free.size)
+        assertTrue("those next to known ones come first", free.take(6).map { it.command }.toSet() == setOf(0xBL, 0xEL, 0xFL, 0x12L, 0x53L, 0x55L))
+        assertTrue(free.all { it.address == 0x260026L })
+        val tv = remote("NECext f700 f30c", "NECext f700 ef10", "NECext f700 f00f", "NECext f700 f10e", "NECext f700 f20d").free()
+        assertTrue("both halves of a command belong together", tv.size == 251 && tv.all { (it.command and 0xFF) xor (it.command shr 8) == 0xFFL })
+        assertTrue("two buttons tell too little", remote("NEC 4 8", "NEC 4 9").free().isEmpty())
+    }
+
+    @Test
     fun `goes on with the brands of the same factory and then with all others`() {
         val library = IrLibrary.parse("=TV|LG|\nPower\tNEC 4 8\n=TV|Kodak|\nPower\tNEC 5 1\n=TV|Westinghouse|\nPower\tNEC 6 1\n=TV|Sony|\nPower\tNEC 6 1\n=BOX|Thomson|\nPower\tNEC 7 1\n")
         assertEquals(listOf("NEC 6 1"), library.guesses(GadgetKind.TV, "westinghouse").map { it.code.write() })
