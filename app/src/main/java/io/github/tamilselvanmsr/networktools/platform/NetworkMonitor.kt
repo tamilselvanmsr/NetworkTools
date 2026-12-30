@@ -318,6 +318,9 @@ class NetworkMonitor(context: Context, private val store: Store) {
         return ownNetworks().firstOrNull { it.first.name == option.interfaceName }?.let { (item, subnet) -> ownLan(item, subnet) } ?: main
     }
 
+    /** Whether devices at home can be reached at all: over Wi-Fi, a cable, this phone's own hotspot, or a VPN that may lead there. Never over mobile data. */
+    fun reachesLan(): Boolean = lanTarget() != null || connections().any { it.vpn }
+
     /** What a LAN scan covers by default: the Wi-Fi or Ethernet network, or this phone's own hotspot. */
     fun lanTarget(): Lan? {
         val network = lanNetwork()

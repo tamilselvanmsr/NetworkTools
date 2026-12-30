@@ -184,7 +184,8 @@ data class IrRemote(val brand: String, val model: String, val kind: GadgetKind, 
      */
     fun free(): List<KnownIr> {
         val (group, own) = buttons.mapNotNull { it.code as? KnownIr }.groupBy { it.protocol to it.address }.maxByOrNull { it.value.size } ?: return emptyList()
-        if (own.size < 5) return emptyList()
+        // A few buttons of a mixed remote tell too little about where they belong.
+        if (own.size < 5 && own.size < buttons.size) return emptyList()
         val (protocol, address) = group
         val known = own.mapTo(HashSet()) { it.command }
         // In the longer form of NEC, the second half of a command mostly repeats the first one upside down.

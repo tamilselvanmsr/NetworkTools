@@ -44,6 +44,9 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
   infrared remote to join the two. From then on the remote sends its buttons by infrared, and the rest over the Wi-Fi.
 - **Find missing buttons** below an infrared remote sends the codes that are still free, one by one, and you say when something happens. That way you find
   buttons whose codes nobody has published. A code may also open a menu or change a setting, so stop when that is not what you want.
+- **Deep search** is for a TV or box that no list knows, such as many small brands. The app makes up power codes from the addresses and commands that real
+  TVs have, about nine a second, for up to 17 minutes. Turn the TV on by its own button, lay the phone in front of it, and touch the large button as soon
+  as the TV goes off. Up to eight questions then find the right code. It only ever sends power codes.
 - **Boxes in India:** Airtel Digital TV, Tata Play and d2h come with the app. Nobody has published codes for Jio, Dish TV, Sun Direct and the Airtel
   Xstream box. Boxes with Android TV need no infrared: the app controls them over the Wi-Fi.
 - **Get the collection** there fetches a public collection of about 2,000 more remotes once (13 MB) and keeps it on the phone, with
@@ -68,6 +71,15 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
 Some devices only obey their maker's app, such as those by Tuya (Smart Life) and Xiaomi, which want a secret key, and those that
 belong to Apple Home or Matter. The app shows them with the reason. It does not break into anything: what asks for a
 confirmation or a login gets one from you.
+
+## What stays connected
+
+- **Connected now** lists what really is connected at this moment. Your devices on the Wi-Fi move there by themselves as soon as they answer while the
+  Control page is open, and each gets a quiet notification.
+- **Without Wi-Fi,** the app rests: it tries nothing, and sends nothing over mobile data. The devices go back to *My devices* and say *Not on your Wi-Fi*.
+  When the phone is back and you open the app, those that were connected before come back.
+- **Disconnect** counts until you open the page of that device again.
+- A device that does not answer for a minute, such as a lamp behind a wall switch, goes back to *My devices* as well.
 
 ## Android TV and Google TV
 

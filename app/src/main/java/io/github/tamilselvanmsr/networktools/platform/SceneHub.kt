@@ -184,11 +184,12 @@ class SceneHub(private val context: Context, private val services: Services) {
         Journal.step(control.gadget.place, "Scene", "Is to be: ${wish.describe()}")
         control.begin(quiet = true)
         try {
-            if (control.state.value is ControlState.Failed) control.retry()
+            if (control.state.value is ControlState.Failed || control.state.value == ControlState.Offline) control.retry()
             suspend fun settle(limit: Long) = withTimeoutOrNull(limit) { control.state.first { it !is ControlState.Connecting } } == ControlState.Ready
             var isReady = settle(5_500)
             // What only answers after a wake-up call was asleep before.
             val wasAsleep = !isReady
+            if (control.state.value == ControlState.Offline) return step(SceneStep.State.SILENT, "This phone is not on your Wi-Fi")
             if (!isReady && control.state.value != ControlState.Unpaired && wish.wantsOn && control.rouse()) isReady = withTimeoutOrNull(24_000) {
                 // A TV takes its time from the wake-up call to the first answer.
                 while (true) {

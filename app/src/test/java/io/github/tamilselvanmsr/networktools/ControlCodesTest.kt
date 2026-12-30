@@ -11,10 +11,12 @@ import io.github.tamilselvanmsr.networktools.core.control.Beam
 import io.github.tamilselvanmsr.networktools.core.control.BluetoothLine
 import io.github.tamilselvanmsr.networktools.core.control.CannotDo
 import io.github.tamilselvanmsr.networktools.core.control.CountingStream
+import io.github.tamilselvanmsr.networktools.core.control.DeepSearch
 import io.github.tamilselvanmsr.networktools.core.control.Dial
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.GattValue
+import io.github.tamilselvanmsr.networktools.core.control.Halving
 import io.github.tamilselvanmsr.networktools.core.control.Hid
 import io.github.tamilselvanmsr.networktools.core.control.Host
 import io.github.tamilselvanmsr.networktools.core.control.IrButton
@@ -236,7 +238,41 @@ class ControlCodesTest {
         assertTrue(free.all { it.address == 0x260026L })
         val tv = remote("NECext f700 f30c", "NECext f700 ef10", "NECext f700 f00f", "NECext f700 f10e", "NECext f700 f20d").free()
         assertTrue("both halves of a command belong together", tv.size == 251 && tv.all { (it.command and 0xFF) xor (it.command shr 8) == 0xFFL })
-        assertTrue("two buttons tell too little", remote("NEC 4 8", "NEC 4 9").free().isEmpty())
+        assertTrue("two buttons of a mixed remote tell too little", remote("NEC 4 8", "NEC 4 9", "SIRC 1 15").free().isEmpty())
+        assertEquals("one button that was found is enough to go on", 255, remote("NEC 4 8").free().size)
+    }
+
+    @Test
+    fun `makes up power codes and finds the right one by halves`() {
+        val library = File("src/main/assets/remotes.dat").inputStream().use(IrLibrary::load)
+        val codes = DeepSearch.plan(library, GadgetKind.TV)
+        assertEquals("No code comes twice", codes.size, codes.toSet().size)
+        assertTrue("${codes.size}", codes.size in 5_000..9_000)
+        val real = library.guesses(GadgetKind.TV).map { it.code }.toSet()
+        assertTrue("what the list has was tried before", codes.none { it in real })
+        assertTrue("nothing for factories", codes.none { it.address and 0xFF == 0x88L || it.address == 0x8800L })
+        assertTrue("less than 20 minutes: ${DeepSearch.seconds(codes, 0)}", DeepSearch.seconds(codes, 0) in 600..1_200)
+        for (at in listOf(0, 7, DeepSearch.blocks(codes) - 1)) {
+            val signal = DeepSearch.signal(codes.drop(at * DeepSearch.BLOCK).take(DeepSearch.BLOCK))
+            assertTrue("Android takes two seconds at most: ${signal.micros}", signal.micros <= 1_900_000 && signal.times.size % 2 == 0)
+        }
+        // The TV obeys one code. Somebody notices it three blocks later.
+        val right = codes[1_000]
+        var state = Halving(DeepSearch.suspects(codes, 1_000 / DeepSearch.BLOCK + 3))
+        assertTrue(right in state.pool)
+        var questions = 0
+        while (state.found == null) {
+            questions++
+            assertTrue(state.half.isNotEmpty())
+            state = state.answer(right in state.half)!!
+        }
+        assertEquals(right, state.found)
+        assertTrue("$questions questions", questions <= 8)
+        assertEquals("Something else has turned it off", null, Halving(listOf(right)).answer(false))
+        // The remote has the button that works, and those of a remote with the same address.
+        val found = DeepSearch.remotes(library, GadgetKind.TV, KnownIr(IrProtocol.named("NEC")!!, 4, 0x77), "Westinghouse")
+        assertTrue(found.size > 1 && found.all { it[Key.POWER] == KnownIr(IrProtocol.named("NEC")!!, 4, 0x77) })
+        assertEquals("Westinghouse" to 1, found.last().let { it.title to it.buttons.size })
     }
 
     @Test

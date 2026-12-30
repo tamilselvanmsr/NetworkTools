@@ -36,9 +36,11 @@ import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.Pace
 import io.github.tamilselvanmsr.networktools.core.control.Sighting
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.core.control.Ties
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.components.clock
 import io.github.tamilselvanmsr.networktools.ui.screens.HomeTab
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -72,8 +74,15 @@ class NearbyService : Service() {
     private var following: Job? = null
     private var lastStart = 0
 
-    /** What each notification number stands for now, so that those that are gone can be taken away. */
-    private var shown = setOf<String>()
+    /** What each notification stands for now, so that those that are gone can be taken away, and only those that say something new are sent again. */
+    private var shown = mapOf<String, Live>()
+
+    /** The device whose notification stands for the service itself, and what it says. */
+    private var anchor: String? = null
+    private var said: Live? = null
+
+    /** Whose notification somebody has swiped away. It does not come back until the device has been disconnected in between. */
+    private val hidden = ConcurrentHashMap.newKeySet<String>()
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -89,8 +98,9 @@ class NearbyService : Service() {
         notifications.createNotificationChannel(NotificationChannel(SEARCH, "Looking around", NotificationManager.IMPORTANCE_LOW).apply { description = "Shown while the phone looks for new devices in the background" })
         notifications.createNotificationChannel(NotificationChannel(CONNECTED, "Connected devices", NotificationManager.IMPORTANCE_LOW).apply { description = "One for each device that stays connected, with a way back to its page" })
         notifications.createNotificationChannel(NotificationChannel(FOUND, "New devices", NotificationManager.IMPORTANCE_HIGH).apply { description = "When somebody new turns up on the network or over Bluetooth" })
-        val first = if (watch.isOn.value) null else hub.held.value.firstOrNull()?.let { liveNotification(live(it.appliance, it.control.state.value, it.control.doing.value, it.control.skills.value)) }
-        if (!stand(first ?: searchNotification(watch.look.value, watch.pace.value))) return
+        val first = if (watch.isOn.value) null else hub.held.value.firstOrNull()?.let { live(it.appliance, it.control.state.value, it.control.doing.value, it.control.skills.value) }
+        anchor = first?.id
+        if (!stand(first?.let(::liveNotification) ?: searchNotification(watch.look.value, watch.pace.value))) return
         ContextCompat.registerReceiver(this, screen, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             watch.isOn.collect { isOn ->
@@ -145,6 +155,7 @@ class NearbyService : Service() {
                 ControlState.Connecting -> "Connecting…"
                 is ControlState.Failed -> "Connection lost, trying again"
                 ControlState.Unpaired -> "Has to be paired again"
+                ControlState.Offline -> "Waits for the Wi-Fi"
                 ControlState.Ready -> null
             },
             isOn?.let { if (it) "On" else "Off" }, doing.climate?.takeIf { it.on }?.let { "${it.mode.label} ${it.temperature}°" }, doing.title.ifEmpty { null } ?: doing.source.ifEmpty { null }, doing.volume?.let { "Volume $it" }, doing.brightness?.let { "Brightness $it %" }, doing.speed?.let { "Speed $it" },
@@ -161,15 +172,21 @@ class NearbyService : Service() {
     }
 
     private fun show(scene: Scene) {
-        val lives = scene.connected.map { it to liveNotification(it) }
-        // One of them has to stand for the service itself. That is the search, or else the first device.
-        val first = if (scene.isOn) searchNotification(scene.look, scene.pace) else lives.first().second
-        if (!stand(first)) return
-        val others = if (scene.isOn) lives else lives.drop(1)
-        for ((live, notification) in others) notifications.notify(live.id, NUMBER, notification)
-        val now = others.mapTo(HashSet()) { it.first.id }
-        for (gone in shown - now) notifications.cancel(gone, NUMBER)
-        shown = now
+        hidden.retainAll(scene.connected.mapTo(HashSet()) { it.id })
+        // One of them has to stand for the service itself. That is the search, or else a device, which stays the same when others come.
+        val first = if (scene.isOn) null else Ties.anchor(anchor, scene.connected.map { it.id })
+        val base = scene.connected.firstOrNull { it.id == first }
+        if (base == null) {
+            if (!stand(searchNotification(scene.look, scene.pace))) return
+        } else if (base != said || first != anchor) {
+            if (base.id !in hidden || first != anchor) if (!stand(liveNotification(base))) return
+        }
+        anchor = first
+        said = base
+        val others = scene.connected.filter { it.id != first }
+        for (live in others) if (live.id !in hidden && shown[live.id] != live) notifications.notify(live.id, NUMBER, liveNotification(live))
+        for (gone in shown.keys - others.mapTo(HashSet()) { it.id }) notifications.cancel(gone, NUMBER)
+        shown = others.associateBy { it.id }
     }
 
     private fun page(tool: String, argument: String): PendingIntent = pageOf(tool, argument)
@@ -211,7 +228,7 @@ class NearbyService : Service() {
             // No live update, which would take up the island around the camera all the time.
             .setRequestPromotedOngoing(false)
             // Android folds the notifications of an app into one, and then nobody sees which devices they are. Each in a group of its own stays apart.
-            .setGroup("device ${live.id}").setLargeIcon(portrait(live.kind))
+            .setGroup("device ${live.id}").setLargeIcon(portrait(live.kind)).setDeleteIntent(order(HIDE, live.id))
         for ((label, key) in live.actions) builder.addAction(0, label, order(PRESS, live.id, key))
         return builder.addAction(0, "Disconnect", order(LET_GO, live.id)).build()
     }
@@ -278,6 +295,7 @@ class NearbyService : Service() {
                     setAlarm()
                 }
             }
+            HIDE -> hidden += argument
             LET_GO -> if (argument.startsWith("sound:")) disconnect(argument) else hub.letGo(argument)
             PRESS -> hub.held.value.firstOrNull { it.appliance.id == argument }?.control?.let { control ->
                 val key = intent?.getStringExtra(EXTRA)
@@ -313,7 +331,7 @@ class NearbyService : Service() {
         runCatching { unregisterReceiver(screen) }
         runCatching { getSystemService(AlarmManager::class.java).cancel(order(WAKE)) }
         scope.cancel()
-        for (one in shown) notifications.cancel(one, NUMBER)
+        for (one in shown.keys) notifications.cancel(one, NUMBER)
         if (awake.isHeld) awake.release()
         super.onDestroy()
     }
@@ -333,6 +351,7 @@ class NearbyService : Service() {
         private const val LOOK = "look"
         private const val WAKE = "wake"
         private const val LET_GO = "let go"
+        private const val HIDE = "hide"
         private const val PRESS = "press"
         private const val DISMISS = "dismiss"
         private const val SWITCH = "SWITCH"

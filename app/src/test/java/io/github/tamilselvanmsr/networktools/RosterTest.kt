@@ -23,6 +23,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Quick
 import io.github.tamilselvanmsr.networktools.core.control.Roster
 import io.github.tamilselvanmsr.networktools.core.control.SeenDevice
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.core.control.Ties
 import io.github.tamilselvanmsr.networktools.core.control.Tiles
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.UsbNames
@@ -259,5 +260,29 @@ class RosterTest {
         // Two for the list of USB, then the maker, the product and the version, each with the small end first.
         assertEquals("Logitech MX Master 3 · 046D:B023 · version 1.10", Names.ofModel(bytes(2, 0x6D, 0x04, 0x23, 0xB0, 0x10, 0x01)))
         assertNull(Names.ofModel(bytes(2, 0x6D)))
+    }
+}
+
+class TiesTest {
+    @Test
+    fun `what somebody has disconnected stays that way until somebody wants it back`() {
+        val ties = Ties().held("lamp", isAsked = false).held("tv", isAsked = true)
+        assertEquals(setOf("lamp", "tv"), ties.wanted)
+        val released = ties.released("lamp")
+        assertEquals(setOf("tv"), released.wanted)
+        assertEquals("the app itself does not overrule it", released, released.held("lamp", isAsked = false))
+        assertEquals(false, released.mayHold("lamp"))
+        assertEquals(setOf("lamp", "tv"), released.held("lamp", isAsked = true).wanted)
+        assertEquals(released, Ties.parse(released.toJson()))
+        assertEquals(Ties(), Ties.parse("nonsense"))
+    }
+
+    @Test
+    fun `the notification of one device never moves because another one comes`() {
+        fun anchor(before: String?, vararg all: String) = Ties.anchor(before, all.toList())
+        assertEquals("headset", anchor(null, "headset"))
+        assertEquals("headset", anchor("headset", "tv", "headset"))
+        assertEquals("tv", anchor("headset", "tv"))
+        assertEquals(null, anchor("tv"))
     }
 }

@@ -379,6 +379,7 @@ class Widgets(private val context: Context, private val services: Services) {
             ControlState.Ready -> note(mapOf(appliance.id to control.doing.value.let { LastState(it.brief(), it.on ?: it.climate?.on, now) }))
             is ControlState.Failed -> note(mapOf(appliance.id to LastState("Does not answer", null, now, isTrouble = true)))
             ControlState.Connecting, ControlState.Unpaired -> return
+            ControlState.Offline -> note(mapOf(appliance.id to LastState("Not on your Wi-Fi", null, now, isTrouble = true)))
         }
         paint(WidgetKind.DEVICES)
         paint(WidgetKind.REMOTE)
@@ -389,7 +390,7 @@ class Widgets(private val context: Context, private val services: Services) {
         val control = hub.control(appliance.best)
         control.begin(quiet = true)
         try {
-            if (control.state.value is ControlState.Failed) control.retry()
+            if (control.state.value is ControlState.Failed || control.state.value == ControlState.Offline) control.retry()
             val state = withTimeoutOrNull(4_500) { control.state.first { it !is ControlState.Connecting } }
             if (state != ControlState.Ready) return note(appliance.id, LastState("Does not answer", null, System.currentTimeMillis(), isTrouble = true))
             withTimeoutOrNull(1_500) { control.doing.first { it != Doing() } }
@@ -429,9 +430,10 @@ class Widgets(private val context: Context, private val services: Services) {
         Journal.step(control.gadget.place, "Widget", "Somebody has touched “${quick.label}”")
         control.begin(quiet = true)
         try {
-            if (control.state.value is ControlState.Failed) control.retry()
+            if (control.state.value is ControlState.Failed || control.state.value == ControlState.Offline) control.retry()
             val state = withTimeoutOrNull(5_500) { control.state.first { it !is ControlState.Connecting } }
-            if (state == ControlState.Unpaired) note(id, LastState("Has to be paired first", null, System.currentTimeMillis(), isTrouble = true))
+            if (state == ControlState.Offline) note(id, LastState("Not on your Wi-Fi", null, System.currentTimeMillis(), isTrouble = true))
+            else if (state == ControlState.Unpaired) note(id, LastState("Has to be paired first", null, System.currentTimeMillis(), isTrouble = true))
             else if (state != ControlState.Ready) {
                 // A TV that sleeps hears nothing but its own name.
                 val canWake = quick == Quick.POWER && "mac" in control.gadget.details

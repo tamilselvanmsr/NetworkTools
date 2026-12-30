@@ -371,6 +371,7 @@ fun WishScreen(id: String, onBack: () -> Unit, model: SceneModel = viewModel()) 
         if (editor == null) {
             val canWake = "mac" in gadget.details && !gadget.way.isNear
             if (state is ControlState.Failed) item(key = "failed") { Notice("It does not answer. To set what it does, it has to be on once.", Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else control.retry() } }
+            else if (state == ControlState.Offline) item(key = "offline") { Notice("This phone is on no Wi-Fi, so the device cannot say what it can do.", Tone.WARNING) }
             else if (state == ControlState.Unpaired) item(key = "strange") { Notice("It has to be paired with this phone first. Open its own page on the Control page for that.", Tone.WARNING) }
             else item(key = "wait") { Notice("Asking the device what it can do…") }
             return@ToolScreen

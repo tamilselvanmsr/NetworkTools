@@ -255,24 +255,10 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 TvPad(pad, if (isTall) Modifier.fillParentMaxHeight() else Modifier, typing) {
                     val failed = state as? ControlState.Failed
                     val canWake = "mac" in gadget.details && !gadget.way.isNear
-                    StatusLine(gadget, appliance.ways, state, net?.doing ?: doing, hint, problem ?: failed?.message ?: netProblem, if (failed == null) "" else if (canWake) "Wake up" else "Try again", { if (canWake) control.press(Key.POWER) else control.retry() }) { way = it.key }
+                    StatusLine(gadget, appliance.ways, state, net?.doing ?: doing, hint, problem ?: failed?.message ?: OFFLINE.takeIf { state == ControlState.Offline } ?: netProblem, if (failed == null) "" else if (canWake) "Wake up" else "Try again", { if (canWake) control.press(Key.POWER) else control.retry() }) { way = it.key }
                 }
             }
             item(key = "extras") { TvExtras(pad) }
-            if (gadget.way == Way.INFRARED && net == null) saved.orEmpty().filter { other -> other.id != id && other.ways.none { it.way == Way.INFRARED } && other.ways.any { it.way == Way.ANDROID_TV } }.takeIf { it.isNotEmpty() && appliance.ways.size == 1 && mine != null }?.let { boxes ->
-                item(key = "join") {
-                    JoinPanel(boxes) { box ->
-                        model.change {
-                            model.hub.book.join(id, box.id)
-                            onBack()
-                            open(Tool.GADGET, box.id)
-                        }
-                    }
-                }
-            }
-            if (gadget.way == Way.INFRARED) remote?.takeIf { it.scheme == null }?.let { own ->
-                item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", "Tries the codes that are still free, one by one, such as those for apps", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
-            }
         }
         if (!isRemote) item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
         if (!isRemote && appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget, { it.way.asks && !model.hub.book.isSettled(it) }) { way = it.key } }
@@ -280,6 +266,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         ask?.let { question -> item(key = "ask") { AskPanel(question) } }
         if (!isRemote && hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
         if (!isRemote && problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
+        if (!isRemote && state == ControlState.Offline) item(key = "offline") { Notice(OFFLINE, Tone.WARNING) }
         (state as? ControlState.Failed)?.takeIf { !isRemote }?.let { failed ->
             item(key = "failed") {
                 val canWake = "mac" in gadget.details && !gadget.way.isNear && !control.isStrange
@@ -289,6 +276,20 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         if (skills != Skills()) {
             if (!pad.hasScreen) item(key = "pad") { PadFor(pad) }
         } else if (state == ControlState.Connecting && hint.isEmpty() && ask == null && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
+        if (gadget.way == Way.INFRARED && net == null && pad.hasScreen) saved.orEmpty().filter { other -> other.id != id && other.ways.none { it.way == Way.INFRARED } && other.ways.any { it.way == Way.ANDROID_TV } }.takeIf { it.isNotEmpty() && appliance.ways.size == 1 && mine != null }?.let { boxes ->
+            item(key = "join") {
+                JoinPanel(boxes) { box ->
+                    model.change {
+                        model.hub.book.join(id, box.id)
+                        onBack()
+                        open(Tool.GADGET, box.id)
+                    }
+                }
+            }
+        }
+        if (gadget.way == Way.INFRARED) remote?.takeIf { it.scheme == null }?.let { own ->
+            item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", "Tries the codes that are still free, one by one, such as those for apps", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
+        }
         if (gadget.way == Way.SOUND) item(key = "sound") { SoundPanel(gadget.address, model, open) }
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
@@ -318,6 +319,8 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     )
 }
 
+private const val OFFLINE = "This phone is on no Wi-Fi. It connects by itself as soon as it is back."
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remote: SavedRemote?, isAway: Boolean) {
@@ -337,6 +340,7 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
             ControlState.Ready -> if (isAway) Label("Not connected", Tint.SLATE) else Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
             is ControlState.Failed -> Label("Not connected", Tint.RED)
             ControlState.Unpaired -> Label("Not paired", Tint.SLATE)
+            ControlState.Offline -> Label("No Wi-Fi", Tint.SLATE)
         }
     }
 }
