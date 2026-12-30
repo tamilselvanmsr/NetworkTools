@@ -1,40 +1,37 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
 import android.app.Application
-import android.text.format.DateUtils
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.DevicesOther
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,21 +41,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.Problems
+import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
 import io.github.tamilselvanmsr.networktools.core.lan.Passage
 import io.github.tamilselvanmsr.networktools.core.lan.PresenceBook
 import io.github.tamilselvanmsr.networktools.core.lan.Resident
+import io.github.tamilselvanmsr.networktools.core.lan.Stay
 import io.github.tamilselvanmsr.networktools.core.uniqueKeys
 import io.github.tamilselvanmsr.networktools.platform.HomePace
 import io.github.tamilselvanmsr.networktools.platform.HomeService
@@ -67,23 +69,31 @@ import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.BusyButton
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
+import io.github.tamilselvanmsr.networktools.ui.components.FactPanel
 import io.github.tamilselvanmsr.networktools.ui.components.Hairline
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
+import io.github.tamilselvanmsr.networktools.ui.components.Meter
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
+import io.github.tamilselvanmsr.networktools.ui.components.Section
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.ago
-import io.github.tamilselvanmsr.networktools.ui.components.clock
+import io.github.tamilselvanmsr.networktools.ui.components.count
+import io.github.tamilselvanmsr.networktools.ui.components.dayName
+import io.github.tamilselvanmsr.networktools.ui.components.fact
+import io.github.tamilselvanmsr.networktools.ui.components.howLong
 import io.github.tamilselvanmsr.networktools.ui.components.rememberNotifications
-import io.github.tamilselvanmsr.networktools.ui.components.shortly
+import io.github.tamilselvanmsr.networktools.ui.components.timeAndDay
+import io.github.tamilselvanmsr.networktools.ui.components.timeOfDay
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
-import java.text.DateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -127,9 +137,19 @@ class PresenceModel(application: Application) : ToolModel(application) {
     }
 }
 
-/** Who is on the home network, and who came and left when. */
+/** The time, again and again, so that lengths of time go on although nothing happens. */
 @Composable
-fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewModel()) {
+private fun rememberNow(): State<Long> = produceState(System.currentTimeMillis()) {
+    while (true) {
+        delay(20_000)
+        value = System.currentTimeMillis()
+    }
+}
+
+/** Who is on the home network, and who came and left when. @param key of the device whose page to show, or "" for all of them */
+@Composable
+fun PresenceScreen(key: String, onBack: () -> Unit, open: Open, model: PresenceModel = viewModel()) {
+    if (key.isNotEmpty()) return ResidentPage(key, onBack, open, model)
     val book by model.home.book.collectAsState()
     val isOn by model.home.wants.collectAsState()
     val tells by model.home.tells.collectAsState()
@@ -142,14 +162,7 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
         isHidden = HomeService.isHidden(context)
         onPauseOrDispose { }
     }
-    // The times go on although nothing happens.
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(30_000)
-            value = System.currentTimeMillis()
-        }
-    }
-    var chosen by rememberSaveable { mutableStateOf("") }
+    val now by rememberNow()
     var showsAll by rememberSaveable { mutableStateOf(false) }
     ToolScreen(Tool.PRESENCE.title, onBack) {
         if (book.home.isEmpty()) {
@@ -167,7 +180,7 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
         val here = book.residents.filter { it.isHere }
         item(key = "head") {
             Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                Toggle("Watch “${book.homeName}”", if (!isOn) "Paused. Nothing is written down" else if (book.lookedAt == 0L) "The first look is on its way" else "${here.size} of ${book.residents.size} are here, looked ${ago(book.lookedAt, now)}", isOn, icon = Icons.Rounded.Home) { model.turn(it) }
+                Toggle("Watch “${book.homeName}”", if (!isOn) "Paused. Nothing is written down" else if (book.lookedAt == 0L) "The first look is on its way" else "${here.size} of ${book.residents.size} are here, looked ${ago(book.lookedAt, maxOf(now, book.lookedAt))}", isOn, icon = Icons.Rounded.Home) { model.turn(it) }
                 Hairline()
                 Toggle("Tell me about everybody", "Sound and vibration when a device connects or loses the connection", tells, enabled = isOn, icon = Icons.Rounded.Notifications) { on ->
                     if (on && !notifications.isAllowed) notifications.ask()
@@ -195,11 +208,12 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
         fun list(title: String, all: List<Resident>) {
             if (all.isEmpty()) return
             item(key = title) { SectionTitle(title, trailing = "${all.count { it.isHere }} of ${all.size} here") }
-            itemsIndexed(all, key = uniqueKeys(all) { "$title ${it.key}" }) { index, one -> ListRow(index == 0, index == all.lastIndex) { ResidentRow(one, book, now) { chosen = one.key } } }
+            itemsIndexed(all, key = uniqueKeys(all) { "$title ${it.key}" }) { index, one -> ListRow(index == 0, index == all.lastIndex) { ResidentRow(one, book, now) { open(Tool.PRESENCE, one.key) } } }
         }
         list("People", people)
         list(if (people.isEmpty()) "Devices" else "Other devices", things)
         if (people.isEmpty() && things.isNotEmpty()) item(key = "people") { Text("Touch a phone and turn on “Belongs to somebody” to see it at the top, with the name of the person.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (book.residents.isNotEmpty()) item(key = "legend") { DayLegend() }
         if (book.passages.isNotEmpty()) {
             item(key = "history") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -207,14 +221,18 @@ fun PresenceScreen(onBack: () -> Unit, open: Open, model: PresenceModel = viewMo
                     TextButton(onClick = model.home::clear, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Clear") }
                 }
             }
-            val shown = if (showsAll) book.passages.take(200) else book.passages.take(12)
-            itemsIndexed(shown, key = uniqueKeys(shown) { "${it.key} ${it.time} ${it.isHere}" }) { index, passage -> ListRow(index == 0, index == shown.lastIndex) { PassageRow(passage) } }
-            if (!showsAll && book.passages.size > shown.size) item(key = "more") { TextButton(onClick = { showsAll = true }) { Text("Show more") } }
+            val history = book.history()
+            val shown = history.take(if (showsAll) 300 else 15)
+            for ((day, passages) in shown.groupBy { dayOf(it.time) }) {
+                item(key = "day $day") { DayTitle(dayName(day)) }
+                itemsIndexed(passages, key = uniqueKeys(passages) { "${it.key} ${it.time} ${it.isHere}" }) { index, passage -> ListRow(index == 0, index == passages.lastIndex) { PassageRow(passage, book) { open(Tool.PRESENCE, passage.key) } } }
+            }
+            if (!showsAll && history.size > shown.size) item(key = "more") { TextButton(onClick = { showsAll = true }) { Text("Show more") } }
+            if (history.size < book.passages.size) item(key = "short") { Quiet("Breaks of less than five minutes are left out here. The page of each device counts them.") }
         }
         item(key = "fair") { Fairness() }
         item(key = "forget") { TextButton(onClick = model.home::reset) { Text("Forget this home and everything about it", color = MaterialTheme.colorScheme.error) } }
     }
-    book.find(chosen)?.let { one -> ResidentSheet(one, model, open) { chosen = "" } }
 }
 
 @Composable
@@ -223,87 +241,204 @@ private fun Fairness() = Text(
     Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
-/** Since when somebody is here or away, in words. */
-fun sinceText(one: Resident): String = when {
-    one.isHere && one.missed > 0 && one.since == 0L -> "Here, but silent since ${shortly(one.seen)}"
-    one.isHere -> if (one.since == 0L) "Here" else "Here since ${shortly(one.since)}"
-    one.since > 0 -> "Away since ${shortly(one.since)}"
-    else -> "Away"
+/** A sentence in small letters. */
+@Composable
+private fun Quiet(text: String) = Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun DayTitle(text: String) = Text(text, Modifier.padding(start = 4.dp, top = 6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+private fun dayOf(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
+
+/** How long somebody has been here or away, in words. @param stays the latest first */
+fun standing(one: Resident, stays: List<Stay>, now: Long): String {
+    val last = stays.firstOrNull()
+    val left = last?.until ?: one.since.takeIf { it > 0 }
+    return when {
+        one.isHere && last != null -> (if (last.isSure) "Here for " else "Here for at least ") + howLong(last.length(now))
+        one.isHere -> "Here"
+        left != null -> "Away for ${howLong(maxOf(0, now - left))}"
+        else -> "Away"
+    }
 }
+
+/** When that began. "" when nobody has seen it. */
+fun beginning(one: Resident, stays: List<Stay>): String {
+    val last = stays.firstOrNull()
+    val left = last?.until ?: one.since.takeIf { it > 0 }
+    return when {
+        one.isHere && last != null -> if (last.isSure) "Since ${timeAndDay(last.from)}" else "Already here at ${timeAndDay(last.from)}"
+        !one.isHere && left != null -> "Left at ${timeAndDay(left)}"
+        else -> ""
+    }
+}
+
+private val Resident.picture: ImageVector get() = if (kind == DeviceKind.UNKNOWN) (if (isPerson) Icons.Rounded.Person else Icons.Rounded.DevicesOther) else kind.icon()
 
 @Composable
 fun ResidentRow(one: Resident, book: PresenceBook, now: Long, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp)) {
+    val stays = remember(book, one.key) { book.stays(one.key) }
+    Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Show the history", onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTile(if (one.isPerson) Icons.Rounded.Person else Icons.Rounded.Devices, active = one.isHere && one.isPerson, dimmed = !one.isHere)
+            IconTile(one.picture, active = one.isHere && one.isPerson, dimmed = !one.isHere)
             Column(Modifier.weight(1f)) {
                 Text(one.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(sinceText(one), style = MaterialTheme.typography.bodySmall, color = if (one.isHere) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(standing(one, stays, now), style = MaterialTheme.typography.bodyMedium, color = if (one.isHere) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant)
+                beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (!one.tells) Icon(Icons.Rounded.NotificationsOff, contentDescription = "No notifications", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (one.isPerson) DayBar(book.spans(one.key, now - DAY, now), now - DAY, now, Modifier.padding(start = 52.dp, top = 8.dp))
+        DayBar(book.spans(one.key, now - DAY, now), book.unknown(one.key, now - DAY, now), now - DAY, now, Modifier.padding(start = 52.dp, top = 8.dp))
     }
 }
 
 private const val DAY = 86_400_000L
 
-/** The last 24 hours as a bar that is filled for the time at home, with the hours below it. */
+/**
+ * The last 24 hours as a bar with the hours below it.
+ *
+ * @param spans at home
+ * @param unknown while nobody was watching. What is drawn there is paler, or only a line
+ */
 @Composable
-fun DayBar(spans: List<LongRange>, from: Long, until: Long, modifier: Modifier = Modifier) {
+fun DayBar(spans: List<LongRange>, unknown: List<LongRange>, from: Long, until: Long, modifier: Modifier = Modifier) {
     val on = AppTheme.signals.good
-    val off = MaterialTheme.colorScheme.surfaceContainerHighest
+    val off = MaterialTheme.colorScheme.outlineVariant
     val total = (until - from).toFloat()
-    Column(modifier.fillMaxWidth().semantics { contentDescription = "At home in the last 24 hours: " + spans.joinToString { "${clock(it.first)} to ${clock(it.last)}" }.ifEmpty { "not at all" } }) {
-        Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
-            drawRect(off)
-            for (span in spans) drawRect(on, Offset((span.first - from) / total * size.width, 0f), Size(((span.last - span.first) / total * size.width).coerceAtLeast(2.dp.toPx()), size.height))
+    Column(modifier.fillMaxWidth().semantics { contentDescription = "At home in the last 24 hours: " + spans.joinToString { "${timeOfDay(it.first)} to ${timeOfDay(it.last)}" }.ifEmpty { "not at all" } }) {
+        Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+            fun part(range: LongRange, color: Color, height: Float) = drawRect(color, Offset((range.first - from) / total * size.width, (size.height - height) / 2), Size(((range.last - range.first) / total * size.width).coerceAtLeast(2.dp.toPx()), height))
+            val thin = 2.dp.toPx()
+            // Away is a grey bar, and where nobody has looked there is only a line.
+            var at = from
+            for (gap in unknown.sortedBy { it.first }) {
+                if (gap.first > at) part(at..gap.first, off, size.height)
+                at = maxOf(at, gap.last)
+            }
+            if (at < until) part(at..until, off, size.height)
+            for (gap in unknown) part(gap, off, thin)
+            for (span in spans) part(span, on, size.height)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            for (time in listOf(from, (from + until) / 2, until)) Text(if (time == until) "Now" else clock(time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            for (time in listOf(from, (from + until) / 2, until)) Text(if (time == until) "Now" else timeOfDay(time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
+/** What the colours of the bars stand for. */
 @Composable
-private fun PassageRow(passage: Passage) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+fun DayLegend() = Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    @Composable
+    fun Entry(text: String, color: Color, height: Dp) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(16.dp).height(height).background(color))
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Entry("At home", AppTheme.signals.good, 10.dp)
+    Entry("Away", MaterialTheme.colorScheme.outlineVariant, 10.dp)
+    Entry("Not watched", MaterialTheme.colorScheme.outlineVariant, 2.dp)
+}
+
+@Composable
+private fun PassageRow(passage: Passage, book: PresenceBook, onClick: () -> Unit) {
+    val lasted = remember(book, passage) { book.lasted(passage) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(if (passage.isHere) Icons.AutoMirrored.Rounded.Login else Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = if (passage.isHere) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         Column(Modifier.weight(1f)) {
-            Text(passage.title + if (passage.isHere) " connected" else " lost the connection", style = MaterialTheme.typography.bodyMedium)
-            if (!passage.isSeen) Text("Some time earlier, while nobody was watching", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(book.find(passage.key)?.title ?: passage.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val length = if (lasted == null) "" else if (passage.isHere) ", was away for ${howLong(lasted)}" else ", was here for ${howLong(lasted)}"
+            Text((if (passage.isHere) "Connected" else "Left") + if (passage.isSeen) length else " some time before, while nobody was watching", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(shortlyWithDay(passage.time), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(timeOfDay(passage.time), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
-/** "14:05", or with the day in front when that was not today. */
-private fun shortlyWithDay(time: Long): String = if (DateUtils.isToday(time)) clock(time) else "${DateFormat.getDateInstance(DateFormat.SHORT).format(Date(time))}, ${clock(time)}"
-
-@OptIn(ExperimentalMaterial3Api::class)
+/** Everything about one device: how long it has been here, its days, every stay, and what to do when it comes and goes. */
 @Composable
-private fun ResidentSheet(one: Resident, model: PresenceModel, open: Open, onClose: () -> Unit) {
-    var label by rememberSaveable(one.key) { mutableStateOf(one.label) }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(one.title, style = MaterialTheme.typography.titleLarge)
-            Text(listOf(sinceText(one), one.ip).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedTextField(label, { text ->
-                label = text.replace('\n', ' ').take(40)
-                model.home.edit(one.key) { it.copy(label = label.trim()) }
-            }, Modifier.fillMaxWidth(), label = { Text("Your name for it") }, placeholder = { Text(one.name.ifEmpty { "Such as “Phone of Ada”" }) }, singleLine = true)
-            Toggle("Belongs to somebody", "Shows it at the top, with a timeline", one.isPerson, icon = Icons.Rounded.Person) { on -> model.home.edit(one.key) { it.copy(chosen = on) } }
-            Toggle("Tell me about it", "When it connects or loses the connection", one.tells, icon = Icons.Rounded.Notifications) { on -> model.home.edit(one.key) { it.copy(tells = on) } }
+private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: PresenceModel) {
+    val book by model.home.book.collectAsState()
+    val now by rememberNow()
+    val one = book.find(key) ?: return ToolScreen(Tool.PRESENCE.title, onBack) { item { EmptyState(Icons.Rounded.DevicesOther, "Nothing is known about it", "It was forgotten. It comes back as soon as it answers again.") } }
+    val stays = remember(book, key) { book.stays(key) }
+    val days = remember(book, key, now) { book.days(key, now, ZoneId.systemDefault()) }
+    var label by rememberSaveable(key) { mutableStateOf(one.label) }
+    var showsAll by rememberSaveable { mutableStateOf(false) }
+    ToolScreen(one.title, onBack) {
+        item(key = "head") {
+            Panel {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(one.picture, active = one.isHere, dimmed = !one.isHere, size = 52.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(standing(one, stays, now), style = MaterialTheme.typography.titleLarge, color = if (one.isHere) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
+                        beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+                DayBar(book.spans(key, now - DAY, now), book.unknown(key, now - DAY, now), now - DAY, now, Modifier.padding(top = 16.dp))
+                Box(Modifier.padding(top = 8.dp)) { DayLegend() }
+            }
+        }
+        item(key = "days") {
+            Section("Time at home") {
+                val today = days.first().first
+                for ((day, time) in days) {
+                    // Before the first look there is nothing to tell.
+                    if (day.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() <= minOf(book.knownSince(one), stays.lastOrNull()?.from ?: Long.MAX_VALUE)) continue
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(dayName(day, today), Modifier.width(92.dp), style = MaterialTheme.typography.bodyMedium)
+                        Box(Modifier.weight(1f)) { Meter(time / DAY.toFloat(), AppTheme.signals.good) }
+                        Text(if (time == 0L) "Not here" else howLong(time), Modifier.width(92.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, maxLines = 1)
+                    }
+                }
+            }
+        }
+        if (stays.isNotEmpty()) {
+            item(key = "stays") { SectionTitle("History", trailing = if (stays.size == 1) "1 stay" else "${stays.size} stays") }
+            val shown = stays.take(if (showsAll) 200 else 12)
+            itemsIndexed(shown, key = { index, stay -> "$index ${stay.from}" }) { index, stay -> ListRow(index == 0, index == shown.lastIndex) { StayRow(stay, stays.getOrNull(index + 1), now) } }
+            if (!showsAll && stays.size > shown.size) item(key = "more") { TextButton(onClick = { showsAll = true }) { Text("Show all ${stays.size}") } }
+        }
+        item(key = "settings") {
+            Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
+                OutlinedTextField(label, { text ->
+                    label = text.replace('\n', ' ').take(40)
+                    model.home.edit(key) { it.copy(label = label.trim()) }
+                }, Modifier.fillMaxWidth().padding(bottom = 6.dp), label = { Text("Your name for it") }, placeholder = { Text(one.name.ifEmpty { "Such as “Phone of Ada”" }) }, singleLine = true)
+                Toggle("Belongs to somebody", "Shows it at the top, among the people", one.isPerson, icon = Icons.Rounded.Person) { on -> model.home.edit(key) { it.copy(chosen = on) } }
+                Toggle("Tell me about it", "When it connects or loses the connection", one.tells, icon = Icons.Rounded.Notifications) { on -> model.home.edit(key) { it.copy(tells = on) } }
+            }
+        }
+        item(key = "facts") {
+            FactPanel(
+                "About it", fact("Kind", one.kind.label.takeIf { one.kind != DeviceKind.UNKNOWN }), fact("Name", one.name.takeIf { one.label.isNotEmpty() }), fact("Address", one.ip, true), fact("MAC address", one.key.takeIf { ':' in it }, true),
+                fact("First seen", one.first.takeIf { it > 0 }?.let(::timeAndDay)), fact("Last answer", if (one.seen > 0) timeAndDay(one.seen) else null), fact("Watched since", book.begun.takeIf { it > 0 }?.let(::timeAndDay)),
+            )
+        }
+        item(key = "actions") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { open(Tool.DEVICE, one.ip) }) { Text("Services and details") }
                 TextButton(onClick = {
-                    onClose()
-                    open(Tool.DEVICE, one.ip)
-                }) { Text("About the device") }
-                TextButton(onClick = {
-                    onClose()
-                    model.home.forget(one.key)
+                    onBack()
+                    model.home.forget(key)
                 }) { Text("Forget", color = MaterialTheme.colorScheme.error) }
             }
         }
+        item(key = "note") { Quiet("Breaks of less than five minutes do not end a stay, since phones and computers often sleep for a moment.") }
+    }
+}
+
+/** One stay with its beginning, its end and its length. @param before the one before it, which tells how long the device had been away */
+@Composable
+private fun StayRow(stay: Stay, before: Stay?, now: Long) {
+    val until = stay.until
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(dayName(dayOf(stay.from)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${timeOfDay(stay.from)} – " + if (until == null) "now" else if (dayOf(until) == dayOf(stay.from)) timeOfDay(until) else timeAndDay(until), style = MaterialTheme.typography.titleSmall)
+            val more = listOfNotNull(
+                if (!stay.isSure) "Was already here when the watch began" else null, before?.until?.let { "Had been away for ${howLong(stay.from - it)}" }, if (stay.breaks > 0) count(stay.breaks, "short break") else null,
+            )
+            if (more.isNotEmpty()) Text(more.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(howLong(stay.length(now)), style = MaterialTheme.typography.titleSmall, color = if (until == null) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
     }
 }

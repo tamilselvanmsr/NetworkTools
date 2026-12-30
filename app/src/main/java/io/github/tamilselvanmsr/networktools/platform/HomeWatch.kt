@@ -32,7 +32,8 @@ import io.github.tamilselvanmsr.networktools.core.lan.Resident
 import io.github.tamilselvanmsr.networktools.core.net.Ip
 import io.github.tamilselvanmsr.networktools.core.net.Mac
 import io.github.tamilselvanmsr.networktools.ui.Tool
-import io.github.tamilselvanmsr.networktools.ui.components.clock
+import io.github.tamilselvanmsr.networktools.ui.components.howLong
+import io.github.tamilselvanmsr.networktools.ui.components.timeOfDay
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.InetAddress
@@ -162,7 +163,7 @@ class HomeWatch(private val context: Context, private val services: Services) {
 
     private fun present(ip: String, mac: String?, known: DeviceBook, otherwise: String): Present {
         val device = known.find(ip, mac)?.toDevice()
-        return Present(ip, mac, device?.name?.takeIf { it != ip } ?: otherwise.ifEmpty { device?.vendor?.let { "$it device" }.orEmpty() }, isPhone = device?.kind == DeviceKind.PHONE)
+        return Present(ip, mac, device?.name?.takeIf { it != ip } ?: otherwise.ifEmpty { device?.vendor?.let { "$it device" }.orEmpty() }, device?.kind ?: DeviceKind.UNKNOWN)
     }
 
     private fun note(present: List<Present>, isInstant: Boolean = false): List<Passage> {
@@ -330,8 +331,9 @@ class HomeWatch(private val context: Context, private val services: Services) {
         for ((title, text) in PresenceBook.tell(moves)) {
             val one = moves.singleOrNull { title.startsWith("${it.title} has ") }
             val time = one?.time ?: System.currentTimeMillis()
-            val notification = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_do_home).setContentTitle(title).setContentText("$text ${if (one?.isHere == false) "Last heard at ${clock(time)}" else name}".trim())
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text + if (one?.isHere == false) " It was last heard at ${clock(time)}." else "")).setWhen(time).setShowWhen(true).setAutoCancel(true)
+            val lasted = one?.let(written.value::lasted)?.let { " It was ${if (one.isHere) "away" else "here"} for ${howLong(it)}." }.orEmpty()
+            val notification = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_do_home).setContentTitle(title).setContentText(if (lasted.isEmpty()) "$text $name".trim() else lasted.trim())
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text + lasted + if (one?.isHere == false) " Last heard at ${timeOfDay(time)}." else "")).setWhen(time).setShowWhen(true).setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH).setCategory(NotificationCompat.CATEGORY_STATUS).setVibrate(PATTERN).setContentIntent(context.pageOf(Tool.PRESENCE.name)).build()
             // The next word about the same device takes the place of this one.
             attempt { notifications.notify(one?.key ?: title, NUMBER, notification) }

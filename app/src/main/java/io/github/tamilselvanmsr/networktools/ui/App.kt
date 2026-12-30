@@ -280,7 +280,7 @@ fun App(asked: Destination? = null, onShown: () -> Unit = {}) {
                     Tool.WIDGETS -> WidgetsScreen(back)
                     Tool.SCENE -> SceneScreen(entry, back, open)
                     Tool.WISH -> WishScreen(entry.argument, back)
-                    Tool.PRESENCE -> PresenceScreen(back, open)
+                    Tool.PRESENCE -> PresenceScreen(entry.argument, back, open)
                     Tool.FIND -> FindScreen(entry.argument, back, open)
                     Tool.WIFI_MAP -> WifiMapScreen(back)
                     Tool.NEARBY -> NearbyScreen(back, open, lan)

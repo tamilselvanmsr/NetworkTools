@@ -1,5 +1,8 @@
 package io.github.tamilselvanmsr.networktools.core.lan
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -17,10 +20,12 @@ import org.json.JSONObject
  * @param isPhone whether it looks like one, and so most likely stands for somebody
  * @param patience how long it has to be silent in an instant watch before it counts as gone. It grows for devices that only sleep
  * @param chosen what the owner says about that, or null
+ * @param first when it was first seen here, or 0 when that was before the app wrote it down
+ * @param kind what it is, as far as the app knows
  */
 data class Resident(
     val key: String, val ip: String, val name: String, val label: String = "", val isHere: Boolean = true, val since: Long = 0, val seen: Long = 0, val missed: Int = 0, val missingSince: Long = 0,
-    val isUnsure: Boolean = false, val tells: Boolean = true, val isPhone: Boolean = false, val chosen: Boolean? = null, val patience: Long = 0,
+    val isUnsure: Boolean = false, val tells: Boolean = true, val isPhone: Boolean = false, val chosen: Boolean? = null, val patience: Long = 0, val first: Long = 0, val kind: DeviceKind = DeviceKind.UNKNOWN,
 ) {
     /** Whether it stands for somebody. */
     val isPerson: Boolean get() = chosen ?: isPhone
@@ -31,7 +36,18 @@ data class Resident(
 data class Passage(val key: String, val title: String, val time: Long, val isHere: Boolean, val isSeen: Boolean = true)
 
 /** Somebody who answers right now. @param name what it is called, or "" */
-data class Present(val ip: String, val mac: String?, val name: String = "", val isPhone: Boolean = false)
+data class Present(val ip: String, val mac: String?, val name: String = "", val kind: DeviceKind = DeviceKind.UNKNOWN)
+
+/**
+ * A time that a device has spent at home without leaving.
+ *
+ * @param until null while it is still there
+ * @param isSure whether somebody has seen it come. Otherwise it may have been there for longer
+ * @param breaks how often it was gone for a moment only
+ */
+data class Stay(val from: Long, val until: Long?, val isSure: Boolean = true, val breaks: Int = 0) {
+    fun length(now: Long): Long = maxOf(0, (until ?: now) - from)
+}
 
 /**
  * Who is at home, as far as their devices tell. A phone that sleeps answers nobody for minutes at a time, so a device only counts as gone after
@@ -39,14 +55,16 @@ data class Present(val ip: String, val mac: String?, val name: String = "", val 
  *
  * @param home what the home network is known by, or "" while nobody has chosen one
  * @param lookedAt when somebody last looked there
+ * @param begun when the history begins
+ * @param gaps when nobody has watched, since this phone was elsewhere or switched off
  */
-data class PresenceBook(val home: String = "", val homeName: String = "", val residents: List<Resident> = emptyList(), val passages: List<Passage> = emptyList(), val lookedAt: Long = 0) {
+data class PresenceBook(val home: String = "", val homeName: String = "", val residents: List<Resident> = emptyList(), val passages: List<Passage> = emptyList(), val lookedAt: Long = 0, val begun: Long = 0, val gaps: List<LongRange> = emptyList()) {
     fun find(key: String): Resident? = residents.firstOrNull { it.key == key }
     fun edited(key: String, edit: (Resident) -> Resident): PresenceBook = copy(residents = residents.map { if (it.key == key) edit(it) else it })
 
     /** Forgets a device. It comes back when it answers again. */
     fun without(key: String): PresenceBook = copy(residents = residents.filterNot { it.key == key }, passages = passages.filterNot { it.key == key })
-    fun cleared(): PresenceBook = copy(passages = emptyList())
+    fun cleared(): PresenceBook = copy(passages = emptyList(), begun = 0, gaps = emptyList())
 
     /** Begins anew at another place. */
     fun at(home: String, name: String): PresenceBook = if (home == this.home) copy(homeName = name) else PresenceBook(home, name)
@@ -74,7 +92,7 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
             val answer = found[one.key]
             when {
                 answer != null -> {
-                    val fresh = one.copy(key = answer.mac ?: one.key, ip = answer.ip, name = answer.name.ifEmpty { one.name }, seen = now, missed = 0, missingSince = 0, isUnsure = false, isPhone = one.isPhone || answer.isPhone)
+                    val fresh = one.copy(key = answer.mac ?: one.key, ip = answer.ip, name = answer.name.ifEmpty { one.name }, seen = now, missed = 0, missingSince = 0, isUnsure = false, kind = if (answer.kind == DeviceKind.UNKNOWN) one.kind else answer.kind, isPhone = if (answer.kind == DeviceKind.UNKNOWN) one.isPhone else answer.kind == DeviceKind.PHONE)
                     // Whoever is back at once has not been away, but asleep. The next time, it gets longer.
                     val isNap = isInstant && !isBreak && one.since > 0 && now - one.since < NAP
                     val patience = if (!isInstant) one.patience else if (isNap) minOf(maxOf(one.patience, SHORT) * 3 / 2, LONG) else one.patience / 2
@@ -92,36 +110,79 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
         }
         // An entry that was known by its address alone may turn out to be one that has been there all along.
         val fresh = left.distinctBy { it.mac ?: it.ip }.filter { new -> known.none { it.key == (new.mac ?: new.ip) } }.map { new ->
-            Resident(new.mac ?: new.ip, new.ip, new.name, since = if (isBreak) 0 else now, seen = now, isPhone = new.isPhone).also { if (!isFirst) events += Passage(it.key, it.title, now, isHere = true, isSeen = !isBreak) }
+            Resident(new.mac ?: new.ip, new.ip, new.name, since = if (isBreak) 0 else now, seen = now, isPhone = new.kind == DeviceKind.PHONE, first = now, kind = new.kind).also { if (!isFirst) events += Passage(it.key, it.title, now, isHere = true, isSeen = !isBreak) }
         }
         val all = (known.distinctBy { it.key } + fresh).filter { it.isHere || it.label.isNotEmpty() || it.isPerson || now - it.seen < KEPT }.sortedByDescending { it.seen }.take(MOST_DEVICES)
         val renamed = residents.zip(known).filter { (old, new) -> old.key != new.key }.associate { (old, new) -> old.key to new.key }
         val log = (events + if (renamed.isEmpty()) passages else passages.map { it.copy(key = renamed[it.key] ?: it.key) }).filter { now - it.time < KEPT }.sortedByDescending { it.time }.take(MOST)
-        return copy(residents = all, passages = log, lookedAt = now) to events.filter { event -> event.isSeen && all.firstOrNull { it.key == event.key }?.tells != false }
+        // An older book does not say when it was begun, but its first entry does.
+        val start = if (begun > 0) begun else (passages.map { it.time } + residents.map { it.since }.filter { it > 0 }).minOrNull()?.takeIf { passages.isNotEmpty() } ?: now
+        val silent = if (isBreak && !isFirst && now > lookedAt && lookedAt > 0) gaps + listOf(lookedAt..now) else gaps
+        return copy(residents = all, passages = log, lookedAt = now, begun = start, gaps = silent.filter { now - it.last < KEPT }.takeLast(300)) to events.filter { event -> event.isSeen && all.firstOrNull { it.key == event.key }?.tells != false }
     }
 
-    /** The times within a span when a device was at home, as far as somebody has watched. */
-    fun spans(key: String, from: Long, until: Long): List<LongRange> {
-        val own = passages.filter { it.key == key }.sortedBy { it.time }
+    /** Since when anything is known about a device. */
+    fun knownSince(one: Resident): Long = maxOf(one.first, begun)
+
+    /** All the times that a device has spent at home, the latest first. Breaks of a few minutes do not end one. */
+    fun stays(key: String): List<Stay> {
         val one = find(key) ?: return emptyList()
-        val spans = ArrayList<LongRange>()
-        var isHere = own.firstOrNull { it.time > from }?.let { !it.isHere } ?: one.isHere
-        // Before it was first seen, nobody knows.
-        var since = if (own.isEmpty() && one.since > from) one.since else from
-        for (event in own) {
-            if (event.time <= from || event.time >= until) continue
-            if (isHere && !event.isHere) spans += since..event.time
-            if (event.isHere && !isHere) since = event.time
-            isHere = event.isHere
+        val own = passages.filter { it.key == key }.sortedBy { it.time }
+        val all = ArrayList<Stay>()
+        // Whoever leaves first has been there from the beginning.
+        var from: Pair<Long, Boolean>? = if (own.firstOrNull()?.isHere == false || own.isEmpty() && one.isHere && one.since == 0L) minOf(knownSince(one), own.firstOrNull()?.time ?: Long.MAX_VALUE) to false else if (own.isEmpty() && one.isHere) one.since to true else null
+        fun end(until: Long?) {
+            val (begin, isSure) = from ?: return
+            from = null
+            val last = all.lastOrNull()
+            if (last?.until != null && begin - last.until < SHORT_BREAK) all[all.lastIndex] = last.copy(until = until, breaks = last.breaks + 1) else all += Stay(begin, until, isSure)
         }
-        if (isHere && since < until) spans += since..until
-        return spans
+        for (event in own) if (event.isHere) from = from ?: (event.time to event.isSeen) else end(event.time)
+        if (one.isHere) end(null)
+        return all.asReversed()
     }
 
-    fun toJson(): String = JSONObject().put("home", home).put("homeName", homeName).put("lookedAt", lookedAt)
+    /** The times within a span when a device was at home. */
+    fun spans(key: String, from: Long, until: Long): List<LongRange> = stays(key).asReversed().mapNotNull { stay ->
+        val begin = maxOf(stay.from, from)
+        val end = minOf(stay.until ?: until, until)
+        if (begin < end) begin..end else null
+    }
+
+    /** The times within a span about which nothing is known: before the first look, and while nobody has watched. */
+    fun unknown(key: String, from: Long, until: Long): List<LongRange> {
+        val one = find(key) ?: return emptyList()
+        val start = minOf(knownSince(one), stays(key).lastOrNull()?.from ?: Long.MAX_VALUE)
+        return (listOf(Long.MIN_VALUE..start) + gaps).mapNotNull { gap ->
+            val begin = maxOf(gap.first, from)
+            val end = minOf(gap.last, until)
+            if (begin < end) begin..end else null
+        }
+    }
+
+    /** How long a device was at home on each of the last days, today first. */
+    fun days(key: String, now: Long, zone: ZoneId, count: Int = 7): List<Pair<LocalDate, Long>> {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return (0L..<count).map { today.minusDays(it) }.map { day ->
+            val begin = day.atStartOfDay(zone).toInstant().toEpochMilli()
+            day to spans(key, begin, minOf(now, day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())).sumOf { it.last - it.first }
+        }
+    }
+
+    /** How long a device had been away before it came, or at home before it left. Null when nobody has seen the beginning. */
+    fun lasted(passage: Passage): Long? = passages.filter { it.key == passage.key && it.time < passage.time }.maxByOrNull { it.time }?.takeIf { it.isHere != passage.isHere }?.let { passage.time - it.time }
+
+    /** Who came and left, the latest first, without those who were back a moment later. */
+    fun history(): List<Passage> {
+        val short = HashSet<Passage>()
+        for (own in passages.groupBy { it.key }.values) own.sortedBy { it.time }.zipWithNext { one, next -> if (!one.isHere && next.isHere && next.time - one.time < SHORT_BREAK) short += listOf(one, next) }
+        return passages.filter { it !in short }
+    }
+
+    fun toJson(): String = JSONObject().put("home", home).put("homeName", homeName).put("lookedAt", lookedAt).put("begun", begun).put("gaps", JSONArray(gaps.flatMap { listOf(it.first, it.last) }))
         .put("residents", JSONArray(residents.map {
             JSONObject().put("key", it.key).put("ip", it.ip).put("name", it.name).put("label", it.label).put("here", it.isHere).put("since", it.since).put("seen", it.seen).put("missed", it.missed).put("missing", it.missingSince)
-                .put("unsure", it.isUnsure).put("tells", it.tells).put("phone", it.isPhone).put("person", it.chosen).put("patience", it.patience)
+                .put("unsure", it.isUnsure).put("tells", it.tells).put("phone", it.isPhone).put("person", it.chosen).put("patience", it.patience).put("first", it.first).put("kind", it.kind.name)
         }))
         .put("passages", JSONArray(passages.map { JSONObject().put("key", it.key).put("title", it.title).put("time", it.time).put("here", it.isHere).put("seen", it.isSeen) })).toString()
 
@@ -143,7 +204,10 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
         /** Longer than the longest pause between two looks. */
         const val GAP = 30 * 60_000L
         private const val KEPT = 30 * 86_400_000L
-        private const val MOST = 600
+        private const val MOST = 1_500
+
+        /** Whoever is back within this time has not really been away. */
+        const val SHORT_BREAK = 5 * 60_000L
         private const val MOST_DEVICES = 300
 
         /** What a notification says about those who came or left at once: a title and a text for each. A router that restarts takes everybody along, which is one piece of news. */
@@ -162,10 +226,11 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
                 list("residents").map {
                     Resident(
                         it.getString("key"), it.optString("ip"), it.optString("name"), it.optString("label"), it.optBoolean("here"), it.optLong("since"), it.optLong("seen"), it.optInt("missed"), it.optLong("missing"),
-                        it.optBoolean("unsure"), it.optBoolean("tells", true), it.optBoolean("phone"), if (it.has("person")) it.optBoolean("person") else null, it.optLong("patience"),
+                        it.optBoolean("unsure"), it.optBoolean("tells", true), it.optBoolean("phone"), if (it.has("person")) it.optBoolean("person") else null, it.optLong("patience"), it.optLong("first"), DeviceKind.entries.firstOrNull { kind -> kind.name == it.optString("kind") } ?: DeviceKind.UNKNOWN,
                     )
                 },
-                list("passages").map { Passage(it.getString("key"), it.optString("title"), it.optLong("time"), it.optBoolean("here"), it.optBoolean("seen", true)) }, json.optLong("lookedAt"),
+                list("passages").map { Passage(it.getString("key"), it.optString("title"), it.optLong("time"), it.optBoolean("here"), it.optBoolean("seen", true)) }, json.optLong("lookedAt"), json.optLong("begun"),
+                json.optJSONArray("gaps")?.let { all -> (0..<all.length() / 2).map { all.optLong(2 * it)..all.optLong(2 * it + 1) } }.orEmpty(),
             )
         }.getOrDefault(PresenceBook())
     }
