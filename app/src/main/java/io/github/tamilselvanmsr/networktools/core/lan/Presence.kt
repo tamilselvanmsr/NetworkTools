@@ -50,6 +50,25 @@ data class Stay(val from: Long, val until: Long?, val isSure: Boolean = true, va
 }
 
 /**
+ * One day of a device, from midnight to midnight.
+ *
+ * @param here while it was at home
+ * @param unknown while nobody watched, so that nobody can say. Never at the same time as [here]
+ */
+data class DayLine(val from: Long, val until: Long, val here: List<LongRange>, val unknown: List<LongRange>) {
+    val total: Long get() = here.sumOf { it.last - it.first }
+
+    /** Whether nobody has watched at all. */
+    val isBlank: Boolean get() = here.isEmpty() && unknown.sumOf { it.last - it.first } >= (until - from) * 9 / 10
+
+    /** The time around [time] in which it was away. */
+    fun away(time: Long, now: Long): LongRange {
+        val others = here + unknown
+        return (others.filter { it.last <= time }.maxOfOrNull { it.last } ?: from)..(others.filter { it.first >= time }.minOfOrNull { it.first } ?: minOf(until, now))
+    }
+}
+
+/**
  * Who is at home, as far as their devices tell. A phone that sleeps answers nobody for minutes at a time, so a device only counts as gone after
  * several looks have missed it. Whoever answers is there at once.
  *
@@ -164,6 +183,22 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
             val end = minOf(gap.last, until)
             if (begin < end) begin..end else null
         }
+    }
+
+    /** What is known about a device on one day. A time that nobody has watched counts as such, even if the device was there before and after it. */
+    fun line(key: String, day: LocalDate, now: Long, zone: ZoneId): DayLine {
+        val from = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val until = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = minOf(until, now)
+        if (end <= from) return DayLine(from, until, emptyList(), emptyList())
+        val unknown = ArrayList<LongRange>()
+        for (part in unknown(key, from, end, now).sortedBy { it.first }) if (unknown.isNotEmpty() && part.first <= unknown.last().last) unknown[unknown.lastIndex] = unknown.last().first..maxOf(unknown.last().last, part.last) else unknown += part
+        val here = spans(key, from, minOf(end, known(now))).flatMap { span ->
+            var rest = listOf(span)
+            for (gap in unknown) rest = rest.flatMap { one -> listOf(one.first..minOf(one.last, gap.first), maxOf(one.first, gap.last)..one.last).filter { it.first < it.last } }
+            rest
+        }
+        return DayLine(from, until, here, unknown)
     }
 
     /** How long a device was at home on each of the last days, today first. */

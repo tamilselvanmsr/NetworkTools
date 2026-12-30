@@ -102,6 +102,7 @@ import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
 import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.asks
+import io.github.tamilselvanmsr.networktools.core.control.brief
 import io.github.tamilselvanmsr.networktools.core.control.isNear
 import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.control.short
@@ -169,7 +170,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     // Infrared carries no voice and opens no apps. Where the same box is on the network as well, those go there.
     val partner = appliance.ways.firstOrNull { it.way == Way.ANDROID_TV && model.hub.book.isSettled(it) }?.takeIf { gadget.way == Way.INFRARED }
     val net = partner?.let { NetPad(it, appliance.kind, model) }
-    val netTrouble = remember(net?.control) { net?.control?.problem ?: MutableStateFlow(null) }
+    val netTrouble = remember(net?.control) { net?.control?.problem ?: MutableStateFlow<String?>(null) }
     val netProblem by netTrouble.collectAsState()
     if (netProblem != null) LaunchedEffect(netProblem) {
         delay(4000L + netProblem!!.length * 35L)

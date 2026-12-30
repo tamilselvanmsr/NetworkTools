@@ -496,6 +496,26 @@ class PresenceTest {
     }
 
     @Test
+    fun `a day tells apart who was here and what nobody knows`() {
+        val zone = ZoneId.of("Asia/Kolkata")
+        val key = "AA:BB:CC:01:02:03"
+        fun at(day: Int, hour: Int) = ZonedDateTime.of(2025, 1, day, hour, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val log = listOf(Passage(key, "TV", at(14, 7), true), Passage(key, "TV", at(14, 20), false))
+        // Nobody watched from noon to four, while the TV was on before and after.
+        val book = PresenceBook("home", "Home", listOf(Resident(key, "192.168.1.31", "TV", isHere = false, since = at(14, 20))), log.reversed(), at(15, 9), at(14, 2), listOf(at(14, 12)..at(14, 16)))
+        val line = book.line(key, java.time.LocalDate.of(2025, 1, 14), at(15, 9), zone)
+        assertEquals(listOf(at(14, 7)..at(14, 12), at(14, 16)..at(14, 20)), line.here)
+        assertEquals(listOf(at(14, 0)..at(14, 2), at(14, 12)..at(14, 16)), line.unknown)
+        assertEquals(9L, line.total / (60 * MINUTE))
+        assertEquals(at(14, 2)..at(14, 7), line.away(at(14, 5), at(15, 9)))
+        assertEquals("the evening goes until midnight", at(14, 20)..at(15, 0), line.away(at(14, 22), at(15, 9)))
+        assertEquals(at(14, 0) to at(15, 0), line.from to line.until)
+        val next = book.line(key, java.time.LocalDate.of(2025, 1, 15), at(15, 9), zone)
+        assertEquals("what is still to come is nothing yet", emptyList<LongRange>() to emptyList<LongRange>(), next.here to next.unknown)
+        assertTrue(book.line(key, java.time.LocalDate.of(2025, 1, 13), at(15, 9), zone).isBlank)
+    }
+
+    @Test
     fun `the days add up`() {
         val zone = ZoneId.of("Europe/Berlin")
         val key = "AA:BB:CC:01:02:03"

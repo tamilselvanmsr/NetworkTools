@@ -575,7 +575,10 @@ private fun ScanPanel(model: ControlModel, network: Standing, bluetooth: Standin
             val isThere = model.hub.infrared.isThere
             Icon(Icons.Rounded.SettingsRemote, contentDescription = null, tint = if (isThere) Icons.Rounded.SettingsRemote.tint.picture else MaterialTheme.colorScheme.outline, modifier = Modifier.size(16.dp))
             Text("Infrared", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(if (isThere) "Ready" else "Not built in", style = MaterialTheme.typography.titleSmall)
+            // Infrared never answers, so it can only tell how many devices it is set up for.
+            val saved by model.hub.book.all.collectAsState()
+            val remotes = saved.orEmpty().count { one -> one.ways.any { it.way == Way.INFRARED } }
+            Text(if (remotes > 0) "Set up for ${count(remotes, "device")}" else if (isThere) "Ready" else "Not built in", style = MaterialTheme.typography.titleSmall, color = if (remotes > 0) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
         }
         if (model.running) {
             LinearProgressIndicator(progress = { model.progress }, Modifier.fillMaxWidth().padding(top = 14.dp))

@@ -10,7 +10,7 @@
 | **Who's home** | Watches which devices are on your home Wi-Fi, and tells with sound and vibration when one connects or loses the connection. See [below](#whos-home). |
 | **Find my device** | Leads you to earbuds, a watch, a tracker or anything else with Bluetooth: the phone vibrates faster and a circle grows, the closer you get. See [below](#find-my-device). |
 | **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Says how good each value is, how busy the cell seems and what speed to expect. Tap a cell or a SIM for everything the phone knows, and any value to read what it means. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
-| **Wi-Fi map of my home** | Shows on a map where the Wi-Fi is weak and where the router might be better off. See [below](#wi-fi-map-of-my-home). |
+| **Wi-Fi map** | Shows on a map where the Wi-Fi is weak and where the router might be better off. See [below](#wi-fi-map). |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
@@ -88,7 +88,7 @@ It only works while the device is on and sends something. Earbuds in a closed ca
 often silent for a search as well. For those, *Play a tone* helps. Phones and some trackers change their address every few minutes, so they can only
 be followed for as long as they keep it.
 
-## Wi-Fi map of my home
+## Wi-Fi map
 
 The square stands for your home seen from above. Go to a room, touch where you stand on the square, name the room and wait six seconds. The app
 measures the signal, the speed of the link and the delay to the router. After four places it says what would help: nothing, another place for the
