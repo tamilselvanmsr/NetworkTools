@@ -45,10 +45,13 @@ class Microphone(private val isWanted: () -> Boolean, private val onLevel: (Floa
         isReady = true
     }
 
-    /** Waits for the next half second. Null once somebody has finished speaking. */
+    /** Waits for the next fifth of a second. Null once somebody has finished speaking, and then the microphone is off. */
     fun next(): ByteArray? {
-        if (isOver) return null
-        val sound = ByteArray(AndroidTvLine.LEAST_SOUND)
+        if (isOver) {
+            runCatching { record.stop() }
+            return null
+        }
+        val sound = ByteArray(AndroidTvLine.SOUND)
         var size = 0
         while (size < sound.size && !isOver) {
             val count = record.read(sound, size, minOf(PIECE, sound.size - size))

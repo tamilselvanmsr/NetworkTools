@@ -206,6 +206,14 @@ class ControlCodesTest {
     }
 
     @Test
+    fun `goes on with the brands of the same factory and then with all others`() {
+        val library = IrLibrary.parse("=TV|LG|\nPower\tNEC 4 8\n=TV|Kodak|\nPower\tNEC 5 1\n=TV|Westinghouse|\nPower\tNEC 6 1\n=TV|Sony|\nPower\tNEC 6 1\n=BOX|Thomson|\nPower\tNEC 7 1\n")
+        assertEquals(listOf("NEC 6 1"), library.guesses(GadgetKind.TV, "westinghouse").map { it.code.write() })
+        assertEquals("what was tried does not come again", listOf("NEC 5 1", "NEC 4 8"), library.others(GadgetKind.TV, "westinghouse").map { it.code.write() })
+        assertEquals("a brand without codes gets all of them", 1, library.others(GadgetKind.BOX, "Jio").size)
+    }
+
+    @Test
     fun `knows its way around the collection on the web`() {
         val list = """{"tree":[{"path":"README.md"},{"path":"TVs/Samsung/Samsung_BN59-01315.ir","sha":"a1"},{"path":"Fans/Dyson_AM07.ir","sha":"b1"},{"path":"_Converted_/TVs/x.ir"},{"path":"ACs/LG/LG AC & Heat.ir","sha":"c1"}]}"""
         val index = IrOnline.parseIndex(list)

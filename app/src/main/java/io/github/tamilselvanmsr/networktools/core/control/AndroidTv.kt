@@ -61,6 +61,10 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     @Volatile
     private var assistant = ""
 
+    /** The number of the question that is being asked, which the TV has given it. */
+    @Volatile
+    private var speaking = 0L
+
     /** Whether the TV has heard enough. */
     @Volatile
     private var hasHeard = false
@@ -194,6 +198,8 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 assistant = it.text(2)
                 voice?.complete(it.number(1))
             }
+            // It has noticed the end of the sentence by itself. An answer to an earlier question does not count.
+            31 in message -> if (message.message(31)?.number(1) == speaking) hasHeard = true
             32 in message -> hasHeard = true
             40 in message -> {
                 now { it.copy(on = message.message(40)!!.number(1) == 1L) }
@@ -453,12 +459,17 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
      * Lets the TV hear what somebody says, as its own remote does with the microphone.
      *
      * Its assistant takes about a second to open, and silences the film only then. Until that moment the TV gets silence, so that it does not take
-     * its own sound for the question.
+     * its own sound for the question. After the last word it gets silence as well, until it says that it has understood: ending before that calls
+     * the whole question off.
+     *
+     * The sound goes out bare. The TV takes everything in the message for sound, so anything in front of it would shift each value by some bytes
+     * and leave nothing but noise.
      *
      * @param onListening once the TV listens, and somebody can speak
+     * @param onSpoken once nobody speaks any more, and the TV thinks about it
      * @param next waits for the next piece of sound, 16 bit with 8000 values a second, and returns null at the end
      */
-    fun talk(onListening: () -> Unit = {}, next: () -> ByteArray?) {
+    fun talk(onListening: () -> Unit = {}, onSpoken: () -> Unit = {}, next: () -> ByteArray?) {
         val answer = CompletableFuture<Long>()
         voice = answer
         hasHeard = false
@@ -469,6 +480,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 inject(ASSIST, SHORT)
                 listens(answer)
             } ?: throw CannotDo("The TV does not listen to the phone. Its search may be open now, so type there or use the TV's own remote.")
+            speaking = session
             send { message(30) { number(1, session) } }
             var pieces = 0
             var loudest = 0f
@@ -490,20 +502,23 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                     val heard = next() ?: break
                     val sound = if (isReady) heard.also { loudest = maxOf(loudest, Speech.level(it)) } else ByteArray(heard.size)
                     for (from in sound.indices step MOST_SOUND) {
-                        val piece = sound.copyOfRange(from, minOf(from + MOST_SOUND, sound.size))
-                        // Some TVs hang up on shorter pieces.
-                        send {
-                            message(31) {
-                                number(1, session)
-                                data(2, if (piece.size < LEAST_SOUND) piece.copyOf(LEAST_SOUND) else piece)
-                            }
-                        }
+                        send { data(31, sound.copyOfRange(from, minOf(from + MOST_SOUND, sound.size))) }
                         pieces++
                     }
                 }
+                if (isReady && !hasHeard && away <= AWAY) {
+                    onSpoken()
+                    val enough = System.nanoTime() + THINKS * 1_000_000L
+                    while (!hasHeard && isAlive && System.nanoTime() < enough) {
+                        send { data(31, ByteArray(SOUND)) }
+                        Thread.sleep(SOUND / 16L)
+                    }
+                }
             } finally {
-                Journal.step(gadget.address, gadget.way.label, "Speech: $pieces pieces went to the TV, the loudest at ${"%.1f".format(Locale.ROOT, loudest * 100)} %. ${if (hasHeard) "The TV had heard enough" else if (away > AWAY) "The TV has closed its assistant" else if (isReady) "Then it was quiet, or somebody has touched it" else "Somebody has ended it before the assistant was open"}")
-                if (isAlive) send { message(32) { number(1, session) } }
+                Journal.step(gadget.address, gadget.way.label, "Speech: $pieces pieces went to the TV, the loudest at ${"%.1f".format(Locale.ROOT, loudest * 100)} %. ${if (hasHeard) "The TV has heard the end of the sentence" else if (away > AWAY) "The TV has closed its assistant" else if (isReady) "The TV has not said that it has understood" else "Somebody has ended it before the assistant was open"}")
+                // The TV still looks for an answer when it has heard enough, and the end would call that off.
+                fun end() = runCatching { if (isAlive) send { message(32) { number(1, session) } } }
+                if (hasHeard) timer.value.schedule({ end() }, AFTER, TimeUnit.MILLISECONDS) else end()
             }
         } finally {
             voice = null
@@ -552,7 +567,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         private const val PONG = "Answer to the ping"
 
         /** What the fields of the messages are for. */
-        private val messages = mapOf(1 to "Who I am and what I can do", 2 to "Ready for these features", 3 to "Error", 8 to PING, 9 to PONG, 10 to "Key", 20 to "App and text field in front", 21 to "Text for a field", 22 to "A text field wants input", 30 to "Speech begins", 32 to "Speech ends", 40 to "Turned on or off", 50 to "Volume", 90 to "Open a link or an app")
+        private val messages = mapOf(1 to "Who I am and what I can do", 2 to "Ready for these features", 3 to "Error", 8 to PING, 9 to PONG, 10 to "Key", 20 to "App and text field in front", 21 to "Text for a field", 22 to "A text field wants input", 30 to "Speech begins", 31 to "Heard the end of the sentence", 32 to "Speech ends", 40 to "Turned on or off", 50 to "Volume", 90 to "Open a link or an app")
         private val pairing = mapOf(10 to "Pairing: may I?", 11 to "Pairing: go ahead", 20 to "Pairing: which kinds of code", 30 to "Pairing: a code of 6 hexadecimal digits", 31 to "Pairing: agreed", 40 to "Pairing: proof that I know the code", 41 to "Pairing: done")
 
         /** Listening to the phone. */
@@ -571,15 +586,19 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         /** How long the assistant may take to open, in milliseconds. */
         private const val OPENS_UP = 2_500L
 
-        /** For how many pieces of half a second something else may be in front of the assistant. */
-        private const val AWAY = 2
+        /** For how many pieces of a fifth of a second something else may be in front of the assistant. */
+        private const val AWAY = 6
 
         /** How long an app may take to come to the front, and the TV to listen. In milliseconds. */
         private const val ARRIVES = 2_500L
         private const val LISTENS = 3_000L
 
         /** In bytes. */
-        const val LEAST_SOUND = 8 * 1024
+        const val SOUND = 3_200
+
+        /** How long to wait for the TV to notice the end of a sentence, and how long it may look for the answer after that. In milliseconds. */
+        private const val THINKS = 4_000L
+        private const val AFTER = 3_000L
         private const val MOST_SOUND = 20 * 1024
 
         /** What the TV does with a link it cannot open shows within this time, in milliseconds. */
@@ -599,7 +618,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         /** Whoever comes to the front with one of these in the name has only asked what to do, or shows the web page instead. */
         private val strangers = listOf("launcher", "vending", "browser", "chrome", "packageinstaller", "tvweb", "systemui", "katniss")
 
-        private fun isSpeech(bytes: ByteArray): Boolean = bytes.size > LEAST_SOUND && runCatching { 31 in ProtoReader(bytes) }.getOrDefault(false)
+        private fun isSpeech(bytes: ByteArray): Boolean = bytes.size > 100 && runCatching { 31 in ProtoReader(bytes) }.getOrDefault(false)
 
         /** For a connection that nobody has to be asked about. */
         private object Nobody : Host {

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -375,6 +376,10 @@ private class Talk(private val control: Control) {
     var trouble by mutableStateOf("")
         private set
 
+    /** Whether everything is said, and the TV looks for the answer. */
+    var isSpoken by mutableStateOf(false)
+        private set
+
     /** Whether the TV takes it in already. */
     var isHeard by mutableStateOf(false)
         private set
@@ -396,7 +401,7 @@ private class Talk(private val control: Control) {
                 line.talk({
                     microphone.begin()
                     isHeard = true
-                }, microphone::next)
+                }, { isSpoken = true }, microphone::next)
                 if (isHeard && microphone.isSilent) trouble = "The microphone heard nothing at all. Android may be blocking it: look for its switch in the quick settings."
             }
         } catch (error: IOException) {
@@ -404,6 +409,7 @@ private class Talk(private val control: Control) {
         } finally {
             isWanted = false
             isHeard = false
+            isSpoken = false
             level = null
         }
     }
@@ -421,9 +427,9 @@ private fun TalkPanel(talk: Talk) {
     LaunchedEffect(talk.isHeard) { if (talk.isHeard) view.tick(Buzz.STRONG) }
     val shown by animateFloatAsState((level * 6).coerceIn(0.06f, 1f), label = "level")
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable(onClickLabel = "Finish") { talk.stop() }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(if (talk.isHeard) "Speak now" else "One moment…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-        Meter(shown, MaterialTheme.colorScheme.primary)
-        Text(if (talk.isHeard) "It ends by itself when you stop, or when you touch it." else "The TV opens its assistant. The phone vibrates when you can speak.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text(if (talk.isSpoken) "The TV is thinking…" else if (talk.isHeard) "Speak now" else "One moment…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        if (talk.isSpoken) LinearProgressIndicator(Modifier.fillMaxWidth()) else Meter(shown, MaterialTheme.colorScheme.primary)
+        Text(if (talk.isSpoken) "The microphone is off." else if (talk.isHeard) "It ends by itself when you stop, or when you touch it." else "The TV opens its assistant. The phone vibrates when you can speak.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 
