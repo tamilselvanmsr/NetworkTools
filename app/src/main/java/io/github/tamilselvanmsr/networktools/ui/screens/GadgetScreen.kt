@@ -259,20 +259,6 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 }
             }
             item(key = "extras") { TvExtras(pad) }
-            if (gadget.way == Way.INFRARED && net == null) saved.orEmpty().filter { other -> other.id != id && other.ways.none { it.way == Way.INFRARED } && other.ways.any { it.way == Way.ANDROID_TV } }.takeIf { it.isNotEmpty() && appliance.ways.size == 1 && mine != null }?.let { boxes ->
-                item(key = "join") {
-                    JoinPanel(boxes) { box ->
-                        model.change {
-                            model.hub.book.join(id, box.id)
-                            onBack()
-                            open(Tool.GADGET, box.id)
-                        }
-                    }
-                }
-            }
-            if (gadget.way == Way.INFRARED) remote?.takeIf { it.scheme == null }?.let { own ->
-                item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", "Tries the codes that are still free, one by one, such as those for apps", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
-            }
         }
         if (!isRemote) item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
         if (!isRemote && appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget, { it.way.asks && !model.hub.book.isSettled(it) }) { way = it.key } }
@@ -290,6 +276,20 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         if (skills != Skills()) {
             if (!pad.hasScreen) item(key = "pad") { PadFor(pad) }
         } else if (state == ControlState.Connecting && hint.isEmpty() && ask == null && gadget.way.effort.isNotEmpty() && mine == null) item(key = "effort") { Hint("${gadget.way.effort}. Keep an eye on it.") }
+        if (gadget.way == Way.INFRARED && net == null) saved.orEmpty().filter { other -> other.id != id && other.ways.none { it.way == Way.INFRARED } && other.ways.any { it.way == Way.ANDROID_TV } }.takeIf { it.isNotEmpty() && appliance.ways.size == 1 && mine != null }?.let { boxes ->
+            item(key = "join") {
+                JoinPanel(boxes) { box ->
+                    model.change {
+                        model.hub.book.join(id, box.id)
+                        onBack()
+                        open(Tool.GADGET, box.id)
+                    }
+                }
+            }
+        }
+        if (gadget.way == Way.INFRARED) remote?.takeIf { it.scheme == null }?.let { own ->
+            item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", "Tries the codes that are still free, one by one, such as those for apps", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
+        }
         if (gadget.way == Way.SOUND) item(key = "sound") { SoundPanel(gadget.address, model, open) }
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
