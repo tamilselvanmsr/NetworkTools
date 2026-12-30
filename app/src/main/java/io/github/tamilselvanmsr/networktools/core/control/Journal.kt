@@ -74,7 +74,7 @@ object Journal {
     fun sent(place: String, path: String, title: String, detail: () -> String = { "" }) = add(Note.SENT, place, path, title, detail)
     fun heard(place: String, path: String, title: String, detail: () -> String = { "" }) = add(Note.HEARD, place, path, title, detail)
     fun step(place: String, path: String, title: String, detail: () -> String = { "" }) = add(Note.STEP, place, path, title, detail)
-    fun failed(place: String, path: String, title: String, error: Throwable? = null) = add(Note.FAILED, place, path, title) { generateSequence(error) { it.cause }.take(4).joinToString("\n") { "${it.javaClass.simpleName}: ${it.message.orEmpty()}" } }
+    fun failed(place: String, path: String, title: String, error: Throwable? = null) = add(Note.FAILED, place, path, title) { generateSequence(error) { it.cause }.take(4).joinToString("\n") { listOf(it.javaClass.simpleName.takeIf { name -> name.length > 4 }.orEmpty(), it.message.orEmpty()).filter { part -> part.isNotEmpty() }.joinToString(": ") } }
 
     /** Marks what [work] sends as one of the regular questions. */
     fun <T> routinely(work: () -> T): T = marked(routine, work)

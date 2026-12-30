@@ -707,12 +707,13 @@ class ControlDevicesTest {
             while (true) {
                 val message = ProtoReader(runCatching { AndroidTvLine.readMessage(socket.inputStream) }.getOrNull() ?: break)
                 heard += message
-                // This TV knows no app by its package, and opens YouTube by its web address only.
-                when (message.message(90)?.text(1)) {
-                    "https://www.youtube.com" -> front("com.google.android.youtube.tv")
-                    "https://app.primevideo.com" -> front("com.android.tv.browser")
-                    "vnd.youtube://" -> send(socket) { message(3) { number(1, 1) } }
-                }
+                // This TV opens YouTube by its web address only, has a Play Store, and hangs up at everything else, as real ones do.
+                val link = message.message(90)?.text(1)
+                if (link == "https://www.youtube.com") front("com.google.android.youtube.tv")
+                else if (link?.startsWith("market://details") == true) front("com.android.vending")
+                else if (link == "https://example.com" || link == "https://example.org") Unit
+                else if (link != null) return@FakeLine
+                if (message.message(10)?.number(1) == 176L) front("com.disney.disneyplus")
                 if (message.message(10)?.number(1) == 84L) send(socket) { message(30) { number(1, 7) } }
             }
         }
@@ -728,7 +729,7 @@ class ControlDevicesTest {
 
                     override fun get(name: String) = saved[name]
                     override fun set(name: String, value: String?) {
-                        if (value != null) saved[name] = value
+                        if (value != null) saved[name] = value else saved.remove(name)
                     }
                 }
                 fun line() = AndroidTvLine(gadget(Way.ANDROID_TV), binder, remote.port, pairing.port)
@@ -768,22 +769,41 @@ class ControlDevicesTest {
                     Thread.sleep(300)
                     assertTrue("and stops with it", keys().size <= steps.size + 1)
 
-                    // The first way fails at once, the second one works and is remembered.
+                    // The TV hangs up at the first way. The connection comes back by itself, and that way is never taken again.
                     heard.clear()
-                    val youtube = line.skills.value.choices.first { it.title == "YouTube" }
-                    line.choose(youtube)
+                    fun app(title: String) = line.skills.value.choices.first { it.title == title }
+                    line.choose(app("YouTube"))
                     assertEquals(listOf("vnd.youtube://", "https://www.youtube.com"), links())
                     assertEquals("YouTube", line.state.value.source)
-                    line.choose(line.skills.value.choices.first { it.title == "Settings" })
-                    line.show("https://example.org")
-                    until("The key for the settings arrives") { keys().isNotEmpty() && links().size == 3 }
-                    assertEquals(176L to 3L, keys().last())
-                    assertEquals("https://www.youtube.com", saved["opens com.google.android.youtube.tv"])
+                    assertTrue(line.isAlive)
                     heard.clear()
-                    val lost = assertThrows(CannotDo::class.java) { line.choose(line.skills.value.choices.first { it.title == "Prime Video" }) }
-                    assertTrue("a web page is not the app", "Prime Video" in lost.message.orEmpty())
-                    until("Every way was tried") { links().size == 3 }
-                    assertEquals(listOf("https://app.primevideo.com", "market://launch?id=com.amazon.amazonvideo.livingroom", "market://details?id=com.amazon.amazonvideo.livingroom"), links())
+                    line.choose(app("YouTube"))
+                    until("The second touch arrives") { links().isNotEmpty() }
+                    assertEquals(listOf("https://www.youtube.com"), links())
+
+                    // An app that is not there: every way once, and then its page in the store.
+                    heard.clear()
+                    val lost = assertThrows(CannotDo::class.java) { line.choose(app("Prime Video")) }
+                    assertTrue(lost.message, "Play Store" in lost.message.orEmpty() && "Prime Video" in lost.message.orEmpty())
+                    val store = "market://details?id=com.amazon.amazonvideo.livingroom"
+                    assertEquals(listOf("https://app.primevideo.com", "market://launch?id=com.amazon.amazonvideo.livingroom", store), links())
+                    assertTrue(app("Prime Video").isMissing && !app("Disney+").isMissing && line.isAlive)
+                    heard.clear()
+                    assertThrows(CannotDo::class.java) { line.choose(app("Prime Video")) }
+                    assertEquals("the next touch goes there at once and disturbs nothing", listOf(store), links())
+                    heard.clear()
+                    assertThrows(CannotDo::class.java) { line.choose(app("Disney+")) }
+                    assertEquals("what fails for one app by its package fails for all", listOf("https://www.disneyplus.com", "market://details?id=com.disney.disneyplus"), links())
+                    assertTrue(app("Disney+").isMissing)
+
+                    // Somebody has installed it and opens it with the TV's own remote.
+                    line.choose(app("Settings"))
+                    until("The app is there after all") { !app("Disney+").isMissing }
+                    assertEquals(null, saved["bad com.disney.disneyplus"])
+                    heard.clear()
+                    assertThrows(CannotDo::class.java) { line.show("https://nobody.example.org") }
+                    assertEquals("a link that nothing opens goes out once", 1, links().size)
+                    assertTrue(line.isAlive)
 
                     // Speech goes out in pieces that the TV takes, and only once it listens.
                     heard.clear()
@@ -791,7 +811,7 @@ class ControlDevicesTest {
                     val said = ArrayDeque(listOf(ByteArray(3_000) { 1 }, ByteArray(30_000) { 2 }))
                     line.talk { said.removeFirstOrNull() }
                     until("The speech ends") { heard.any { 32 in it } }
-                    assertEquals(listOf(10, 30, 31, 31, 31, 32), heard.map { message -> listOf(10, 30, 31, 32).first { it in message } })
+                    assertEquals(listOf(10, 30, 31, 31, 31, 32), heard.mapNotNull { message -> listOf(10, 30, 31, 32).firstOrNull { it in message } })
                     assertEquals(listOf(8_192, 20_480, 9_520), heard.mapNotNull { it.message(31)?.data(2)?.size })
                     assertEquals(setOf(7L), heard.mapNotNull { it.message(31)?.number(1) }.toSet())
                 }
@@ -810,10 +830,11 @@ class ControlDevicesTest {
         }
         val room = List(8) { 0.004f }
         val words = List(20) { if (it % 5 == 4) 0.01f else 0.15f }
-        assertTrue("a second and a half after the last word", listen(room + words + List(60) { 0.004f }) in 3_900..4_400)
-        assertTrue("nobody has said anything", listen(List(200) { 0.004f }) in 5_800..6_100)
-        assertTrue("a loud room does not count as speech", listen(List(200) { 0.05f + it % 3 * 0.005f }) in 5_800..6_100)
-        assertTrue("nobody speaks for ever", listen(List(400) { if (it % 4 == 0) 0.02f else 0.3f }) in 14_800..15_100)
+        assertTrue("two seconds after the last word", listen(room + words + List(60) { 0.004f }) in 4_600..5_200)
+        assertTrue("nobody has said anything", listen(List(200) { 0.004f }) in 8_200..8_500)
+        assertTrue("the touch on the button is no word", listen(List(3) { 0.3f } + List(200) { 0.004f }) in 8_200..8_500)
+        assertTrue("a loud room does not count as speech", listen(List(200) { 0.05f + it % 3 * 0.005f }) in 8_200..8_500)
+        assertTrue("nobody speaks for ever", listen(List(400) { if (it % 4 == 0) 0.02f else 0.3f }) in 19_800..20_100)
         assertEquals(0f, Speech.level(ByteArray(100)))
         assertEquals(0.5f, Speech.level(ByteArray(200) { if (it % 2 == 0) 0 else 0x40 }), 0.01f)
     }

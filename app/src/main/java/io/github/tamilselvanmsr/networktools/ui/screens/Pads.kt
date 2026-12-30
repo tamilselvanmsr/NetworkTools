@@ -375,6 +375,10 @@ private class Talk(private val control: Control) {
     var trouble by mutableStateOf("")
         private set
 
+    /** Whether the TV takes it in already. */
+    var isHeard by mutableStateOf(false)
+        private set
+
     @Volatile
     private var isWanted = false
 
@@ -388,11 +392,15 @@ private class Talk(private val control: Control) {
         trouble = ""
         level = 0f
         try {
-            Microphone({ isWanted }) { level = it }.use { microphone -> line.talk(microphone::next) }
+            Microphone({ isWanted }) { level = it }.use { microphone ->
+                line.talk({ isHeard = true }, microphone::next)
+                if (microphone.isSilent) trouble = "The microphone heard nothing at all. Android may be blocking it: look for its switch in the quick settings."
+            }
         } catch (error: IOException) {
             trouble = error.friendly()
         } finally {
             isWanted = false
+            isHeard = false
             level = null
         }
     }
@@ -408,9 +416,9 @@ private fun TalkPanel(talk: Talk) {
     }
     val shown by animateFloatAsState((level * 6).coerceIn(0.06f, 1f), label = "level")
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable(onClickLabel = "Finish") { talk.stop() }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Speak now", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text(if (talk.isHeard) "Speak now" else "The TV is getting ready…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
         Meter(shown, MaterialTheme.colorScheme.primary)
-        Text("It ends by itself when you stop, or when you touch it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text(if (talk.isHeard) "It ends by itself when you stop, or when you touch it." else "You can already speak. Nothing gets lost.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 
@@ -478,17 +486,21 @@ private fun LinkField(pad: Pad) {
 private fun AppGrid(pad: Pad, apps: List<Choice>) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (pad.skills.links) LinkField(pad)
-        for (row in apps.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        // What the TV does not have makes room for the others.
+        for (row in apps.sortedBy { it.isMissing }.chunked(2)) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             for (app in row) {
                 val isOn = pad.doing.scene.isNotEmpty() && pad.doing.scene == app.id
                 Row(
                     Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (isOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(role = Role.Button, onClick = felt { pad.control.run { it.choose(app) } }).padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.size(36.dp).background(Color(0xFF000000.toInt() or Paint.rgb((app.title.hashCode() and 0xFFFF) % 360f, 0.55f, 0.62f)), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp).alpha(if (app.isMissing) 0.4f else 1f).background(Color(0xFF000000.toInt() or Paint.rgb((app.title.hashCode() and 0xFFFF) % 360f, 0.55f, 0.62f)), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                         Text(app.title.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = Color.White)
                     }
-                    Text(app.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Column {
+                        Text(app.title, style = MaterialTheme.typography.labelLarge, color = if (app.isMissing) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (app.isMissing) Text("Not on this TV", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (row.size == 1) Spacer(Modifier.weight(1f))

@@ -3,12 +3,14 @@ package io.github.tamilselvanmsr.networktools.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.BrightnessLow
+import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.DevicesOther
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mouse
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Park
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -62,6 +66,7 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Slideshow
@@ -187,6 +192,61 @@ val Way.path: Pair<String, Tint>
         Way.BLUETOOTH, Way.KEYBOARD, Way.SOUND -> "Bluetooth" to Tint.INDIGO
         else -> "Wi-Fi" to Tint.TEAL
     }
+
+/** What a way can do, as a picture. A device with several ways shows one for each. */
+val Way.icon: ImageVector
+    get() = when (this) {
+        Way.ANDROID_TV, Way.SAMSUNG, Way.LG, Way.ROKU, Way.FIRE_TV, Way.VIZIO, Way.SONY, Way.PHILIPS, Way.PANASONIC -> Icons.Rounded.SettingsRemote
+        Way.CAST -> Icons.Rounded.Cast
+        Way.RENDERER -> Icons.AutoMirrored.Rounded.QueueMusic
+        Way.KODI -> Icons.Rounded.Movie
+        Way.DENON, Way.YAMAHA, Way.ONKYO, Way.SOUNDTOUCH -> Icons.Rounded.Speaker
+        Way.WIZ, Way.YEELIGHT, Way.LIFX, Way.MAGIC_HOME, Way.GOVEE, Way.WLED, Way.HUE, Way.NANOLEAF, Way.ELGATO -> Icons.Rounded.EmojiObjects
+        Way.KASA, Way.TAPO, Way.TASMOTA, Way.SHELLY -> Icons.Rounded.Power
+        Way.BROADLINK -> Icons.Rounded.Hub
+        Way.BLUETOOTH -> Icons.Rounded.Bluetooth
+        Way.INFRARED -> Icons.Rounded.Sensors
+        Way.KEYBOARD -> Icons.Rounded.Keyboard
+        Way.SOUND -> Icons.Rounded.Headphones
+    }
+
+val Way.tint: Tint
+    get() = when (icon) {
+        Icons.Rounded.SettingsRemote -> Tint.BLUE
+        Icons.Rounded.Cast -> Tint.ORANGE
+        Icons.AutoMirrored.Rounded.QueueMusic, Icons.Rounded.Movie -> Tint.PINK
+        Icons.Rounded.Speaker, Icons.Rounded.Headphones -> Tint.VIOLET
+        Icons.Rounded.EmojiObjects -> Tint.YELLOW
+        Icons.Rounded.Power -> Tint.GREEN
+        Icons.Rounded.Hub -> Tint.LIME
+        Icons.Rounded.Sensors -> Tint.RED
+        Icons.Rounded.Keyboard -> Tint.TEAL
+        else -> Tint.INDIGO
+    }
+
+/** What a way is good for, next to the others of the same device. */
+val Way.purpose: String
+    get() = when (this) {
+        Way.ANDROID_TV -> "All buttons, apps and speech"
+        Way.SAMSUNG, Way.LG, Way.ROKU, Way.FIRE_TV, Way.VIZIO, Way.SONY, Way.PHILIPS, Way.PANASONIC -> "The buttons of its remote"
+        Way.CAST -> "Volume, and what is cast to it"
+        Way.RENDERER -> "Volume, and the music it plays"
+        Way.KODI -> "Films and music in Kodi"
+        Way.DENON, Way.YAMAHA, Way.ONKYO, Way.SOUNDTOUCH -> "Volume, inputs and playback"
+        Way.WIZ, Way.YEELIGHT, Way.LIFX, Way.MAGIC_HOME, Way.GOVEE, Way.WLED, Way.HUE, Way.NANOLEAF, Way.ELGATO -> "Its light"
+        Way.KASA, Way.TAPO, Way.TASMOTA, Way.SHELLY -> "On, off and more"
+        Way.BROADLINK -> "Sends for other remotes"
+        Way.BLUETOOTH -> "Direct, without a network"
+        Way.INFRARED -> "Works without a network, but never answers"
+        Way.KEYBOARD -> "This phone as its keyboard"
+        Way.SOUND -> "Sound from this phone"
+    }
+
+/** A small round badge for a way, for places without room for its name. */
+@Composable
+fun WayBadge(way: Way, modifier: Modifier = Modifier) {
+    Box(modifier.size(22.dp).background(way.tint.background, CircleShape), contentAlignment = Alignment.Center) { Icon(way.icon, contentDescription = way.label, tint = way.tint.content, modifier = Modifier.size(13.dp)) }
+}
 
 @Composable
 fun KindTile(kind: GadgetKind, modifier: Modifier = Modifier, size: Dp = 40.dp, dimmed: Boolean = false) {

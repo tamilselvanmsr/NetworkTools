@@ -9,12 +9,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -56,9 +60,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -95,10 +101,10 @@ import io.github.tamilselvanmsr.networktools.platform.ControlState
 import io.github.tamilselvanmsr.networktools.ui.HardKeys
 import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
-import io.github.tamilselvanmsr.networktools.ui.components.Choices
 import io.github.tamilselvanmsr.networktools.ui.components.EmptyState
 import io.github.tamilselvanmsr.networktools.ui.components.FactPanel
 import io.github.tamilselvanmsr.networktools.ui.components.Hairline
+import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.Label
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
@@ -111,8 +117,11 @@ import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.copyText
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.fact
+import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.path
+import io.github.tamilselvanmsr.networktools.ui.components.purpose
 import io.github.tamilselvanmsr.networktools.ui.components.rememberNotifications
+import io.github.tamilselvanmsr.networktools.ui.components.tint
 import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import io.github.tamilselvanmsr.networktools.ui.theme.Tint
 import java.io.File
@@ -214,7 +223,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         }
     }) {
         item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
-        if (appliance.ways.size > 1) item(key = "ways") { Choices(appliance.ways, gadget, { way = it.key }) { it.way.label } }
+        if (appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget) { way = it.key } }
         ask?.let { question -> item(key = "ask") { AskPanel(question) } }
         if (hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
         if (problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
@@ -262,7 +271,8 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(listOf(appliance.maker, appliance.model).filter { it.isNotEmpty() && !appliance.title.contains(it, ignoreCase = true) }.joinToString(" ").ifEmpty { appliance.kind.label }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                gadget.way.path.let { (name, tint) -> Label(name, tint) }
+                Label(gadget.way.label, gadget.way.tint, Modifier.weight(1f, fill = false), icon = gadget.way.icon)
+                gadget.way.path.let { (name, tint) -> if (!gadget.way.label.startsWith(name)) Label(name, tint) }
                 // The frequency that the lamp flickers with.
                 remote?.let { own -> (if (own.scheme != null) listOf(38_000) else own.remote.buttons.map { it.code.carrier }.distinct().take(2)).forEach { Label(frequency(it), Tint.SLATE) } }
             }
@@ -271,6 +281,33 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
             ControlState.Connecting -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
             ControlState.Ready -> if (isAway) Label("Not connected", Tint.SLATE) else Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
             is ControlState.Failed -> Label("Not connected", Tint.RED)
+        }
+    }
+}
+
+/** The ways to control one and the same device, each with what it is good for. They stay one device, since it has one name, one place and one power button. */
+@Composable
+private fun WayPanel(ways: List<Gadget>, chosen: Gadget, onChoose: (Gadget) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("${ways.size} ways to control it", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for (row in ways.chunked(2)) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (gadget in row) {
+                val isChosen = gadget == chosen
+                val shape = MaterialTheme.shapes.medium
+                Row(
+                    Modifier.weight(1f).fillMaxHeight().clip(shape).background(if (isChosen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer).border(1.5.dp, if (isChosen) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+                        .selectable(isChosen, role = Role.RadioButton) { onChoose(gadget) }.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconTile(gadget.way.icon, active = isChosen, size = 36.dp, tint = gadget.way.tint)
+                    Column(Modifier.weight(1f)) {
+                        val ink = if (isChosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                        Text(gadget.way.label, style = MaterialTheme.typography.titleSmall, color = ink)
+                        Text(gadget.way.purpose, style = MaterialTheme.typography.bodySmall, color = if (isChosen) ink else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (row.size == 1) Spacer(Modifier.weight(1f))
         }
     }
 }

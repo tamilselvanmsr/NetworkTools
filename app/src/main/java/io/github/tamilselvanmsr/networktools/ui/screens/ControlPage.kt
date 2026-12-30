@@ -145,6 +145,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.SignalBars
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
+import io.github.tamilselvanmsr.networktools.ui.components.WayBadge
 import io.github.tamilselvanmsr.networktools.ui.components.ago
 import io.github.tamilselvanmsr.networktools.ui.components.bytesText
 import io.github.tamilselvanmsr.networktools.ui.components.clock
@@ -153,7 +154,6 @@ import io.github.tamilselvanmsr.networktools.ui.components.friendly
 import io.github.tamilselvanmsr.networktools.ui.components.holdable
 import io.github.tamilselvanmsr.networktools.ui.components.icon
 import io.github.tamilselvanmsr.networktools.ui.components.itemGap
-import io.github.tamilselvanmsr.networktools.ui.components.path
 import io.github.tamilselvanmsr.networktools.ui.components.rememberNotifications
 import io.github.tamilselvanmsr.networktools.ui.components.rememberPermissions
 import io.github.tamilselvanmsr.networktools.ui.components.tint
@@ -642,7 +642,10 @@ private fun ApplianceTile(appliance: Appliance, model: ControlModel, modifier: M
             }
             Column(Modifier.padding(top = 10.dp)) {
                 Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(text, style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (appliance.ways.size > 1) for (way in appliance.ways.take(3)) WayBadge(way.way)
+                }
             }
         }
     }
@@ -675,8 +678,8 @@ private fun FoundRow(appliance: Appliance, onOpen: () -> Unit) {
             Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(appliance.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (way in appliance.ways.take(2)) Label(way.way.label, way.way.path.second)
-                if (appliance.ways.size > 2) Label("+${appliance.ways.size - 2}", appliance.ways[2].way.path.second)
+                for (way in appliance.ways.take(2)) Label(way.way.label, way.way.tint, Modifier.weight(1f, fill = false), icon = way.way.icon)
+                if (appliance.ways.size > 2) Label("+${appliance.ways.size - 2}", Tint.SLATE)
             }
         }
         Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
