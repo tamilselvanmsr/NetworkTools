@@ -145,6 +145,8 @@ data class Skills(
     val pointer: Boolean = false,
     /** Whether it plays or opens an address from the web. */
     val links: Boolean = false,
+    /** Whether it listens to what somebody says into the phone. */
+    val voice: Boolean = false,
     /** Lights and plugs may have several parts that switch by themselves. */
     val parts: List<Choice> = emptyList(),
     /** The temperatures of an air conditioner that takes an [AcState]. */

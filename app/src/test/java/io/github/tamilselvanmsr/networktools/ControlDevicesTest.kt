@@ -38,6 +38,7 @@ import io.github.tamilselvanmsr.networktools.core.control.SonyLine
 import io.github.tamilselvanmsr.networktools.core.control.SoundTouchLine
 import io.github.tamilselvanmsr.networktools.core.control.TapoLine
 import io.github.tamilselvanmsr.networktools.core.control.TasmotaLine
+import io.github.tamilselvanmsr.networktools.core.control.Speech
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.VizioLine
 import io.github.tamilselvanmsr.networktools.core.control.Way
@@ -694,7 +695,7 @@ class ControlDevicesTest {
             val socket = plain as SSLSocket
             socket.startHandshake()
             if (!isPaired) return@FakeLine
-            send(socket) { message(1) { number(1, 622); message(2) { text(1, "BRAVIA"); text(2, "Sony"); text(6, "5.2") } } }
+            send(socket) { message(1) { number(1, 639); message(2) { text(1, "BRAVIA"); text(2, "Sony"); text(6, "5.2") } } }
             check(1 in ProtoReader(AndroidTvLine.readMessage(socket.inputStream)))
             send(socket) { message(2) }
             check(2 in ProtoReader(AndroidTvLine.readMessage(socket.inputStream)))
@@ -702,12 +703,23 @@ class ControlDevicesTest {
             send(socket) { message(50) { number(6, 100); number(7, 20); number(8, 0) } }
             send(socket) { message(20) { message(1) { number(1, 5); text(12, "com.netflix.ninja") } } }
             send(socket) { message(8) { number(1, 42) } }
-            while (true) heard += ProtoReader(runCatching { AndroidTvLine.readMessage(socket.inputStream) }.getOrNull() ?: break)
+            fun front(app: String) = send(socket) { message(20) { message(1) { number(1, 5); text(12, app) } } }
+            while (true) {
+                val message = ProtoReader(runCatching { AndroidTvLine.readMessage(socket.inputStream) }.getOrNull() ?: break)
+                heard += message
+                // This TV knows no app by its package, and opens YouTube by its web address only.
+                when (message.message(90)?.text(1)) {
+                    "https://www.youtube.com" -> front("com.google.android.youtube.tv")
+                    "https://app.primevideo.com" -> front("com.android.tv.browser")
+                    "vnd.youtube://" -> send(socket) { message(3) { number(1, 1) } }
+                }
+                if (message.message(10)?.number(1) == 84L) send(socket) { message(30) { number(1, 7) } }
+            }
         }
         pairing.use {
             remote.use {
+                val saved = HashMap<String, String>()
                 val person = object : io.github.tamilselvanmsr.networktools.core.control.Host by Person() {
-                    val saved = HashMap<String, String>()
                     var questions = 0
                     override fun code(title: String, text: String, length: Int, isHex: Boolean): String {
                         questions++
@@ -727,19 +739,83 @@ class ControlDevicesTest {
                     assertTrue("Model" to "BRAVIA" in line.state.value.facts)
                     line.press(Key.HOME)
                     line.press(Key.UP, Touch.DOWN)
+                    line.press(Key.UP, Touch.UP)
                     line.show("https://example.com")
                     line.type("hi")
                     until("Everything arrives") { heard.size >= 5 }
                     assertTrue("Answers whether it is still there", heard.any { 9 in it && it.message(9)!!.number(1) == 42L })
-                    assertEquals(listOf(3L to 3L, 19L to 1L), heard.mapNotNull { it.message(10) }.map { it.number(1) to it.number(2) })
+                    assertEquals(listOf(3L to 3L, 19L to 3L), heard.mapNotNull { it.message(10) }.map { it.number(1) to it.number(2) })
                     assertEquals("https://example.com", heard.first { 90 in it }.message(90)!!.text(1))
                     assertEquals("hi", heard.last().message(21)!!.message(3)!!.message(2)!!.text(3))
+                    fun keys() = heard.mapNotNull { it.message(10) }.map { it.number(1) to it.number(2) }
+                    fun links() = heard.mapNotNull { it.message(90)?.text(1) }
+
+                    // A short touch is one press, and only a long one is a long one.
+                    heard.clear()
+                    line.press(Key.MENU, Touch.DOWN)
+                    line.press(Key.MENU, Touch.UP)
+                    line.press(Key.OK, Touch.DOWN)
+                    Thread.sleep(700)
+                    line.press(Key.OK, Touch.UP)
+                    until("The long press ends") { keys().size >= 3 }
+                    assertEquals(listOf(82L to 3L, 23L to 1L, 23L to 2L), keys())
+                    heard.clear()
+                    line.press(Key.DOWN, Touch.DOWN)
+                    Thread.sleep(900)
+                    line.press(Key.DOWN, Touch.UP)
+                    val steps = keys()
+                    assertTrue("a finger that stays goes on step by step: $steps", steps.size in 3..7 && steps.all { it == 20L to 3L })
+                    Thread.sleep(300)
+                    assertTrue("and stops with it", keys().size <= steps.size + 1)
+
+                    // The first way fails at once, the second one works and is remembered.
+                    heard.clear()
+                    val youtube = line.skills.value.choices.first { it.title == "YouTube" }
+                    line.choose(youtube)
+                    assertEquals(listOf("vnd.youtube://", "https://www.youtube.com"), links())
+                    assertEquals("YouTube", line.state.value.source)
+                    line.choose(line.skills.value.choices.first { it.title == "Settings" })
+                    line.show("https://example.org")
+                    until("The key for the settings arrives") { keys().isNotEmpty() && links().size == 3 }
+                    assertEquals(176L to 3L, keys().last())
+                    assertEquals("https://www.youtube.com", saved["opens com.google.android.youtube.tv"])
+                    heard.clear()
+                    val lost = assertThrows(CannotDo::class.java) { line.choose(line.skills.value.choices.first { it.title == "Prime Video" }) }
+                    assertTrue("a web page is not the app", "Prime Video" in lost.message.orEmpty())
+                    until("Every way was tried") { links().size == 3 }
+                    assertEquals(listOf("https://app.primevideo.com", "market://launch?id=com.amazon.amazonvideo.livingroom", "market://details?id=com.amazon.amazonvideo.livingroom"), links())
+
+                    // Speech goes out in pieces that the TV takes, and only once it listens.
+                    heard.clear()
+                    assertTrue(line.skills.value.voice)
+                    val said = ArrayDeque(listOf(ByteArray(3_000) { 1 }, ByteArray(30_000) { 2 }))
+                    line.talk { said.removeFirstOrNull() }
+                    until("The speech ends") { heard.any { 32 in it } }
+                    assertEquals(listOf(10, 30, 31, 31, 31, 32), heard.map { message -> listOf(10, 30, 31, 32).first { it in message } })
+                    assertEquals(listOf(8_192, 20_480, 9_520), heard.mapNotNull { it.message(31)?.data(2)?.size })
+                    assertEquals(setOf(7L), heard.mapNotNull { it.message(31)?.number(1) }.toSet())
                 }
                 line().use { it.open(person) }
                 assertEquals("The next time nobody is asked", 1, person.questions)
                 assertEquals(emptyList<Throwable>(), pairing.problems + remote.problems)
             }
         }
+    }
+
+    @Test
+    fun `hears when somebody has finished speaking`() {
+        fun listen(levels: List<Float>): Long {
+            val speech = Speech()
+            return levels.indexOfFirst { !speech.hear(it, 100) } * 100L
+        }
+        val room = List(8) { 0.004f }
+        val words = List(20) { if (it % 5 == 4) 0.01f else 0.15f }
+        assertTrue("a second and a half after the last word", listen(room + words + List(60) { 0.004f }) in 3_900..4_400)
+        assertTrue("nobody has said anything", listen(List(200) { 0.004f }) in 5_800..6_100)
+        assertTrue("a loud room does not count as speech", listen(List(200) { 0.05f + it % 3 * 0.005f }) in 5_800..6_100)
+        assertTrue("nobody speaks for ever", listen(List(400) { if (it % 4 == 0) 0.02f else 0.3f }) in 14_800..15_100)
+        assertEquals(0f, Speech.level(ByteArray(100)))
+        assertEquals(0.5f, Speech.level(ByteArray(200) { if (it % 2 == 0) 0 else 0x40 }), 0.01f)
     }
 
     @Test
