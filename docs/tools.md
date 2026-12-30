@@ -66,6 +66,8 @@ after a restart of the router, one notification names them all.
   while the watch goes on.
 - **Every 5 minutes:** spares the battery and needs no line in the panel. Android can stretch the pause to fifteen minutes while the phone lies still. A
   device counts as gone after three looks in a row without an answer.
+- **While the page is open,** the app looks all the time, whatever you have chosen. When it cannot look, since this phone is not on your home Wi-Fi or Android
+  has stopped it, the list says *Was here at …* instead of claiming that somebody still is.
 - **Sleeping phones** often stay silent for a while. In the instant watch, the app learns which ones do that and waits longer for them, up to a minute.
   The time you see is when a device was last heard.
 - **People:** turn on *Belongs to somebody* for a phone, and give it a name. It then stands at the top.
