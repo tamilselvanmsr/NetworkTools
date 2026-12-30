@@ -56,9 +56,14 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     @Volatile
     private var voice: CompletableFuture<Long>? = null
 
-    /** Which way opened an app the last time, by its package. */
-    private var remembered: (String) -> String? = { null }
-    private var remember: (String, String) -> Unit = { _, _ -> }
+    /** Whether the TV has heard enough. */
+    @Volatile
+    private var hasHeard = false
+
+    /** Where it is written down how each app opens on this TV. */
+    @Volatile
+    private var person: Host? = null
+    private var identity: Identity? = null
 
     /** Turns a finger that stays into repeated or long presses. */
     private val timer = lazy { Executors.newSingleThreadScheduledExecutor { work -> Thread(work, "android-tv-hold").apply { isDaemon = true } } }
@@ -74,16 +79,16 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     override val isAlive: Boolean get() = socket?.isClosed == false
 
     override fun open(host: Host) {
+        person = host
         val known = host[IDENTITY]?.let(Identity::read)
         val identity = known ?: Identity.make("Network Tools").also { host[IDENTITY] = it.write() }
+        this.identity = identity
         if (known == null || host[PAIRED] == null || !connect(identity)) {
             pair(identity, host)
             host[PAIRED] = "yes"
             if (!connect(identity)) throw NotAllowed("The TV does not accept this phone, although the code was right. Try again.")
         }
-        remembered = { app -> host["opens $app"] }
-        remember = { app, link -> host["opens $app"] = link }
-        can(Skills(codes.keys, switches = true, volume = false, text = true, links = true, voice = features and VOICE != 0, choices = apps.map { Choice(it.id, it.name, "Apps") }))
+        can(Skills(codes.keys, switches = true, volume = false, text = true, links = true, voice = features and VOICE != 0, choices = choices()))
     }
 
     /** False when the TV does not know this phone, or no longer. */
@@ -101,7 +106,9 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
             throw error
         }
         socket = secure
-        started = CountDownLatch(1)
+        // Of its own, since the thread of the last connection may still be on its way out.
+        val started = CountDownLatch(1)
+        this.started = started
         val input = secure.inputStream.buffered()
         fun next() = readMessage(input).also { bytes -> tellOf(bytes, Note.HEARD, secure, messages) }
         // A TV that does not know the phone hangs up only now.
@@ -153,9 +160,17 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 key.message(1)?.let { app ->
                     if (1 in app) imeCounter = app.number(1)
                     val name = app.text(12)
-                    if (name.isNotEmpty()) synchronized(fronts) {
-                        front = name
-                        fronts.notifyAll()
+                    if (name.isNotEmpty()) {
+                        synchronized(fronts) {
+                            front = name
+                            fronts.notifyAll()
+                        }
+                        // Somebody has opened it with the TV's own remote, so it is there after all, and its links get another chance.
+                        if (person?.get(MISSING + name) != null) {
+                            person?.set(MISSING + name, null)
+                            person?.set(BAD + name, null)
+                            can(skills.value.copy(choices = choices()))
+                        }
                     }
                     now { it.copy(source = apps.firstOrNull { app -> app.id == name }?.name ?: name.takeIf { "launcher" !in name }.orEmpty(), scene = name) }
                 }
@@ -170,6 +185,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 now { it.copy(wantsText = true) }
             }
             30 in message -> voice?.complete(message.message(30)!!.number(1))
+            32 in message -> hasHeard = true
             40 in message -> {
                 now { it.copy(on = message.message(40)!!.number(1) == 1L) }
                 started.countDown()
@@ -319,28 +335,82 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         repeat(minOf(kotlin.math.abs(steps), 40)) { press(if (steps > 0) Key.VOLUME_UP else Key.VOLUME_DOWN) }
     }
 
+    private fun choices(): List<Choice> = apps.map { Choice(it.id, it.name, "Apps", isMissing = person?.get(MISSING + it.id) != null) }
+
     /**
      * Opens an app. Google has broken the way by the name of its package, which was the same for all of them, so each has links of its own. The TV
      * tells which app is in front, and as long as it is not the right one, the next way gets its turn.
+     *
+     * A TV that finds nobody for a link hangs up. That way is never taken again on this TV, and the connection comes back without a word.
      */
     override fun choose(choice: Choice) {
         // Scenes from before may still have the old way.
         val app = apps.firstOrNull { it.id == choice.id.removePrefix(MARKET) } ?: return show(choice.id)
-        val first = front
-        val known = remembered(app.id)?.takeIf { it in app.ways }
-        val ways = if (known == null) app.ways else listOf(known) + (app.ways - known)
-        for (way in ways) {
-            val before = errors
-            if (runCatching { go(way) }.isFailure) if (isAlive) continue else throw IOException("The TV has closed the connection")
-            // Some TVs never say what is in front. Then the first way has to do.
-            if (front.isEmpty() || way.startsWith(KEY)) return
-            if (arrives(app.id, first, before)) {
-                if (first != app.id) remember(app.id, way)
-                return
+        var first = front
+        val host = person
+        val bad = host?.get(BAD + app.id).orEmpty().split(' ').toHashSet()
+        val best = host?.get(OPENS + app.id)
+        val ways = app.ways.filter { it !in bad && !(it.startsWith(MARKET) && host?.get(NO_MARKET) != null) }.sortedByDescending { it == best }
+        if (host?.get(MISSING + app.id) == null) for ((index, way) in ways.withIndex()) {
+            if (index == 1) host?.hint("Trying another way to open ${app.name}…")
+            try {
+                val before = errors
+                val isSent = runCatching { go(way) }.isSuccess
+                // Some TVs never say what is in front. Then the first way has to do.
+                if (isSent && way.startsWith(KEY)) return
+                val isThere = isSent && if (front.isEmpty()) staysOpen() else arrives(app.id, first, before)
+                if (isThere) {
+                    if (first != app.id) host?.set(OPENS + app.id, way)
+                    return
+                }
+                if (isAlive) continue
+                bad += way
+                host?.set(BAD + app.id, bad.filter { it.isNotEmpty() }.joinToString(" "))
+                // This one fails for all apps or for none.
+                if (way.startsWith(MARKET)) host?.set(NO_MARKET, "yes")
+                reopen()
+                // It tells anew what is in front, which may have changed when it stumbled.
+                Thread.sleep(400)
+                first = front
+            } finally {
+                if (index > 0) host?.hint("")
             }
         }
-        runCatching { show("market://details?id=${app.id}") }
-        throw CannotDo("The TV did not open ${app.name}. If it is not installed, its page in the Play Store may be open now.")
+        host?.set(MISSING + app.id, "yes")
+        can(skills.value.copy(choices = choices()))
+        throw CannotDo(
+            if (opensStore(app)) "${app.name} did not open. The TV shows its page in the Play Store now: press OK there to open or to install it."
+            else "${app.name} did not open. It does not seem to be on this TV. Open it once with the TV's own remote, and this button tries again.",
+        )
+    }
+
+    /** Shows the page of an app in the TV's Play Store, unless this TV hangs up at that as well. */
+    private fun opensStore(app: App): Boolean {
+        if (person?.get(NO_STORE) != null) return false
+        val first = front
+        runCatching { send { message(90) { text(1, "market://details?id=${app.id}") } } }
+        if (staysOpen()) return front.isEmpty() || front != first || "vending" in front
+        person?.set(NO_STORE, "yes")
+        reopen()
+        return false
+    }
+
+    /** Whether the TV keeps the line after a link. It takes a moment to hang up. */
+    private fun staysOpen(): Boolean {
+        val end = System.nanoTime() + HANGS_UP * 1_000_000L
+        while (System.nanoTime() < end) if (isAlive) Thread.sleep(50) else return false
+        return isAlive
+    }
+
+    /** Connects again after the TV has hung up. Its service needs a moment to come back. */
+    private fun reopen() {
+        val identity = identity ?: throw IOException("Not connected")
+        Journal.step(gadget.address, gadget.way.label, "The TV has hung up, since it knows nobody for this link. The connection comes back by itself")
+        for (pause in listOf(300L, 700L, 1_200L, 2_000L)) {
+            Thread.sleep(pause)
+            if (runCatching { connect(identity) }.getOrDefault(false)) return
+        }
+        throw IOException("The TV has closed the connection")
     }
 
     private fun go(way: String) = when {
@@ -349,7 +419,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
             line.open(Nobody)
             line.choose(Choice(way.removePrefix(CAST), ""))
         }
-        else -> show(way)
+        else -> send { message(90) { text(1, way) } }
     }
 
     /** Waits until an app is in front, or a relative of it with another name. False when it does not come, or when the TV has refused. */
@@ -363,26 +433,35 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         true
     }
 
-    override fun show(link: String) = send { message(90) { text(1, link) } }
+    override fun show(link: String) {
+        send { message(90) { text(1, link) } }
+        if (staysOpen()) return
+        reopen()
+        throw CannotDo("Nothing on the TV opens this link")
+    }
 
     /**
      * Lets the TV hear what somebody says, as its own remote does with the microphone.
      *
-     * @param next waits for the next piece of sound, 16 bit with 8000 values a second, and returns null at the end. It is only asked once the TV listens
+     * @param onListening once the TV listens
+     * @param next waits for the next piece of sound, 16 bit with 8000 values a second, and returns null at the end
      */
-    fun talk(next: () -> ByteArray?) {
+    fun talk(onListening: () -> Unit = {}, next: () -> ByteArray?) {
         val answer = CompletableFuture<Long>()
         voice = answer
+        hasHeard = false
         try {
             inject(codes.getValue(Key.ASSISTANT), SHORT)
-            val session = try {
-                answer.get(LISTENS, TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                throw CannotDo("The TV does not listen to the phone. Its search may be open now, so type or use the TV's own remote.")
-            }
+            val session = listens(answer) ?: run {
+                // Some TVs have another key for it.
+                inject(ASSIST, SHORT)
+                listens(answer)
+            } ?: throw CannotDo("The TV does not listen to the phone. Its search may be open now, so type there or use the TV's own remote.")
             send { message(30) { number(1, session) } }
+            onListening()
+            var pieces = 0
             try {
-                while (true) {
+                while (!hasHeard) {
                     val sound = next() ?: break
                     for (from in sound.indices step MOST_SOUND) {
                         val piece = sound.copyOfRange(from, minOf(from + MOST_SOUND, sound.size))
@@ -393,14 +472,22 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                                 data(2, if (piece.size < LEAST_SOUND) piece.copyOf(LEAST_SOUND) else piece)
                             }
                         }
+                        pieces++
                     }
                 }
             } finally {
-                send { message(32) { number(1, session) } }
+                Journal.step(gadget.address, gadget.way.label, "Speech: $pieces pieces went to the TV" + if (hasHeard) ", which then had heard enough" else "")
+                if (isAlive) send { message(32) { number(1, session) } }
             }
         } finally {
             voice = null
         }
+    }
+
+    private fun listens(answer: CompletableFuture<Long>): Long? = try {
+        answer.get(LISTENS, TimeUnit.MILLISECONDS)
+    } catch (_: TimeoutException) {
+        null
     }
 
     override fun type(text: String) {
@@ -462,6 +549,17 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         /** In bytes. */
         const val LEAST_SOUND = 8 * 1024
         private const val MOST_SOUND = 20 * 1024
+
+        /** What the TV does with a link it cannot open shows within this time, in milliseconds. */
+        private const val HANGS_UP = 900L
+        private const val ASSIST = 219
+
+        /** How the notes about an app begin: which way opens it, which ways make the TV hang up, and that it is not there. */
+        private const val OPENS = "opens "
+        private const val BAD = "bad "
+        private const val MISSING = "missing "
+        private const val NO_MARKET = "no market"
+        private const val NO_STORE = "no store"
         private const val KEY = "key:"
         private const val CAST = "cast:"
         private const val MARKET = "market://launch?id="
@@ -545,9 +643,9 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         }
 
         val apps = listOf(
-            App("com.google.android.youtube.tv", "YouTube", "vnd.youtube://", "https://www.youtube.com", "cast:233637DE"), App("com.netflix.ninja", "Netflix", "netflix://", "https://www.netflix.com/title", "cast:CA5E8412"),
-            App("com.amazon.amazonvideo.livingroom", "Prime Video", "https://app.primevideo.com"), App("com.disney.disneyplus", "Disney+", "https://www.disneyplus.com"), App("in.startv.hotstar", "JioHotstar", "https://www.hotstar.com", "hotstar://"),
-            App("com.sonyliv", "Sony LIV", "https://www.sonyliv.com", "sonyliv://"), App("com.graymatrix.did", "ZEE5", "https://www.zee5.com", "zee5://"), App("com.spotify.tv.android", "Spotify", "spotify://", "https://open.spotify.com", "cast:CC32E753"),
+            App("com.google.android.youtube.tv", "YouTube", "vnd.youtube://", "cast:233637DE", "https://www.youtube.com"), App("com.netflix.ninja", "Netflix", "netflix://", "cast:CA5E8412", "https://www.netflix.com/title"),
+            App("com.amazon.amazonvideo.livingroom", "Prime Video", "https://app.primevideo.com"), App("com.disney.disneyplus", "Disney+", "https://www.disneyplus.com"), App("in.startv.hotstar", "JioHotstar", "https://www.hotstar.com"),
+            App("com.sonyliv", "Sony LIV", "https://www.sonyliv.com"), App("com.graymatrix.did", "ZEE5", "https://www.zee5.com"), App("com.spotify.tv.android", "Spotify", "spotify://", "cast:CC32E753", "https://open.spotify.com"),
             App("com.google.android.youtube.tvmusic", "YouTube Music", "https://music.youtube.com"), App("com.apple.atve.androidtv.appletv", "Apple TV", "https://tv.apple.com"), App("com.plexapp.android", "Plex", "plex://"), App("org.xbmc.kodi", "Kodi"),
             App("org.videolan.vlc", "VLC", "vlc://"), App("com.stremio.one", "Stremio", "stremio://"), App("tv.twitch.android.app", "Twitch", "twitch://home"), App("com.wbd.stream", "HBO Max", "https://play.hbomax.com"), App("com.hulu.livingroomplus", "Hulu", "https://www.hulu.com"),
             App("org.smarttube.stable", "SmartTube"), App("org.jellyfin.androidtv", "Jellyfin"), App("com.android.vending", "Play Store", "https://play.google.com/store/"), App("com.android.tv.settings", "Settings", "key:176"),

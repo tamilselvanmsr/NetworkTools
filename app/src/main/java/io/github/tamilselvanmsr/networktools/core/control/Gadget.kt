@@ -124,8 +124,8 @@ data class Appliance(val id: String, val ways: List<Gadget>, val name: String = 
 /** What can be set to a value rather than pressed. */
 enum class Dial(val label: String) { VOLUME("Volume"), BRIGHTNESS("Brightness"), WARMTH("Warmth"), SPEED("Speed"), POSITION("Position"), SATURATION("Saturation") }
 
-/** Something with a name to choose from, such as an app, an input or a light scene. */
-data class Choice(val id: String, val title: String, val group: String = "")
+/** Something with a name to choose from, such as an app, an input or a light scene. @param isMissing whether the device did not have it the last time */
+data class Choice(val id: String, val title: String, val group: String = "", val isMissing: Boolean = false)
 
 /** What a device can do. This may turn out only after talking to it. */
 data class Skills(

@@ -64,12 +64,17 @@ confirmation or a login gets one from you.
 
 ## Android TV and Google TV
 
-These often appear with two ways at the same address. **Android TV remote** wants a code from the screen once, and then has all the buttons. **Google
-Cast** needs no code, but only controls the volume and what was sent to it.
+These often answer in two ways at the same address. That is one TV, so the app shows one device, and its page lets you choose the way. Each way has
+an icon and says what it is good for. **Android TV remote** wants a code from the screen once, and then has all the buttons, the apps and speech.
+**Google Cast** needs no code, but only controls the volume and what was sent to it.
 
-- **Speak** passes what you say into the phone on to the TV's assistant. It ends by itself when you stop.
+- **Speak** passes what you say into the phone on to the TV's assistant. You can speak right away, even while the TV still gets ready. It ends by
+  itself about two seconds after your last word, or when the TV has heard enough.
 - **Apps:** Google has broken the common way to open an app by its name. The app therefore uses the link that each app has of its own, looks on the TV
   whether the right one has come up, and tries the next way if not. What has worked is used first the next time.
+- **Apps that the TV does not have:** some TVs hang up when nobody there knows a link. The app then connects again by itself and never sends that link
+  to this TV again. An app that does not open in any way moves to the end of the list as *Not on this TV*, and a touch shows its page in the TV's
+  Play Store, if the TV allows it. Once it comes up on the TV, the mark goes away.
 - **A short touch is a short press, and holding a button is a long one.** Hold *OK* for the options of an app on the home screen. *Menu* only does
   something inside some apps, and boxes without a tuner ignore the buttons for channels, inputs and teletext.
 
