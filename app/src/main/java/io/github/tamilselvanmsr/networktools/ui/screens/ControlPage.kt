@@ -409,7 +409,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val progress by model.scenes.progress.collectAsState()
     val active by model.scenes.active.collectAsState()
     // Headphones and speakers belong to Android, which connects them. They are listed while they are connected, or among the others.
-    val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
+    val mine = saved.orEmpty().map(model.hub.book::arranged).filter { it.best.way != Way.SOUND }
     // Whoever is connected already stands above, with the same button.
     val resting = mine.filter { own -> held.none { it.appliance.id == own.id || it.appliance.meets(own) } }
     val near = (model.found + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } && held.none { it.appliance.meets(seen) } }
@@ -764,15 +764,17 @@ private fun HeldRow(held: Held, onLetGo: () -> Unit, onOpen: () -> Unit) {
     val doing by held.control.doing.collectAsState()
     val skills by held.control.skills.collectAsState()
     val appliance = held.appliance
-    val hasPower = state == ControlState.Ready && appliance.best.turnsOn(skills)
+    val gadget = held.control.gadget
+    val hasPower = state == ControlState.Ready && gadget.turnsOn(skills)
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open", onClick = onOpen).padding(start = 14.dp, end = if (hasPower) 14.dp else 4.dp, top = 10.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(appliance.kind.icon, active = state is ControlState.Ready, size = 46.dp, tint = appliance.kind.tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(appliance.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val text = when (state) {
-                ControlState.Ready -> doing.brief().let { if (it.isEmpty()) "Connected over ${appliance.best.way.medium}" else "$it, over ${appliance.best.way.medium}" }
+                ControlState.Ready -> doing.brief().let { if (it.isEmpty()) "Connected over ${gadget.way.medium}" else "$it, over ${gadget.way.medium}" }
                 ControlState.Connecting -> "Connecting…"
                 is ControlState.Failed -> "Connection lost, trying again"
+                ControlState.Unpaired -> "Has to be paired again"
             }
             Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

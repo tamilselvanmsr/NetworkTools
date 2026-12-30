@@ -68,8 +68,11 @@ These often answer in two ways at the same address. That is one TV, so the app s
 an icon and says what it is good for. **Android TV remote** wants a code from the screen once, and then has all the buttons, the apps and speech.
 **Google Cast** needs no code, but only controls the volume and what was sent to it.
 
-- **Speak** passes what you say into the phone on to the TV's assistant. You can speak right away, even while the TV still gets ready. It ends by
-  itself about two seconds after your last word, or when the TV has heard enough.
+The code only appears on the TV after you touch **Connect and pair** on its page. The same goes for all devices that ask something first, such as TVs by
+Samsung, LG and Sony, the bridge of Philips Hue, and Tapo. Everything else, Google Cast included, connects as soon as you open its page.
+
+- **Speak** passes what you say into the phone on to the TV's assistant. That takes about a second to open and to silence the film. The phone
+  vibrates and shows *Speak now* when it is ready. It ends by itself about two seconds after your last word, or when the TV has heard enough.
 - **Apps:** Google has broken the common way to open an app by its name. The app therefore uses the link that each app has of its own, looks on the TV
   whether the right one has come up, and tries the next way if not. What has worked is used first the next time.
 - **Apps that the TV does not have:** some TVs hang up when nobody there knows a link. The app then connects again by itself and never sends that link

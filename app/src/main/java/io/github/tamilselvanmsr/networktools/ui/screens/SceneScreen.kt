@@ -193,7 +193,7 @@ fun SceneScreen(entry: Entry, onBack: () -> Unit, open: Open, model: SceneModel 
     val all by model.scenes.all.collectAsState()
     val saved by model.hub.book.all.collectAsState()
     val isNew = all.none { it.id == draft.id }
-    val mine = saved.orEmpty().filter { it.best.way != Way.SOUND }
+    val mine = saved.orEmpty().map(model.hub.book::arranged).filter { it.best.way != Way.SOUND }
     val progress by model.scenes.progress.collectAsState()
     val active by model.scenes.active.collectAsState()
     var isLeaving by remember { mutableStateOf(false) }
@@ -310,7 +310,7 @@ private fun WishRow(appliance: Appliance, model: SceneModel, onOpen: () -> Unit)
 @Composable
 fun WishScreen(id: String, onBack: () -> Unit, model: SceneModel = viewModel()) {
     val saved by model.hub.book.all.collectAsState()
-    val appliance = saved?.firstOrNull { it.id == id }
+    val appliance = saved?.firstOrNull { it.id == id }?.let(model.hub.book::arranged)
     // Android may have ended the app in the meantime, and the draft with it.
     if (saved != null && appliance == null || model.draft.id.isEmpty()) LaunchedEffect(Unit) { onBack() }
     if (appliance == null) return ToolScreen("", onBack) { }
@@ -371,6 +371,7 @@ fun WishScreen(id: String, onBack: () -> Unit, model: SceneModel = viewModel()) 
         if (editor == null) {
             val canWake = "mac" in gadget.details && !gadget.way.isNear
             if (state is ControlState.Failed) item(key = "failed") { Notice("It does not answer. To set what it does, it has to be on once.", Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else control.retry() } }
+            else if (state == ControlState.Unpaired) item(key = "strange") { Notice("It has to be paired with this phone first. Open its own page on the Control page for that.", Tone.WARNING) }
             else item(key = "wait") { Notice("Asking the device what it can do…") }
             return@ToolScreen
         }
