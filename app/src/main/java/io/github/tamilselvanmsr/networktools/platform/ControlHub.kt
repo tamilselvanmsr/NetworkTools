@@ -91,7 +91,10 @@ class ControlBook(context: Context, private val store: Store) {
     /** Where else to look for a device, such as among those that a notification has told about. */
     var others: (String) -> Appliance? = { null }
 
-    suspend fun find(id: String): Appliance? = load().firstOrNull { it.id == id } ?: passing[id] ?: others(id)
+    /** And among those that the last search has found on the network. */
+    var nearby: (String) -> Appliance? = { null }
+
+    suspend fun find(id: String): Appliance? = load().firstOrNull { it.id == id } ?: passing[id] ?: others(id) ?: nearby(id)
     fun isSaved(id: String): Boolean = saved.value.orEmpty().any { it.id == id }
 
     /** Remembers it until the app is closed, or for good once it has worked. */
@@ -516,6 +519,10 @@ class ControlHub(private val context: Context, private val store: Store, private
         store.setText(USED, JSONObject(used.value).toString())
     }
 
+    init {
+        book.nearby = { id -> strangers.value.firstOrNull { it.id == id } }
+    }
+
     /** Whether headphones that Android has connected get a notification too, although nobody is looking around in the background. */
     val showsSound = MutableStateFlow(false)
 
@@ -577,6 +584,29 @@ class ControlHub(private val context: Context, private val store: Store, private
         else -> throw CannotDo()
     }
 
+    private val strangers = MutableStateFlow(foundBefore())
+
+    /** What takes orders on this network without belonging to the person yet, as the last search has found it. */
+    val found: StateFlow<List<Appliance>> = strangers
+
+    private fun foundBefore(): List<Appliance> = runCatching {
+        val json = JSONObject(store.text(FOUND, "{}"))
+        val all = json.getJSONArray("all")
+        if (System.currentTimeMillis() - json.getLong("time") > FRESH) emptyList() else (0..<all.length()).mapNotNull { index -> all.optJSONObject(index)?.let(Appliance::fromJson) }
+    }.getOrDefault(emptyList())
+
+    fun setFound(all: List<Appliance>) {
+        val network = all.filter { !it.best.way.isNear }.take(40)
+        strangers.value = network
+        store.setText(FOUND, JSONObject().put("time", System.currentTimeMillis()).put("all", JSONArray(network.map { it.toJson() })).toString())
+    }
+
+    /** Hears of a device whose connection has just ended, with how it was at the end. */
+    var onRest: (Control) -> Unit = {}
+
+    /** The work with a device if there is any, without beginning one. */
+    fun peek(gadget: Gadget): Control? = controls[gadget.key]
+
     /** The work with a device, shared by all pages. */
     fun control(gadget: Gadget): Control {
         val before = controls[gadget.key]
@@ -590,7 +620,10 @@ class ControlHub(private val context: Context, private val store: Store, private
         // The device may have got another address since.
         if (old != null && old.gadget == gadget) old else {
             old?.let { scope.launch { it.stop() } }
-            Control(gadget, book, scope, { wake(gadget) }, { gadget.line(binder(), { bluetooth.gatt(it.address) }, ::own) }) { ended -> controls.remove(gadget.key, ended) }
+            Control(gadget, book, scope, { wake(gadget) }, { gadget.line(binder(), { bluetooth.gatt(it.address) }, ::own) }) { ended ->
+                controls.remove(gadget.key, ended)
+                onRest(ended)
+            }
         }
     }!!
 
@@ -613,6 +646,10 @@ class ControlHub(private val context: Context, private val store: Store, private
 
     private companion object {
         const val USED = "devices.used"
+        const val FOUND = "devices.found"
+
+        /** What was found on the network longer ago may not be there any more. In milliseconds. */
+        const val FRESH = 35 * 60_000L
         const val GONE = 150_000L
         const val FORGOTTEN = 3 * 3_600_000L
     }

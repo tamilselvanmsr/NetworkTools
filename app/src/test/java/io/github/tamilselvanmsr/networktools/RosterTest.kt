@@ -6,6 +6,7 @@ import io.github.tamilselvanmsr.networktools.core.control.Advert
 import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacon
 import io.github.tamilselvanmsr.networktools.core.control.Beacons
+import io.github.tamilselvanmsr.networktools.core.control.Choice
 import io.github.tamilselvanmsr.networktools.core.control.Dial
 import io.github.tamilselvanmsr.networktools.core.control.Doing
 import io.github.tamilselvanmsr.networktools.core.control.Gadget
@@ -136,6 +137,7 @@ class RosterTest {
         override fun press(key: Key, touch: Touch) { heard += key.name }
         override fun power(on: Boolean) { heard += "power $on" }
         override fun turn(dial: Dial, value: Int) { heard += "$dial $value" }
+        override fun choose(choice: Choice) { heard += "choose ${choice.id}" }
         override fun cool(state: AcState) { heard += "${state.on} ${state.temperature}" }
     }
 
@@ -163,20 +165,51 @@ class RosterTest {
         val roster = Roster.of(listOf(beacon("02:00:00:00:00:01", "Mouse", GadgetKind.MOUSE, isPaired = true, isConnected = true, battery = 65), beacon("02:00:00:00:00:02", "Headset", GadgetKind.HEADSET, isPaired = true, isConnected = true), beacon("02:00:00:00:00:03", "Keyboard", GadgetKind.KEYBOARD, isPaired = true)), emptyList(), now)
         val states = mapOf("lamp" to LastState("On · 40%", true, now - 60_000), "fan" to LastState("Does not answer", null, now - 10 * 60_000, isTrouble = true))
         val tiles = Tiles.of(listOf(tv to Doing(on = true, volume = 18)), roster, listOf(lamp, tv, fan), states, mapOf("fan" to 5L, "lamp" to 3L), now)
-        assertEquals(listOf("TV", "Mouse", "Headset", "Fan", "Lamp", "Keyboard"), tiles.map { it.title })
-        assertEquals("3 connected · 2 available", Tiles.headline(tiles))
+        assertEquals("what does not answer comes behind what does", listOf("TV", "Mouse", "Headset", "Lamp", "Fan", "Keyboard"), tiles.map { it.title })
+        assertEquals("3 connected · 1 available", Tiles.headline(tiles))
         assertEquals("On · Volume 18", tiles[0].text)
         assertEquals("Battery 65 %", tiles[1].text)
         assertTrue("Android disconnects a mouse, so its button leads there", tiles[1].links && tiles[1].quick.isEmpty())
         assertEquals(listOf(Quick.PLAY, Quick.QUIETER, Quick.LOUDER), tiles[2].quick)
         assertEquals("sound:02:00:00:00:00:02", tiles[2].id)
-        assertEquals("Old trouble is forgotten", "WiZ", tiles[3].text)
-        assertTrue(tiles[4].isOn)
+        assertEquals("silence stays true until somebody has looked again", "Does not answer", tiles[4].text)
+        assertTrue(tiles[3].isOn && tiles[3].isAvailable && !tiles[4].isAvailable)
         val twins = Tiles.of(emptyList(), roster, listOf(lamp, appliance("lamp2", "Lamp", GadgetKind.LIGHT), appliance("wifi", "headset", GadgetKind.SPEAKER)), emptyMap(), emptyMap(), now)
         assertEquals("Two lamps are two, but a headset that is connected anyway is one", listOf("Mouse", "Headset", "Lamp", "Lamp", "Keyboard"), twins.map { it.title })
         val copy = LastState.fromJson(states.getValue("lamp").toJson())
         assertEquals(states["lamp"], copy)
         assertNull(LastState.fromJson(states.getValue("fan").toJson()).isOn)
+    }
+
+    @Test
+    fun `available is what could be used now and nothing else`() {
+        val now = 100_000_000L
+        fun seen(address: String, name: String, minutes: Int) = SeenDevice(address, name, "", GadgetKind.SPEAKER, false, -60, 0, now - minutes * 60_000L)
+        val lamp = appliance("lamp", "Lamp", GadgetKind.LIGHT)
+        val mine = listOf(lamp, appliance("tv", "TV", GadgetKind.TV, Way.ANDROID_TV), appliance("ir", "Old TV", GadgetKind.TV, Way.INFRARED), appliance("new", "Never asked", GadgetKind.PLUG))
+        val roster = Roster.of(listOf(beacon("02:00:00:00:00:01", "Speaker", GadgetKind.SPEAKER, signal = -50), beacon("02:00:00:00:00:02", "Headset", GadgetKind.HEADSET, isPaired = true)), emptyList(), now)
+        val found = listOf(appliance("lamp", "Lamp", GadgetKind.LIGHT), appliance("fan", "Fan", GadgetKind.FAN))
+        val states = mapOf("lamp" to LastState("Off", false, now), "tv" to LastState("Does not answer", null, now, isTrouble = true))
+        val tiles = Tiles.of(emptyList(), roster, mine, states, emptyMap(), now, found, listOf(seen("02:00:00:00:00:01", "Speaker", 1), seen("02:00:00:00:00:05", "Radio", 10), seen("02:00:00:00:00:06", "Long gone", 90)))
+        assertEquals(listOf("Lamp", "Old TV", "Fan", "Speaker", "Radio", "TV", "Never asked", "Headset"), tiles.map { it.title })
+        assertEquals("0 connected · 5 available", Tiles.headline(tiles))
+        assertEquals(listOf("Off", "Available", "On your network", "In range", "In range", "Does not answer", "WiZ", "Paired, not connected"), tiles.map { it.text })
+    }
+
+    @Test
+    fun `the buttons of every remote have the same size`() {
+        val lamp = Tiles.even(Tiles.pad(Gadget("lamp", Way.WIZ, GadgetKind.LIGHT, "192.0.2.9"), 3))
+        assertEquals(listOf(listOf(Quick.POWER, Quick.DIMMER, Quick.BRIGHTER), listOf(Quick.NIGHT_LIGHT, Quick.WARM_WHITE, Quick.DAYLIGHT)), lamp)
+        assertEquals(listOf(listOf(null, Quick.POWER, null)), Tiles.even(Tiles.pad(Gadget("plug", Way.KASA, GadgetKind.PLUG, "192.0.2.9"), 3)))
+        for (kind in GadgetKind.entries) for (way in listOf(Way.WIZ, Way.ANDROID_TV, Way.SOUND, Way.INFRARED)) for (lines in 1..4) {
+            val gadget = Gadget("x", way, kind, "192.0.2.9")
+            val even = Tiles.even(Tiles.pad(gadget, lines))
+            assertTrue("$kind $way", even.map { it.size }.distinct().size <= 1)
+            assertEquals("no button is lost", Tiles.pad(gadget, lines).flatten().filterNotNull(), even.flatten().filterNotNull())
+        }
+        val scenes = Skills(switches = true, brightness = true, warmth = 2700..5000, choices = listOf(Choice("14", "Night light", "Scenes")))
+        assertEquals("the lamp knows a night light of its own", listOf("choose 14", "WARMTH 2700", "WARMTH 5000"), told(scenes, Doing(on = true), Quick.NIGHT_LIGHT, Quick.WARM_WHITE, Quick.DAYLIGHT))
+        assertEquals(listOf("WARMTH 2700", "BRIGHTNESS 5"), told(Skills(brightness = true, warmth = 2700..6500), Doing(on = true), Quick.NIGHT_LIGHT))
     }
 
     @Test

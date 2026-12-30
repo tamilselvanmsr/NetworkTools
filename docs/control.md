@@ -91,11 +91,11 @@ home while you are elsewhere.
 
 ## Widgets
 
-Four widgets for the home screen. *Home screen widgets*, among the cards of the Control page, shows how they look and adds them.
+Four widgets for the home screen. *Widgets*, among the cards of the Control page, shows how they look and adds them.
 
 | Widget | What it shows and does |
 |---|---|
-| **My devices** | How many devices are connected and available. One line for each, with its state, its battery and the buttons it needs most |
+| **My devices** | How many devices are connected and available: your own that answer, others on the network, and Bluetooth devices in range. Those that do not answer come last. One line for each, with its state, its battery and the buttons it needs most |
 | **Remote** | The remote control of one device. The arrow goes on to the next one |
 | **Scenes** | One large button for each scene, with what has become of it |
 | **Network** | The connection, the delay to the router and to the internet, how many devices are online, and the last speed test |
