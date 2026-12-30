@@ -354,6 +354,7 @@ class ControlModel(application: Application) : ToolModel(application) {
             }
         }
         hub.book.meet(found)
+        hub.setFound(found)
     }
 
     /** Whoever is known to be here is asked at most every few minutes. */
@@ -533,7 +534,7 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
             }
             item(key = "more-3") {
                 CardPair { card ->
-                    ActionCard(Icons.Rounded.Widgets, Tool.WIDGETS.title, "Devices and network at a glance", card) { open(Tool.WIDGETS, "") }
+                    ActionCard(Icons.Rounded.Widgets, "Widgets", "Devices, remote and scenes on the home screen", card) { open(Tool.WIDGETS, "") }
                     NamesCard(model, card) { showsNames = true }
                 }
             }

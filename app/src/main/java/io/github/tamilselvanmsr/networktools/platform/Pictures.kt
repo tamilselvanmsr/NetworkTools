@@ -65,6 +65,9 @@ val Quick.picture: Int
         Quick.OK -> R.drawable.ic_do_ok
         Quick.BACK -> R.drawable.ic_do_back
         Quick.HOME -> R.drawable.ic_do_home
+        Quick.NIGHT_LIGHT -> R.drawable.ic_scene_bedtime
+        Quick.WARM_WHITE -> R.drawable.ic_kind_light
+        Quick.DAYLIGHT -> R.drawable.ic_scene_sun
     }
 
 /** Leads from a notification or a widget to a page of the app. */

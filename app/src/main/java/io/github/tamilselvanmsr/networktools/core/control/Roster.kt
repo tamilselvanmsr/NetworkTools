@@ -65,6 +65,7 @@ enum class Quick(val label: String, private val key: Key) {
     SLOWER("Slower", Key.SPEED_DOWN), FASTER("Faster", Key.SPEED_UP),
     COOLER("One degree cooler", Key.TEMPERATURE_DOWN), WARMER("One degree warmer", Key.TEMPERATURE_UP),
     UP("Up", Key.UP), DOWN("Down", Key.DOWN), LEFT("Left", Key.LEFT), RIGHT("Right", Key.RIGHT), OK("OK", Key.OK), BACK("Back", Key.BACK), HOME("Home", Key.HOME),
+    NIGHT_LIGHT("Night light", Key.NIGHT), WARM_WHITE("Warm white", Key.WARMER), DAYLIGHT("Daylight", Key.WHITE),
     ;
 
     /** Does it in the way that the device knows: by setting a value where it takes one, or else with a button. */
@@ -83,11 +84,26 @@ enum class Quick(val label: String, private val key: Key) {
             // Many remotes for fans have one button that goes round.
             SLOWER, FASTER -> if (skills.speeds > 0) line.turn(Dial.SPEED, ((doing.speed ?: 1) + if (this == FASTER) 1 else -1).coerceIn(1, skills.speeds)) else line.press(if (key in skills.keys || Key.SPEED !in skills.keys) key else Key.SPEED)
             COOLER, WARMER -> if (air != null) line.cool(air.copy(on = true, temperature = (air.temperature + if (this == WARMER) 1 else -1).coerceIn(skills.climate ?: 16..30))) else line.press(key)
+            NIGHT_LIGHT, WARM_WHITE, DAYLIGHT -> {
+                val scene = skills.choices.firstOrNull { it.title.equals(label, ignoreCase = true) }
+                val warmth = skills.warmth
+                when {
+                    scene != null -> line.choose(scene)
+                    warmth != null -> line.turn(Dial.WARMTH, (if (this == DAYLIGHT) 6500 else 2700).coerceIn(warmth))
+                    skills.color -> line.paint(Paint.white(if (this == DAYLIGHT) 6500 else 2700))
+                    key in skills.keys -> return line.press(key)
+                    this != NIGHT_LIGHT -> throw CannotDo("This lamp has only one white")
+                }
+                if (scene == null && this == NIGHT_LIGHT) line.turn(Dial.BRIGHTNESS, 5)
+            }
             else -> line.press(key)
         }
     }
 
     companion object {
+        /** Lamps that can change their white, as far as the way to them tells. */
+        private val shades = setOf(Way.WIZ, Way.YEELIGHT, Way.LIFX, Way.TAPO, Way.HUE, Way.NANOLEAF, Way.GOVEE, Way.MAGIC_HOME)
+
         /** The few that somebody wants most, for one line. */
         fun few(gadget: Gadget): List<Quick> = when (gadget.kind) {
             GadgetKind.TV, GadgetKind.BOX, GadgetKind.PROJECTOR -> listOf(POWER, QUIETER, LOUDER)
@@ -104,6 +120,7 @@ enum class Quick(val label: String, private val key: Key) {
         fun pad(gadget: Gadget): List<List<Quick?>> = when (gadget.kind) {
             GadgetKind.TV, GadgetKind.BOX, GadgetKind.PROJECTOR, GadgetKind.PLAYER, GadgetKind.COMPUTER -> listOf(listOf(POWER, BACK, UP, HOME, LOUDER), listOf(MUTE, LEFT, OK, RIGHT, QUIETER), listOf(PREVIOUS, PLAY, DOWN, NEXT, null))
             GadgetKind.SPEAKER, GadgetKind.HEADSET, GadgetKind.CAR -> listOf(listOf(PREVIOUS, PLAY, NEXT), if (gadget.way == Way.SOUND) listOf(QUIETER, MUTE, LOUDER) else listOf(QUIETER, POWER, LOUDER))
+            GadgetKind.LIGHT -> listOfNotNull(few(gadget), if (gadget.way in shades) listOf(NIGHT_LIGHT, WARM_WHITE, DAYLIGHT) else null)
             else -> listOf(few(gadget)).filter { it.isNotEmpty() }
         }
     }

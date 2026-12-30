@@ -16,6 +16,8 @@ import io.github.tamilselvanmsr.networktools.core.control.Appliance
 import io.github.tamilselvanmsr.networktools.core.control.Beacons
 import io.github.tamilselvanmsr.networktools.core.control.Buzz
 import io.github.tamilselvanmsr.networktools.core.control.Doing
+import io.github.tamilselvanmsr.networktools.core.control.Finder
+import io.github.tamilselvanmsr.networktools.core.control.Gadget
 import io.github.tamilselvanmsr.networktools.core.control.Journal
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.LastState
@@ -29,6 +31,9 @@ import io.github.tamilselvanmsr.networktools.core.control.isNear
 import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.control.tells
 import io.github.tamilselvanmsr.networktools.core.net.Ip
+import io.github.tamilselvanmsr.networktools.core.net.openTcp
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +56,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 /** The widgets for the home screen. */
 enum class WidgetKind(val receiver: Class<out AppWidgetProvider>, val title: String, val summary: String) {
@@ -189,6 +193,8 @@ class Widgets(private val context: Context, private val services: Services) {
     /** Runs as long as the app. */
     suspend fun keep() {
         count()
+        // What the app has just learned about a device is newer than anything a widget has asked for.
+        hub.onRest = { control -> if (present.value) scope.launch { rest(control) } }
         present.collectLatest { isPresent ->
             if (!isPresent) return@collectLatest
             coroutineScope {
@@ -216,8 +222,8 @@ class Widgets(private val context: Context, private val services: Services) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private fun changes(): Flow<Any> {
         val held = hub.held.flatMapLatest { all -> if (all.isEmpty()) flowOf(emptyList()) else combine(all.map { one -> one.control.doing.map { one.appliance.id to it.brief() } }) { it.toList() } }
-        val linked = hub.bluetooth.beacons.map { all -> all.filter { it.isPaired || it.isConnected }.map { listOf(it.address, it.title, it.isConnected, it.battery, it.kind) }.toSet() }
-        return combine(held, hub.book.all, linked, hub.used) { a, b, c, d -> listOf(a, b, c, d) }.distinctUntilChanged()
+        val linked = hub.bluetooth.beacons.map { all -> all.filter { it.isPaired || it.isConnected || it.isHere && it.name.isNotEmpty() }.map { listOf(it.address, it.title, it.isConnected, it.isHere, it.battery, it.kind) }.toSet() }
+        return combine(held, hub.book.all, linked, hub.used, hub.found) { a, b, c, d, e -> listOf(a, b, c, d, e) }.distinctUntilChanged()
     }
 
     suspend fun lookAtBluetooth() {
@@ -230,9 +236,18 @@ class Widgets(private val context: Context, private val services: Services) {
         if (hub.bluetooth.beacons.value.isEmpty()) lookAtBluetooth()
         val beacons = hub.bluetooth.beacons.value
         val held = hub.held.value.map { it.appliance to it.control.doing.value }
-        val roster = Roster.of(beacons, emptyList(), System.currentTimeMillis()) { beacon -> beacon.obeys || held.any { Beacons.isSame(beacon, it.first) } || !beacon.isConnected && mine.any { Beacons.isSame(beacon, it) } }
+        val roster = Roster.of(beacons, emptyList(), System.currentTimeMillis()) { beacon -> held.any { Beacons.isSame(beacon, it.first) } || !beacon.isConnected && mine.any { Beacons.isSame(beacon, it) } }
         for (beacon in roster.connected) if (beacon.kind.isSound) hub.book.keepForNow(Appliance("sound:${beacon.address}", listOf(beacon.toSound())))
-        return Tiles.of(held, roster, mine, states, hub.used.value, System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val known = HashMap(states)
+        for (one in mine) {
+            // Whoever is connected at this moment knows best, and a lamp with Bluetooth is there when it can be heard.
+            val control = hub.peek(one.best)
+            if (control?.state?.value == ControlState.Ready) known[one.id] = control.doing.value.let { LastState(it.brief(), it.on ?: it.climate?.on, now) }
+            else if (one.best.way == Way.BLUETOOTH && beacons.any { it.isHere && Beacons.isSame(it, one) }) known[one.id] = LastState("In range", null, now)
+        }
+        val heard = if (beacons.any { it.isHere && !it.isConnected }) emptyList() else attempt { hub.bluetooth.readBook() }?.devices.orEmpty()
+        return Tiles.of(held, roster, mine, known, hub.used.value, now, hub.found.value, heard)
     }
 
     /** Makes the widget with this number the remote control for one device. @param device its id, or "" for whichever was used last */
@@ -297,10 +312,9 @@ class Widgets(private val context: Context, private val services: Services) {
                     WidgetKind.DEVICES -> coroutineScope {
                         launch {
                             lookAtBluetooth()
-                            if (isAsked && hub.bluetooth.state == BluetoothState.READY) attempt { hub.bluetooth.scan(4_000, Effort.LIGHT) }
+                            if (hub.bluetooth.state == BluetoothState.READY) attempt { hub.bluetooth.scan(if (isAsked) 4_000 else 3_000, if (isAsked) Effort.STEADY else Effort.LIGHT) }
                         }
-                        val shown = tiles().filter { !it.isConnected && it.id.isNotEmpty() }.take(8).mapTo(HashSet()) { it.id }
-                        for (appliance in hub.book.load()) if (appliance.id in shown && appliance.best.way.tells && (!appliance.best.way.isNear)) launch { ask(appliance) }
+                        launch { attempt { lookOnNetwork(isAsked) } }
                     }
                     WidgetKind.REMOTE -> {
                         lookAtBluetooth()
@@ -315,6 +329,59 @@ class Widgets(private val context: Context, private val services: Services) {
             busy.update { it - kind }
         }
         paint(kind)
+    }
+
+    /** Finds out which of the devices on the network can be used right now. @param isAsked also looks for others */
+    private suspend fun lookOnNetwork(isAsked: Boolean) = coroutineScope {
+        val held = hub.held.value.mapTo(HashSet()) { it.appliance.id }
+        val mine = hub.book.load().filter { !it.best.way.isNear && it.id !in held }
+        val lan = withContext(Dispatchers.IO) { attempt { services.network.lanTarget() } }?.takeIf { !it.target.isShared }
+        val now = System.currentTimeMillis()
+        if (lan == null) {
+            // Elsewhere, nothing of what is at home can be reached.
+            note(mine.associate { it.id to LastState("Does not answer", null, now, isTrouble = true) })
+            return@coroutineScope hub.setFound(emptyList())
+        }
+        val answered = ConcurrentHashMap.newKeySet<String>()
+        val before = hub.found.value
+        val pings = launch { attempt { lan.link.sweep((mine + before).mapNotNull { Ip.parseV4(it.address) }.filter { it in lan.target }.distinct(), 1_500) { address, _, _ -> answered += Ip.format(address) } } }
+        // The others would show a question on their screen, so a sign of life has to do.
+        val (telling, quiet) = mine.partition { it.best.way.tells }
+        for (appliance in telling.sortedByDescending { hub.used.value[it.id] ?: 0 }.take(MOST)) launch { ask(appliance) }
+        val seen = ConcurrentHashMap<String, Gadget>()
+        val search = if (!isAsked) null else launch {
+            val broadcasts = listOf(InetAddress.getByName("255.255.255.255"), Ip.toInet(lan.target.subnet.broadcast))
+            withTimeoutOrNull(5_500) { services.withMulticast { Finder.search(broadcasts, emptyList(), lan.binder, 4_500) { gadget -> if (gadget.address != lan.target.selfIp) seen[gadget.key] = gadget } } }
+        }
+        pings.join()
+        for (appliance in quiet) launch {
+            val isThere = appliance.address in answered || withContext(Dispatchers.IO) { opens(lan, appliance.best) }
+            note(mapOf(appliance.id to if (isThere) LastState("Available", null, System.currentTimeMillis()) else LastState("Does not answer", null, System.currentTimeMillis(), isTrouble = true)))
+        }
+        search?.join()
+        val fresh = Appliance.of(seen.values)
+        // Whoever has moved to another address is still the same device.
+        if (fresh.isNotEmpty()) hub.book.meet(fresh)
+        hub.setFound(fresh + before.filter { old -> old.address in answered && fresh.none { it.meets(old) } })
+    }
+
+    /** Whether somebody takes connections there. Many TVs do not answer a ping. */
+    private fun opens(lan: Lan, gadget: Gadget): Boolean {
+        if (gadget.port <= 0) return false
+        return runCatching { lan.binder.openTcp(gadget.address, gadget.port, 1_200).close() }.isSuccess
+    }
+
+    /** Keeps how a device was when its connection has ended, so that the widgets still know it later. */
+    private suspend fun rest(control: Control) {
+        val appliance = hub.book.load().firstOrNull { it.best.key == control.gadget.key } ?: return
+        val now = System.currentTimeMillis()
+        when (control.state.value) {
+            ControlState.Ready -> note(mapOf(appliance.id to control.doing.value.let { LastState(it.brief(), it.on ?: it.climate?.on, now) }))
+            is ControlState.Failed -> note(mapOf(appliance.id to LastState("Does not answer", null, now, isTrouble = true)))
+            ControlState.Connecting -> return
+        }
+        paint(WidgetKind.DEVICES)
+        paint(WidgetKind.REMOTE)
     }
 
     /** Has a device say how it is. */
@@ -332,8 +399,10 @@ class Widgets(private val context: Context, private val services: Services) {
         }
     }
 
-    private fun note(id: String, state: LastState) {
-        states[id] = state
+    private fun note(id: String, state: LastState) = note(mapOf(id to state))
+
+    private fun note(news: Map<String, LastState>) {
+        states += news
         store.setText(STATES, JSONObject(states.entries.sortedByDescending { it.value.time }.take(60).associate { it.key to it.value.toJson() }).toString())
     }
 
@@ -405,5 +474,8 @@ class Widgets(private val context: Context, private val services: Services) {
         const val STATES = "widget.states"
         const val DEVICE = "widget.device."
         const val NETWORK = "widget.network"
+
+        /** So many devices are asked at once, the last used ones first. */
+        const val MOST = 16
     }
 }

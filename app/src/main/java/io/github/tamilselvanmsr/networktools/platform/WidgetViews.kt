@@ -85,6 +85,9 @@ class WidgetViews(private val context: Context) {
         else tile.quick.take(buttons).forEachIndexed { index, quick -> button(places[index], quick.picture, "${quick.label}: ${tile.title}", order(WidgetOrders.PRESS, tile.id, quick.name)) }
     }
 
+    /** A line of buttons. They share the room there is, but none gets higher than a finger needs. @param room for all lines */
+    private fun keys(lines: Int, room: Int) = layout(if (room >= lines * FULL) R.layout.widget_keys_fixed else R.layout.widget_keys)
+
     fun remote(widget: Int, appliance: Appliance?, tile: Tile?, height: Int): RemoteViews = layout(R.layout.widget_remote).apply {
         removeAllViews(R.id.rows)
         shows(R.id.empty, appliance == null)
@@ -102,8 +105,9 @@ class WidgetViews(private val context: Context) {
         setTextViewText(R.id.name, appliance.title)
         setTextViewText(R.id.state, tile.text)
         setOnClickPendingIntent(R.id.head, context.pageOf(Tool.GADGET.name, appliance.id))
-        for (line in Tiles.pad(appliance.best, Tiles.lines(height, HEAD, KEY))) {
-            val row = layout(R.layout.widget_keys)
+        val lines = Tiles.even(Tiles.pad(appliance.best, Tiles.lines(height, HEAD, KEY)))
+        for (line in lines) {
+            val row = keys(lines.size, height - HEAD)
             for (quick in line) row.addView(R.id.keys, if (quick == null) layout(R.layout.widget_gap) else layout(R.layout.widget_key).apply { button(R.id.key, quick.picture, quick.label, order(WidgetOrders.PRESS, appliance.id, quick.name)) })
             addView(R.id.rows, row)
         }
@@ -115,8 +119,9 @@ class WidgetViews(private val context: Context) {
         setOnClickPendingIntent(R.id.empty, context.pageOf(Tool.SCENE.name))
         removeAllViews(R.id.rows)
         val columns = if (width < 200) 1 else if (width < 380) 2 else 3
-        for (line in all.take(columns * Tiles.lines(height, SCENE_HEAD, SCENE)).chunked(columns)) {
-            val row = layout(R.layout.widget_keys)
+        val lines = all.take(columns * Tiles.lines(height, SCENE_HEAD, SCENE)).chunked(columns)
+        for (line in lines) {
+            val row = keys(lines.size, height - SCENE_HEAD)
             for (scene in line) row.addView(R.id.keys, layout(R.layout.widget_scene).apply {
                 setImageViewResource(R.id.icon, scene.look.picture)
                 setTextViewText(R.id.name, scene.name)
@@ -189,6 +194,9 @@ class WidgetViews(private val context: Context) {
         const val HEAD = 60
         const val LINE = 52
         const val KEY = 48
+
+        /** Of a line that does not grow any more. */
+        const val FULL = 54
         const val SCENE_HEAD = 52
         const val SCENE = 54
         const val MEDIUM = 150
