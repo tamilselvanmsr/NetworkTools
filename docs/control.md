@@ -69,6 +69,15 @@ Some devices only obey their maker's app, such as those by Tuya (Smart Life) and
 belong to Apple Home or Matter. The app shows them with the reason. It does not break into anything: what asks for a
 confirmation or a login gets one from you.
 
+## What stays connected
+
+- **Connected now** lists what really is connected at this moment. Your devices on the Wi-Fi move there by themselves as soon as they answer while the
+  Control page is open, and each gets a quiet notification.
+- **Without Wi-Fi,** the app rests: it tries nothing, and sends nothing over mobile data. The devices go back to *My devices* and say *Not on your Wi-Fi*.
+  When the phone is back and you open the app, those that were connected before come back.
+- **Disconnect** counts until you open the page of that device again.
+- A device that does not answer for a minute, such as a lamp behind a wall switch, goes back to *My devices* as well.
+
 ## Android TV and Google TV
 
 These often answer in two ways at the same address. That is one TV, so the app shows one device, and its page lets you choose the way. Each way has

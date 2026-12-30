@@ -404,7 +404,10 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     FollowBluetooth(model.hub.bluetooth, access.granted)
     val book by model.hub.bluetooth.book.collectAsState()
     val log by model.watch.log.collectAsState()
-    val held by model.hub.held.collectAsState()
+    val kept by model.hub.held.collectAsState()
+    val isOnLan by model.hub.isOnLan.collectAsState()
+    // Without the network nothing on it is connected, whatever comes back later.
+    val held = kept.filter { isOnLan || it.control.gadget.way.isNear }
     val scenes by model.scenes.all.collectAsState()
     val progress by model.scenes.progress.collectAsState()
     val active by model.scenes.active.collectAsState()
@@ -412,13 +415,13 @@ fun ControlPage(open: Open, lan: LanModel, model: ControlModel = viewModel()) {
     val mine = saved.orEmpty().map(model.hub.book::arranged).filter { it.best.way != Way.SOUND }
     // Whoever is connected already stands above, with the same button.
     val resting = mine.filter { own -> held.none { it.appliance.id == own.id || it.appliance.meets(own) } }
-    val near = (model.found + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } && held.none { it.appliance.meets(seen) } }
+    val near = (model.found.takeIf { isOnLan }.orEmpty() + beacons.filter { it.obeys && it.isHere }.map { Appliance.of(listOf(it.toGadget())).first() }).filter { seen -> mine.none { it.meets(seen) } && held.none { it.appliance.meets(seen) } }
     // What the app holds on to, or lists as one of the devices, may be known to Android as well, but it is still one device.
     val roster = remember(beacons, book, held, saved) {
         Roster.of(beacons, book?.devices.orEmpty(), System.currentTimeMillis()) { beacon -> beacon.obeys && beacon.isHere || held.any { Beacons.isSame(beacon, it.appliance) } || !beacon.isConnected && !beacon.isPaired && mine.any { Beacons.isSame(beacon, it) } }
     }
     val others = near.map { Reachable(appliance = it) } + roster.available.map { Reachable(beacon = it) }
-    val onNetwork = Standing(held.count { !it.appliance.best.way.isNear }, model.found.count { seen -> held.none { it.appliance.meets(seen) } })
+    val onNetwork = Standing(held.count { !it.appliance.best.way.isNear }, if (!isOnLan) 0 else model.found.count { seen -> held.none { it.appliance.meets(seen) } })
     val overBluetooth = Standing(roster.connected.size + held.count { it.appliance.best.way.medium == "Bluetooth" }, others.count { it.isBluetooth })
     val connected = held.size + roster.connected.size
     var reach by rememberSaveable { mutableStateOf(Reach.ALL) }
@@ -560,7 +563,7 @@ private fun ScanPanel(model: ControlModel, network: Standing, bluetooth: Standin
         fun state(tally: Standing) = if (model.hasSearched || model.running || tally.connected + tally.available > 0) "${tally.connected} connected" else "Ready"
         fun more(tally: Standing) = if (model.hasSearched || tally.connected + tally.available > 0) "${tally.available} available" else if (model.running) "Searching" else ""
         Row(Modifier.padding(top = 14.dp).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val isThere = model.isOnNetwork
+            val isThere = model.hub.isOnLan.collectAsState().value
             Sense(Icons.Rounded.Wifi, "Wi-Fi", if (isThere) state(network) else "Not joined", isThere, Modifier.weight(1f), if (isThere) listOf(more(network), if (online > 0) "$online online" else "").filter { it.isNotEmpty() }.joinToString(" · ") else "", isThere && network.connected > 0) { open(Tool.LAN, "") }
             val isReady = isAllowed && model.bluetooth == BluetoothState.READY
             val word = when (model.bluetooth) {
@@ -628,7 +631,9 @@ private fun ApplianceTile(appliance: Appliance, model: ControlModel, modifier: M
     val gadget = appliance.best
     // The control is shared with the device's page, so both know the same.
     val control = remember(gadget) { model.hub.control(gadget) }
-    if (gadget.way.tells) LifecycleStartEffect(control) {
+    // Those that would put a question on their screen are only called for a command.
+    val isFollowed = gadget.way.tells || gadget.way == Way.ANDROID_TV && remember(gadget) { model.hub.book.isSettled(gadget) }
+    if (isFollowed) LifecycleStartEffect(control) {
         control.begin(quiet = true)
         onStopOrDispose { control.end(quiet = true) }
     }
@@ -636,14 +641,16 @@ private fun ApplianceTile(appliance: Appliance, model: ControlModel, modifier: M
     val state by control.state.collectAsState()
     val skills by control.skills.collectAsState()
     val isOn = doing.on == true || doing.climate?.on == true
-    val isGone = gadget.way.tells && state is ControlState.Failed
-    val text = if (isGone) "Does not answer" else doing.brief().ifEmpty { gadget.way.label }
+    val isGone = isFollowed && (state is ControlState.Failed || state == ControlState.Offline)
+    // It is connected already, so it belongs to the others at the top.
+    if (isFollowed && !gadget.way.isNear && state == ControlState.Ready) LaunchedEffect(control) { model.hub.hold(appliance, control, isAsked = false) }
+    val text = if (state == ControlState.Offline) "Not on your Wi-Fi" else if (isGone) "Does not answer" else doing.brief().ifEmpty { gadget.way.label }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.clip(MaterialTheme.shapes.large).clickable(onClick = onOpen)) {
         Column(Modifier.heightIn(min = 124.dp).padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(verticalAlignment = Alignment.Top) {
                 KindTile(appliance.kind, size = 42.dp, dimmed = isGone)
                 Spacer(Modifier.weight(1f))
-                if (gadget.turnsOn(skills)) QuickPower(control, isOn, gadget.way.tells)
+                if (gadget.turnsOn(skills) && state != ControlState.Offline) QuickPower(control, isOn, isFollowed)
             }
             Column(Modifier.padding(top = 10.dp)) {
                 Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -778,6 +785,7 @@ private fun HeldRow(held: Held, onLetGo: () -> Unit, onOpen: () -> Unit) {
                 ControlState.Connecting -> "Connecting…"
                 is ControlState.Failed -> "Connection lost, trying again"
                 ControlState.Unpaired -> "Has to be paired again"
+                ControlState.Offline -> "Waits for the Wi-Fi"
             }
             Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

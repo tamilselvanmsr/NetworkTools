@@ -25,6 +25,7 @@ import io.github.tamilselvanmsr.networktools.core.control.NotAllowed
 import io.github.tamilselvanmsr.networktools.core.control.NotPaired
 import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
 import io.github.tamilselvanmsr.networktools.core.control.Skills
+import io.github.tamilselvanmsr.networktools.core.control.Ties
 import io.github.tamilselvanmsr.networktools.core.control.ToldLine
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.Way
@@ -47,9 +48,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -214,13 +221,16 @@ sealed interface ControlState {
 
     /** The device would ask the person something, so nothing happens until the person wants that. See [Control.pair]. */
     data object Unpaired : ControlState
+
+    /** This phone is on no network that could lead to the device. It rests until that changes, and nothing goes out over mobile data. */
+    data object Offline : ControlState
 }
 
 /**
  * The work with one device. Everything that the page wants goes in line here, so the page never waits. What a slider says
  * overtakes what it said before.
  */
-class Control(val gadget: Gadget, private val book: ControlBook, private val scope: CoroutineScope, private val wake: () -> Boolean, private val make: () -> Line, /** Whether no device is behind it, but only a draft of what one should do. */ private val isDraft: Boolean = false, private val onEnd: (Control) -> Unit) {
+class Control(val gadget: Gadget, private val book: ControlBook, private val scope: CoroutineScope, private val wake: () -> Boolean, private val make: () -> Line, /** Whether the phone is on a network that could lead there. */ private val isReachable: () -> Boolean = { true }, /** Whether no device is behind it, but only a draft of what one should do. */ private val isDraft: Boolean = false, private val onEnd: (Control) -> Unit) {
     val state = MutableStateFlow<ControlState>(ControlState.Connecting)
     val ask = MutableStateFlow<Ask?>(null)
     val hint = MutableStateFlow("")
@@ -277,7 +287,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         usedAt = SystemClock.elapsedRealtime()
         if (!quiet) pages++
         isQuiet = pages == 0
-        if (job?.isActive != true) job = scope.launch(Dispatchers.IO) { work() } else if (!quiet && (state.value is ControlState.Failed || state.value == ControlState.Unpaired)) retry()
+        if (job?.isActive != true) job = scope.launch(Dispatchers.IO) { work() } else if (!quiet && (state.value is ControlState.Failed || state.value == ControlState.Unpaired || state.value == ControlState.Offline)) retry()
     }
 
     /** The connection stays for a moment: people come back, and buttons on the list are pressed twice. */
@@ -341,6 +351,16 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         retry()
     }
 
+    /** The phone has joined another network, or none. The old connection is of no use then. */
+    @Synchronized
+    fun move() {
+        if (gadget.way.isNear || job?.isActive != true) return
+        if (isReachable()) retry() else {
+            state.value = ControlState.Offline
+            line?.let { old -> scope.launch(Dispatchers.IO) { runCatching { old.close() } } }
+        }
+    }
+
     private fun now() = System.nanoTime() / 1_000_000
 
     private suspend fun work() {
@@ -350,7 +370,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             while (scope.isActive) {
                 // A connection that is only kept needs no more than a sign of life now and then.
                 val isIdle = isKept && users <= 0
-                val order = withTimeoutOrNull(if (state.value is ControlState.Failed) (if (isIdle) 30_000 else 12_000) else if (isIdle) IDLE else REFRESH) { orders.receive() }
+                val order = withTimeoutOrNull(if (state.value is ControlState.Failed || state.value == ControlState.Offline) (if (isIdle) 30_000 else 12_000) else if (isIdle) IDLE else REFRESH) { orders.receive() }
                 val next = if (order?.slot == null) order else latest.remove(order.slot)
                 val line = line
                 when {
@@ -384,6 +404,10 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             return false
         }
         line?.let { runCatching { it.close() } }
+        if (!isDraft && !gadget.way.isNear && !isReachable()) {
+            state.value = ControlState.Offline
+            return false
+        }
         state.value = ControlState.Connecting
         Journal.step(gadget.place, gadget.way.label, "Connecting to ${gadget.title}") { listOf("Kind" to gadget.kind.label, "Maker" to gadget.maker, "Model" to gadget.model, "Address" to gadget.address, "Port" to if (gadget.port > 0) "${gadget.port}" else "").plus(gadget.details.toList()).filter { it.second.isNotEmpty() }.joinToString("\n") { "${it.first}: ${it.second}" } }
         val fresh = try {
@@ -571,8 +595,69 @@ class ControlHub(private val context: Context, private val store: Store, private
     /** Whether headphones that Android has connected get a notification too, although nobody is looking around in the background. */
     val showsSound = MutableStateFlow(false)
 
-    /** Keeps a device connected, and shows a notification that leads back to it. An infrared remote has no connection to keep. */
-    fun hold(appliance: Appliance, control: Control) {
+    /** What the app connects to by itself. Survives the end of the app. */
+    @Volatile
+    private var ties = Ties.parse(store.text(TIES, "{}"))
+
+    @Synchronized
+    private fun tie(edit: (Ties) -> Ties) {
+        val next = edit(ties)
+        if (next == ties) return
+        ties = next
+        store.setText(TIES, next.toJson())
+    }
+
+    private val reach = MutableStateFlow(true)
+
+    /** Whether the phone is on a network that could lead to devices at home. */
+    val isOnLan: StateFlow<Boolean> = reach
+
+    /** Whether somebody sees the app right now. */
+    val isSeen = MutableStateFlow(false)
+
+    /** Runs as long as the app. Lets go of the network's devices when the phone leaves it, and brings them back when it returns. */
+    suspend fun keep() = coroutineScope {
+        launch {
+            var before: List<Pair<Long, String>>? = null
+            network.changes().map { all -> all.filter { it.isLocal || it.vpn }.map { it.handle to it.ipv4 } }.distinctUntilChanged().collectLatest { now ->
+                // A connection changes many times while it comes up.
+                delay(600)
+                reach.value = withContext(Dispatchers.IO) { network.reachesLan() }
+                // The first time is no change, and whoever has connected in the meantime is right already.
+                if (before != null && before != now || !reach.value) for (control in controls.values) control.move()
+                before = now
+                if (reach.value) return@collectLatest
+                // Whoever only walks through the door is back in a moment.
+                delay(GRACE)
+                for (one in kept.value) if (!one.control.gadget.way.isNear) letGo(one.appliance.id, isFelt = false)
+            }
+        }
+        // Android lets nobody begin with this in the background, and nobody would see it either.
+        combine(reach, isSeen) { isOn, isSeen -> isOn && isSeen }.distinctUntilChanged().collectLatest { isUseful -> if (isUseful) bringBack() }
+    }
+
+    /** Connects once more to what was connected before. */
+    private suspend fun bringBack() = coroutineScope {
+        delay(1_200)
+        val all = book.load().map(book::arranged)
+        for (appliance in all) if (appliance.id in ties.wanted && kept.value.none { it.appliance.id == appliance.id } && !appliance.best.way.isNear) launch {
+            val control = control(appliance.best)
+            control.begin(quiet = true)
+            try {
+                withTimeoutOrNull(9_000) { control.state.first { it == ControlState.Ready } } ?: return@launch
+                hold(appliance, control, isAsked = false)
+            } finally {
+                control.end(quiet = true)
+            }
+        }
+    }
+
+    /**
+     * Keeps a device connected, and shows a notification that leads back to it. An infrared remote has no connection to keep.
+     *
+     * @param isAsked whether a person has opened its page. Otherwise it stays quiet, and leaves alone what somebody has disconnected
+     */
+    fun hold(appliance: Appliance, control: Control, isAsked: Boolean = true) {
         if (control.gadget.way == Way.INFRARED) return
         if (control.gadget.way == Way.SOUND) {
             // Android keeps these connected by itself, so there is nothing to hold.
@@ -582,12 +667,14 @@ class ControlHub(private val context: Context, private val store: Store, private
         }
         // A device that has been found once more may go by another name now, but it is still one device.
         fun isSame(one: Held) = one.appliance.id == appliance.id || one.appliance.meets(appliance)
+        if (!isAsked && !ties.mayHold(appliance.id)) return
+        tie { it.held(appliance.id, isAsked) }
         val before = kept.value.filter(::isSame)
         if (before.singleOrNull()?.let { it.control === control && it.appliance == appliance } == true) return
         control.keep()
         kept.update { all -> all.filterNot(::isSame) + Held(appliance, control) }
         for (one in before) if (one.control !== control) one.control.letGo()
-        if (before.isEmpty()) haptics.play(Buzz.CONNECTED)
+        if (before.isEmpty() && isAsked) haptics.play(Buzz.CONNECTED)
         NearbyService.start(context)
         if (tidying?.isActive != true) tidying = scope.launch {
             while (kept.value.isNotEmpty()) {
@@ -601,6 +688,7 @@ class ControlHub(private val context: Context, private val store: Store, private
 
     /** @param isFelt whether a person has asked for it */
     fun letGo(id: String, isFelt: Boolean = true) {
+        if (isFelt) tie { it.released(id) }
         val one = kept.value.firstOrNull { it.appliance.id == id } ?: return
         kept.update { all -> all.filterNot { it.appliance.id == id } }
         one.control.letGo()
@@ -657,7 +745,7 @@ class ControlHub(private val context: Context, private val store: Store, private
         val before = controls[gadget.key]
         val control = current(gadget)
         // A connection that is kept moves along with its device.
-        if (before != null && before !== control) kept.value.firstOrNull { it.control === before }?.let { hold(it.appliance, control) }
+        if (before != null && before !== control) kept.value.firstOrNull { it.control === before }?.let { hold(it.appliance, control, isAsked = false) }
         return control
     }
 
@@ -665,7 +753,7 @@ class ControlHub(private val context: Context, private val store: Store, private
         // The device may have got another address since.
         if (old != null && old.gadget == gadget) old else {
             old?.let { scope.launch { it.stop() } }
-            Control(gadget, book, scope, { wake(gadget) }, { gadget.line(binder(), { bluetooth.gatt(it.address) }, ::own) }) { ended ->
+            Control(gadget, book, scope, { wake(gadget) }, { gadget.line(binder(), { bluetooth.gatt(it.address) }, ::own) }, network::reachesLan) { ended ->
                 controls.remove(gadget.key, ended)
                 onRest(ended)
             }
@@ -680,7 +768,7 @@ class ControlHub(private val context: Context, private val store: Store, private
     /** Whether there is somebody to call. TVs with "wake on LAN" listen for that even while they sleep. */
     private fun wake(gadget: Gadget): Boolean {
         val mac = gadget.details["mac"] ?: return false
-        if (gadget.way.isNear) return false
+        if (gadget.way.isNear || !network.reachesLan()) return false
         scope.launch(Dispatchers.IO) {
             val lan = runCatching { network.lanTarget() }.getOrNull()
             Journal.sent(gadget.place, "UDP 9", "Wake-on-LAN for $mac") { "FF FF FF FF FF FF, then 16 times ${mac.replace(':', ' ')}" }
@@ -695,7 +783,11 @@ class ControlHub(private val context: Context, private val store: Store, private
 
         /** What was found on the network longer ago may not be there any more. In milliseconds. */
         const val FRESH = 35 * 60_000L
-        const val GONE = 150_000L
+        const val GONE = 60_000L
+        const val TIES = "devices.ties"
+
+        /** How long the phone may be without its network before the devices there count as disconnected. */
+        const val GRACE = 45_000L
         const val FORGOTTEN = 3 * 3_600_000L
     }
 }

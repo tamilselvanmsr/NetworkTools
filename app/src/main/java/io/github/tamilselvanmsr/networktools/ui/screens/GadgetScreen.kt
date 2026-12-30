@@ -255,7 +255,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 TvPad(pad, if (isTall) Modifier.fillParentMaxHeight() else Modifier, typing) {
                     val failed = state as? ControlState.Failed
                     val canWake = "mac" in gadget.details && !gadget.way.isNear
-                    StatusLine(gadget, appliance.ways, state, net?.doing ?: doing, hint, problem ?: failed?.message ?: netProblem, if (failed == null) "" else if (canWake) "Wake up" else "Try again", { if (canWake) control.press(Key.POWER) else control.retry() }) { way = it.key }
+                    StatusLine(gadget, appliance.ways, state, net?.doing ?: doing, hint, problem ?: failed?.message ?: OFFLINE.takeIf { state == ControlState.Offline } ?: netProblem, if (failed == null) "" else if (canWake) "Wake up" else "Try again", { if (canWake) control.press(Key.POWER) else control.retry() }) { way = it.key }
                 }
             }
             item(key = "extras") { TvExtras(pad) }
@@ -280,6 +280,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         ask?.let { question -> item(key = "ask") { AskPanel(question) } }
         if (!isRemote && hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
         if (!isRemote && problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
+        if (!isRemote && state == ControlState.Offline) item(key = "offline") { Notice(OFFLINE, Tone.WARNING) }
         (state as? ControlState.Failed)?.takeIf { !isRemote }?.let { failed ->
             item(key = "failed") {
                 val canWake = "mac" in gadget.details && !gadget.way.isNear && !control.isStrange
@@ -318,6 +319,8 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     )
 }
 
+private const val OFFLINE = "This phone is on no Wi-Fi. It connects by itself as soon as it is back."
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remote: SavedRemote?, isAway: Boolean) {
@@ -337,6 +340,7 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
             ControlState.Ready -> if (isAway) Label("Not connected", Tint.SLATE) else Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
             is ControlState.Failed -> Label("Not connected", Tint.RED)
             ControlState.Unpaired -> Label("Not paired", Tint.SLATE)
+            ControlState.Offline -> Label("No Wi-Fi", Tint.SLATE)
         }
     }
 }

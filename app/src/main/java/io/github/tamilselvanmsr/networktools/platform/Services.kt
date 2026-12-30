@@ -1,8 +1,10 @@
 package io.github.tamilselvanmsr.networktools.platform
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.Bundle
 import android.os.StrictMode
 import androidx.core.content.edit
 import io.github.tamilselvanmsr.networktools.BuildConfig
@@ -12,14 +14,14 @@ import io.github.tamilselvanmsr.networktools.core.lan.ModelDatabase
 import io.github.tamilselvanmsr.networktools.core.net.OuiDatabase
 import io.github.tamilselvanmsr.networktools.core.net.Subnet
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Everything the screens share. Created once with the process. */
 class Services(private val context: Context, val problems: ProblemBook) {
@@ -136,6 +138,24 @@ class NetworkToolsApp : Application() {
         scope.launch { networks.follow() }
         scope.launch { services.widgets.keep() }
         scope.launch { services.scenes.keep() }
+        scope.launch { services.controls.keep() }
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var count = 0
+
+            override fun onActivityStarted(activity: Activity) {
+                services.controls.isSeen.value = ++count > 0
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                services.controls.isSeen.value = --count > 0
+            }
+
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         scope.launch {
             services.names.load()
             services.names.keepFresh(services.controls.shelf)
