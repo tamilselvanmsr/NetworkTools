@@ -4,14 +4,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,7 +34,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.tamilselvanmsr.networktools.core.lan.DayLine
@@ -69,6 +67,7 @@ fun Timeline(rows: List<TimeRow>, now: Long, modifier: Modifier = Modifier) {
             }
         }
         Legend()
+        Text("Touch a bar for the exact times.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -126,11 +125,12 @@ private fun Bar(row: TimeRow, now: Long, picked: Long?, onPick: (Long?) -> Unit)
             drawRect(track.copy(alpha = 0.4f))
             drawRect(track, size = Size(x(now), size.height))
             for (part in line.unknown) hatch(x(part.first), x(part.last), paper, colors.outline.copy(alpha = 0.55f))
+            // Below the green, where a line would look like somebody had left for a moment.
+            for (time in quarters.drop(1).dropLast(1)) drawLine(paper.copy(alpha = 0.7f), Offset(x(time), 0f), Offset(x(time), size.height), 1.5.dp.toPx())
             for (part in line.here) {
                 val left = x(part.first)
                 drawRect(on, Offset(left, 0f), Size((x(part.last) - left).coerceAtLeast(2.dp.toPx()), size.height))
             }
-            for (time in quarters.drop(1).dropLast(1)) drawLine(paper.copy(alpha = 0.7f), Offset(x(time), 0f), Offset(x(time), size.height), 1.5.dp.toPx())
         }
         if (now in line.from..line.until) drawLine(colors.onSurface, Offset(x(now), -3.dp.toPx()), Offset(x(now), size.height + 3.dp.toPx()), 2.dp.toPx())
         if (picked != null) drawCircle(colors.primary, 5.dp.toPx(), Offset(x(picked), size.height / 2))
@@ -149,8 +149,9 @@ private fun DrawScope.hatch(left: Float, right: Float, paper: Color, ink: Color)
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Legend() = Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Legend() = FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
     val colors = MaterialTheme.colorScheme
     val on = AppTheme.signals.good
     val away = colors.surfaceContainerHighest

@@ -71,9 +71,12 @@ after a restart of the router, one notification names them all.
 - **Sleeping phones** often stay silent for a while. In the instant watch, the app learns which ones do that and waits longer for them, up to a minute.
   The time you see is when a device was last heard.
 - **People:** turn on *Belongs to somebody* for a phone, and give it a name. It then stands at the top.
-- **How long and since when:** each device says how long it has been here or away, with a bar for the last 24 hours. A thin line in the bar means that
-  nobody was watching. Touch a device for its own page: the time at home on each of the last seven days, and every stay with its beginning, its end and its
-  length. Breaks of less than five minutes do not end a stay.
+- **How long and since when:** each device says how long it has been here or away.
+- **The day in one picture:** below the list, all devices stand under each other with the same hours from midnight to midnight. Green is at home, grey is
+  away, and slanted lines mean that nobody was watching, such as while this phone was elsewhere. The number at the right is the time at home that was really
+  seen. Touch a bar for the exact times, and the arrows for the days before.
+- **One device:** touch it for its last seven days in the same picture, and every stay with its beginning, its end and its length. Breaks of less than five
+  minutes do not end a stay.
 - **Quiet devices:** touch a device to turn off its notifications, or turn them all off at the top.
 - **While you are away**, this phone cannot see who is at home. What has changed in the meantime is written down without a notification.
 
