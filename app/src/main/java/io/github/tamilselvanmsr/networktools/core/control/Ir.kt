@@ -107,6 +107,9 @@ enum class IrProtocol(val label: String, val carrier: Int, internal val least: I
     SIRC20("SIRC20", 40_000, 3, 13, 7),
     ;
 
+    /** How many different commands a device can have. */
+    internal val room: Int get() = 1 shl commandBits
+
     /** Whether other programs know it by its name. Files for them have to hold the signal itself otherwise. */
     val isCommon: Boolean get() = this != RC6_20 && this != RCMM
 

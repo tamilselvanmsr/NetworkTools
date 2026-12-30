@@ -1,21 +1,17 @@
 package io.github.tamilselvanmsr.networktools.ui.screens
 
 import android.app.Application
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
@@ -26,6 +22,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -34,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -41,16 +39,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewModelScope
@@ -73,10 +65,8 @@ import io.github.tamilselvanmsr.networktools.ui.components.FactPanel
 import io.github.tamilselvanmsr.networktools.ui.components.Hairline
 import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
-import io.github.tamilselvanmsr.networktools.ui.components.Meter
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
-import io.github.tamilselvanmsr.networktools.ui.components.Section
 import io.github.tamilselvanmsr.networktools.ui.components.SectionTitle
 import io.github.tamilselvanmsr.networktools.ui.components.Segments
 import io.github.tamilselvanmsr.networktools.ui.components.Toggle
@@ -241,9 +231,11 @@ fun PresenceScreen(key: String, onBack: () -> Unit, open: Open, model: PresenceM
             itemsIndexed(all, key = uniqueKeys(all) { "$title ${it.key}" }) { index, one -> ListRow(index == 0, index == all.lastIndex) { ResidentRow(one, book, now, isLive) { open(Tool.PRESENCE, one.key) } } }
         }
         list("People", people)
+        // Before anybody is known to be a person, all devices stand here.
+        val drawn = people.ifEmpty { things }
+        if (drawn.isNotEmpty()) item(key = "timeline") { DayPanel(book, drawn, people.isNotEmpty() && things.isNotEmpty(), things, now) { open(Tool.PRESENCE, it) } }
         list(if (people.isEmpty()) "Devices" else "Other devices", things)
         if (people.isEmpty() && things.isNotEmpty()) item(key = "people") { Text("Touch a phone and turn on “Belongs to somebody” to see it at the top, with the name of the person.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        if (book.residents.isNotEmpty()) item(key = "legend") { DayLegend() }
         if (book.passages.isNotEmpty()) {
             item(key = "history") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -309,65 +301,16 @@ private val Resident.picture: ImageVector get() = if (kind == DeviceKind.UNKNOWN
 @Composable
 fun ResidentRow(one: Resident, book: PresenceBook, now: Long, isLive: Boolean = true, onClick: () -> Unit) {
     val stays = remember(book, one.key) { book.stays(one.key) }
-    Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Show the history", onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTile(one.picture, active = isLive && one.isHere && one.isPerson, dimmed = !one.isHere || !isLive)
-            Column(Modifier.weight(1f)) {
-                Text(one.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(standing(one, stays, now, book.lookedAt.takeIf { !isLive }), style = MaterialTheme.typography.bodyMedium, color = if (one.isHere && isLive) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant)
-                beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            if (!one.tells) Icon(Icons.Rounded.NotificationsOff, contentDescription = "No notifications", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Show the history", onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(one.picture, active = isLive && one.isHere && one.isPerson, dimmed = !one.isHere || !isLive)
+        Column(Modifier.weight(1f)) {
+            Text(one.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(standing(one, stays, now, book.lookedAt.takeIf { !isLive }), style = MaterialTheme.typography.bodyMedium, color = if (one.isHere && isLive) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant)
+            beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        DayBar(book.spans(one.key, now - DAY, book.known(now)), book.unknown(one.key, now - DAY, now), now - DAY, now, Modifier.padding(start = 52.dp, top = 8.dp))
+        if (!one.tells) Icon(Icons.Rounded.NotificationsOff, contentDescription = "No notifications", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-}
-
-private const val DAY = 86_400_000L
-
-/**
- * The last 24 hours as a bar with the hours below it.
- *
- * @param spans at home
- * @param unknown while nobody was watching. What is drawn there is paler, or only a line
- */
-@Composable
-fun DayBar(spans: List<LongRange>, unknown: List<LongRange>, from: Long, until: Long, modifier: Modifier = Modifier) {
-    val on = AppTheme.signals.good
-    val off = MaterialTheme.colorScheme.outlineVariant
-    val total = (until - from).toFloat()
-    Column(modifier.fillMaxWidth().semantics { contentDescription = "At home in the last 24 hours: " + spans.joinToString { "${timeOfDay(it.first)} to ${timeOfDay(it.last)}" }.ifEmpty { "not at all" } }) {
-        Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-            fun part(range: LongRange, color: Color, height: Float) = drawRect(color, Offset((range.first - from) / total * size.width, (size.height - height) / 2), Size(((range.last - range.first) / total * size.width).coerceAtLeast(2.dp.toPx()), height))
-            val thin = 2.dp.toPx()
-            // Away is a grey bar, and where nobody has looked there is only a line.
-            var at = from
-            for (gap in unknown.sortedBy { it.first }) {
-                if (gap.first > at) part(at..gap.first, off, size.height)
-                at = maxOf(at, gap.last)
-            }
-            if (at < until) part(at..until, off, size.height)
-            for (gap in unknown) part(gap, off, thin)
-            for (span in spans) part(span, on, size.height)
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            for (time in listOf(from, (from + until) / 2, until)) Text(if (time == until) "Now" else timeOfDay(time), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-/** What the colours of the bars stand for. */
-@Composable
-fun DayLegend() = Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-    @Composable
-    fun Entry(text: String, color: Color, height: Dp) = Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.width(16.dp).height(height).background(color))
-        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    Entry("At home", AppTheme.signals.good, 10.dp)
-    Entry("Away", MaterialTheme.colorScheme.outlineVariant, 10.dp)
-    Entry("Not watched", MaterialTheme.colorScheme.outlineVariant, 2.dp)
 }
 
 @Composable
@@ -384,6 +327,29 @@ private fun PassageRow(passage: Passage, book: PresenceBook, onClick: () -> Unit
     }
 }
 
+/** One day of everybody in one picture. @param things what else there is, for those who want to see it */
+@Composable
+private fun DayPanel(book: PresenceBook, drawn: List<Resident>, hasMore: Boolean, things: List<Resident>, now: Long, onOpen: (String) -> Unit) {
+    val zone = ZoneId.systemDefault()
+    val today = dayOf(now)
+    var back by rememberSaveable { mutableIntStateOf(0) }
+    var showsAll by rememberSaveable { mutableStateOf(false) }
+    val day = today.minusDays(back.toLong())
+    val first = book.begun.takeIf { it > 0 }?.let(::dayOf) ?: today
+    val all = (if (showsAll) drawn + things else drawn).distinctBy { it.key }
+    // Nothing changes on a day that is over.
+    val rows = remember(book, day, all, if (back == 0) now else 0L) { all.map { one -> TimeRow(one.title, book.line(one.key, day, now, zone)) { onOpen(one.key) } } }
+    Panel(padding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(dayName(day, today), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = { back++ }, enabled = day > first && back < 30) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "The day before") }
+            IconButton(onClick = { back-- }, enabled = back > 0) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "The next day") }
+        }
+        Timeline(rows, now)
+        if (hasMore) TextButton(onClick = { showsAll = !showsAll }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text(if (showsAll) "Only people" else "Add the ${count(things.size, "other device")}") }
+    }
+}
+
 /** Everything about one device: how long it has been here, its days, every stay, and what to do when it comes and goes. */
 @Composable
 private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: PresenceModel) {
@@ -397,7 +363,12 @@ private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: Pre
     val isLive = isOn && book.isWatched(now) && (!model.isKnown || model.here?.first == book.home)
     val one = book.find(key) ?: return ToolScreen(Tool.PRESENCE.title, onBack) { item { EmptyState(Icons.Rounded.DevicesOther, "Nothing is known about it", "It was forgotten. It comes back as soon as it answers again.") } }
     val stays = remember(book, key) { book.stays(key) }
-    val days = remember(book, key, now) { book.days(key, book.known(now), ZoneId.systemDefault()) }
+    val days = remember(book, key, now) {
+        val today = dayOf(now)
+        // Before the first look there is nothing to tell.
+        val first = dayOf(minOf(book.knownSince(one), stays.lastOrNull()?.from ?: Long.MAX_VALUE))
+        (0L..6L).map { today.minusDays(it) }.filter { it >= first }.map { day -> TimeRow(dayName(day, today), book.line(key, day, now, ZoneId.systemDefault())) }
+    }
     var label by rememberSaveable(key) { mutableStateOf(one.label) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
     ToolScreen(one.title, onBack) {
@@ -410,22 +381,12 @@ private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: Pre
                         beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                DayBar(book.spans(key, now - DAY, book.known(now)), book.unknown(key, now - DAY, now), now - DAY, now, Modifier.padding(top = 16.dp))
-                Box(Modifier.padding(top = 8.dp)) { DayLegend() }
             }
         }
         item(key = "days") {
-            Section("Time at home") {
-                val today = days.first().first
-                for ((day, time) in days) {
-                    // Before the first look there is nothing to tell.
-                    if (day.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() <= minOf(book.knownSince(one), stays.lastOrNull()?.from ?: Long.MAX_VALUE)) continue
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(dayName(day, today), Modifier.width(92.dp), style = MaterialTheme.typography.bodyMedium)
-                        Box(Modifier.weight(1f)) { Meter(time / DAY.toFloat(), AppTheme.signals.good) }
-                        Text(if (time == 0L) "Not here" else howLong(time), Modifier.width(92.dp), style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.End, maxLines = 1)
-                    }
-                }
+            Panel {
+                Text("Its last days", Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.titleMedium)
+                Timeline(days, now)
             }
         }
         if (stays.isNotEmpty()) {

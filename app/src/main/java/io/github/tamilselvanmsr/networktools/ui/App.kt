@@ -140,7 +140,7 @@ enum class Tool(val title: String, val summary: String, val icon: ImageVector, v
     USAGE("App data usage", "Download and upload by app", Icons.Rounded.DataUsage, ToolGroup.PROTECT),
     FIREWALL("Firewall", "Keep apps, hosts and ports offline", Icons.Rounded.Shield, ToolGroup.PROTECT),
     MALWARE("Malware detection", "Warns of harmful hosts and blocks them", Icons.Rounded.GppMaybe, ToolGroup.PROTECT),
-    WIFI_MAP("Wi-Fi map of my home", "Where the signal is weak", Icons.Rounded.Map, ToolGroup.MEASURE),
+    WIFI_MAP("Wi-Fi map", "Finds weak spots", Icons.Rounded.Map, ToolGroup.MEASURE),
     PING("Ping", "Latency, jitter and loss", Icons.Rounded.NetworkPing, ToolGroup.MEASURE),
     TRACE("Traceroute", "The path to a host, hop by hop", Icons.Rounded.Route, ToolGroup.MEASURE),
     SPEED("Speed test", "Download, upload, latency", Icons.Rounded.Speed, ToolGroup.MEASURE),

@@ -105,6 +105,142 @@ TV | BPL | untried | RC5 18
 Power C, Volume_up 10, Volume_down 11, Mute D, Channel_up 20, Channel_down 21, Source 39, Menu 3B, Info F, Last 22
 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
 
+# TVs with the boards that many small brands share, from lists. Untried.
+
+TV | Akira | LCT-TV, untried | NECext DF00
+Power E31C, 1 AB54, 2 E916, 3 EA15, 4 AF50, 5 ED12, 6 EE11, 7 B34C, 8 F10E, 9 F20D, Guide AD52, 0 F30C, Last A758, Channel_up F609, Volume_up B44B, OK F906, Channel_down FA05, Volume_down B04F, Menu E718, Exit F50A, Audio B54A, Back EF10, Info A956, Red A25D, Green A659, Yellow AE51, Blue AA55
+
+TV | Avol | untried | NEC 80
+Power 82, Source C2, 1 88, 2 89, 3 8A, 4 8C, 5 8D, 6 8E, 7 90, 8 91, 9 92, 0 95, Exit CC, Guide CB, Info DB, Volume_up 9B, Up 99, Channel_up 9F, Left 9C, OK 94, Right 9E, Volume_down 8F, Down 9D, Channel_down 8B, Menu 97
+
+TV | Bauhn | untried | NECext 804E
+Power 7887, Source E01F, Sleep 5AA5, Menu 38C7, Info 30CF, Guide B24D, Exit 18E7, Volume_up 50AF, Channel_up 12ED, OK FA05, Volume_down 609F, Channel_down 22DD, Stop 8877, Pause 728D, Play 728D, Previous 926D, Rewind C23D, Forward F20D, Next 52AD, 1 58A7, 2 F807, 3 1AE5, 4 6897, 5 D827, 6 2AD5, 7 48B7, 8 E817, 9 AF5, 0 C837, Red AA55, Green 6A95, Yellow EA15, Blue 28D7
+
+TV | Bauhn | untried | NECext 61A0
+Power F00F, Sleep C837, Info D827, Exit E817, Guide A25D, Channel_up 629D, Volume_up 50AF, OK 18E7, Channel_down B24D, Volume_down D02F, 1 FF, 2 807F, 3 40BF, 4 C03F, 5 20DF, 6 A05F, 7 609F, 8 E01F, 9 10EF, 0 906F, Menu 28D7, Last 8F7, Source 708F, Red 2AD5, Green AA55, Yellow 6A95, Blue EA15
+
+TV | BenQ | untried | NEC 60
+Power 0, Source 45, 1 4, 2 5, 3 5F, 4 7, 5 8, 6 9, 7 A, 8 B, 9 C, Audio 53, 0 3, Channel_up 5C, Up 44, Volume_up 19, Left 1C, OK 51, Right 48, Channel_down 14, Down 1D, Volume_down 15, Exit 13, Guide 49, Info 52, Menu 12, Red 56, Green 53, Yellow 55, Blue 58
+
+TV | BenQ | untried | NEC 60
+Power 3, Sleep 53, Info A, Menu 1F, 1 45, 2 10, 3 11, 4 B, 5 8, 6 9, 7 47, 8 4B, 9 4F, Aspect 13, 0 4, Dash 5, Exit 18, Guide 14, Volume_up C, Up 1C, Channel_up 51, Left 1B, OK 1F, Right 1E, Volume_down D, Down 19, Channel_down 49, Pause 32, Stop 64, Play 1F, Record 13, Previous 15, Next 1D, Forward 26
+
+TV | Bexa | untried | NEC 10
+Power 17, Source B, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Last 12, 0 F, Info 14, Sleep 1F, Exit C, Menu 15, Dash 13, Aspect 1D, Red A, Yellow C, Blue 12, Green B
+
+TV | Blaupunkt | untried | NECext 7F00
+Power F50A, Source AC53, Menu A857, Exit B14E, Aspect EE11, Sleep B24D, Info F40B, Guide FA05, Red B649, Green BF40, Yellow B748, Blue A25D, Volume_up E11E, Channel_up E01F, OK A55A, Volume_down A05F, Channel_down A35C, Last E41B, 1 F10E, 2 F906, 3 F00F, 4 ED12, 5 F807, 6 EC13, 7 E916, 8 FD02, 9 E817, 0 E51A
+
+TV | Bose | untried | NECext 5DD2
+Power 31CE, Source CB34, Exit CF3, Volume_up C03F, Channel_up 9867, OK 7F8, Volume_down 40BF, Channel_down 18E7, 1 827D, 2 42BD, 3 C23D, 4 22DD, 5 A25D, 6 629D, 7 E21D, 8 12ED, 9 926D, Last 28D7, 0 2FD, Pause 6A95, Rewind EA15, Forward 1AE5, Play AA55, Previous 9A65, Next 5AA5, Stop 58A7
+
+TV | Daewoo | 21T5T, untried | RC5 10
+Power C, 2 2, 4 4, 6 6, 8 8, 0 0, Last F, Sleep 26
+RC5 18
+1 1, 3 3, 5 5, 7 7, 9 9
+RC5 0
+Menu 12
+RC5 8
+OK 17
+
+TV | Diamond Vision | untried | NEC 0
+Power DB, Source 5A, Channel_up 1F, Volume_up 9, OK 51, Channel_down 17, Volume_down 8, Rewind 44, Play 4C, Forward 54, Stop 50, Pause 48, Menu 5F, 1 3, 2 B, 3 13, 4 6, 5 E, 6 16, 7 2, 8 A, 9 12, 0 5, Last 53, Previous 17, Guide FF, Next 1F, Info 56, Dash 59, Sleep 15, Exit 5F
+
+TV | Digitrex | untried | NEC 4
+Power C, Source 1B, Channel_up 1C, Volume_up 8, OK 1D, Channel_down 18, Volume_down A, 1 11, 2 E, 3 F, 4 15, 5 12, 6 13, 7 19, 8 16, 9 17, Menu 0, 0 1A, Previous 18, Forward 14, Next 1C, Play 1D, Stop 1F, Pause 7, Last 58, Guide 41, Info 4E, Sleep 51, Dash 55, Exit 5
+
+TV | Easy Living | EASY 1972 A-V1 TV, untried | NECext FB00
+Power EF10, 1 E01F, 2 FC03, 3 FB04, 4 FA05, 5 E31C, 6 F906, 7 F807, 8 F708, 9 E21D, Guide F609, 0 F50A, Last B847, Audio EA15, Channel_up E619, Volume_up EC13, OK E718, Channel_down EE11, Volume_down F10E, Menu EB14, Exit BF40, Back F40B, Info A857, Red B748, Green B54A, Yellow B649, Blue B44B
+
+TV | Easy Living | EASY 1972 A-V2 TV, untried | NECext FB00
+Power F50A, 1 FE01, 2 FD02, 3 FC03, 4 FB04, 5 FA05, 6 F906, 7 F807, 8 F708, 9 F609, Guide BA45, 0 FF00, Last BF40, Audio B54A, Channel_up E01F, Volume_up EA15, OK F20D, Channel_down E11E, Volume_down E31C, Menu E41B, Exit B34C, Back E21D, Info EC13, Red E916, Green E817, Yellow E718, Blue E619
+
+TV | Emerson | Combo2, untried | NECext E144
+Power 7F8, 1 FB04, 2 8778, 3 47B8, 4 C738, 5 27D8, 6 A758, 7 6798, 8 E718, 9 17E8, 0 9768, Channel_up BF4, Volume_up FF0, OK 4EB1, Channel_down 13EC, Volume_down 8F70, Play 7A85, Pause DA25, Stop 6F9, Previous BA45, Forward CA35, Next FA05, Sleep D32C, Subtitle 5EA1, Audio DE21
+
+TV | Fluid | untried | NEC 8
+Power 5, Source 40, Channel_up 2, Volume_up 0, OK 42, Channel_down 3, Volume_down 1, 1 11, 2 12, 3 13, 4 14, 5 15, 6 16, 7 17, 8 18, 9 19, 0 10, Guide 46, Info 1A, Menu 1E, Sleep 8
+
+TV | Fusion | untried | NEC 8
+Power D7, Source C3, Channel_up 80, Volume_up 83, OK 9B, Channel_down 8E, Volume_down 86, 1 95, 2 99, 3 9D, 4 D6, 5 DA, 6 DE, 7 96, 8 9A, 9 9E, Menu D4, 0 D9, Last DD, Sleep C0, Exit DC, Aspect 82, Red D3, Yellow D1, Blue D0, Green D2, Dash D5
+
+TV | GPX | untried | NEC 89
+Power 63, Source 61, 1 58, 2 64, 3 59, 4 60, 5 57, 6 62, 7 45, 8 43, 9 47, 0 48, Last 31, Volume_up 37, Channel_up 39, OK 24, Volume_down 28, Channel_down 30, Menu 21, Exit 23, Sleep 25, Guide 38
+
+TV | Hannspree | NEC-0-189, untried | NECext BD00
+Power FE01, Source F708, Live_TV B946, Sleep EC13, 1 EA15, 2 E916, 3 E817, 4 E619, 5 E51A, 6 E41B, 7 E21D, 8 E11E, 9 E01F, Menu F50A, 0 BE41, Last BB44, Guide FE01, Info AC53, Subtitle AA55, Exit F807, Channel_up E718, Volume_up F30C, OK F20D, Channel_down E31C, Volume_down EF10, Red B34C, Yellow B14E, Blue B04F, Green B24D, Audio BF40
+
+TV | Hantarex | LCD-REA-FHD, untried | NEC 8
+Power 8, 1 9, 2 5, 3 1, 4 15, 5 11, 6 D, 7 19, 8 1D, 9 1E, Guide A, 0 6, Channel_up 80, Volume_up 83, OK 5C, Channel_down 8E, Volume_down 86, Menu 4C, Audio 4A, Exit E, Back 2, Info 81, Red 5F, Green 5B, Yellow 57, Blue 53
+
+TV | Hantarex | REA32, untried | NEC 4B
+Power 8, Menu F, Exit 10, Source 23, Info 30, Red 3, Green 2, Yellow 1, Blue 0, Volume_up A, Channel_up 14, OK 45, Volume_down B, Channel_down 15, Aspect 33, 1 18, 2 19, 3 1A, 4 1B, 5 1C, 6 1D, 7 1E, 8 1F, 9 C, 0 D
+
+TV | Hiteker | untried | NECext 7070
+Power FD02, Source FE01, Volume_up F807, Up 9F60, Channel_up ED12, Left 9A65, OK 9768, Right 9D62, Volume_down F40B, Down 9E61, Channel_down EF10, 1 FB04, 2 FA05, 3 F906, 4 F708, 5 F609, 6 F50A, 7 F30C, 8 F20D, 9 F10E, 0 EE11, Exit D22D, Red C837, Green D926, Yellow DF20, Blue E41B, Guide E11E, Last AF50, Menu E51A, Sleep DB24
+
+TV | Jensen | untried | NECext 7E80
+Power E817, Source FD02, Audio CD32, Info C33C, Guide BA45, Channel_up F50A, Up F708, Volume_up FB04, Left EE11, Right EF10, Channel_down F30C, Down EF10, Volume_down FA05, Exit E41B, 1 AB54, 2 AA55, 3 A956, 4 A857, 5 A758, 6 A659, 7 E718, 8 A45B, 9 E619, Menu FE01, 0 A55A, Last A15E
+
+TV | Nec | PTX-TV, untried | NEC 18
+Power 8, 1 10, 2 11, 3 12, 4 13, 5 14, 6 15, 7 16, 8 17, 9 18, Guide 22, 0 1A, Last 20, Channel_up 0, Volume_up 2, OK 55, Channel_down 1, Volume_down 3, Audio 1C, Menu 7D, Exit 21, Back F, Info 2B, Red DA, Green DB, Yellow DC, Blue DD
+
+TV | Neo | 2151TXF, untried | NEC 8
+Power 12, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Back 52, 0 0, Source 14, Menu 5B, Exit 43, Guide 45, Channel_up 1B, Volume_up 1A, OK 21, Channel_down 1F, Volume_down 1E, Red 48, Green 49, Yellow 4A, Blue 4B, Info 16, Subtitle C
+
+TV | Odys | untried | NEC 0
+Power 0, Audio 8, Subtitle 4, Menu 45, Info 59, Volume_up 4D, Channel_up 16, OK 7, Volume_down 5D, Channel_down 17, Previous 48, Next 4C, Rewind 40, Forward 44, Stop 54, Play 50, Pause 58, 1 14, 2 18, 3 1C, 4 5, 5 9, 6 D, 7 15, 8 19, 9 1D, 0 A
+
+TV | Orion | TV32LB1000, untried | NECext 1C6
+Power F00F, Source 48B7, Menu 58A7, Info 8F7, Guide 8976, Red 52AD, Green D22D, Yellow 32CD, Blue B24D, Volume_up 30CF, Channel_up 50AF, OK AA55, Volume_down B04F, Channel_down D02F, Last 8877, 1 FF, 2 807F, 3 40BF, 4 C03F, 5 20DF, 6 A05F, 7 609F, 8 E01F, 9 10EF, Aspect 1AE5, 0 906F
+
+TV | Pioneer | Code170-175, untried | NEC AA
+Power 1C, Volume_down B, Volume_up A, Source 13, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Channel_down 11, 0 0, Channel_up 10, Dash 5A, Last 5A, Blue 5B, Exit 5B, Menu 5B, OK 28, Stop 30, Forward 34, Play 32, Pause 33
+
+TV | Sagem | untried | NECext E86
+Power ED12, 1 FE01, 2 FD02, 3 FC03, 4 FB04, 5 FA05, 6 F906, 7 F807, 8 F708, 9 F609, 0 FF00, Info EC13, Guide DF20, Menu EB14, Up F40B, Volume_up F20D, Left E41B, OK EA15, Right E31C, Volume_down F10E, Stop DB24, Play DA25, Red E916, Green E817, Yellow E718, Blue E619
+
+TV | Sanyo | untried | NEC 38
+Power 1C, Source 14, Volume_up 16, Channel_up C, OK 1A, Volume_down 17, Channel_down D, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Menu 1A, 0 0, Guide 18, Info 18, Subtitle B, Dash A, Sleep 19, Exit FF, Red 11, Yellow E, Blue 13, Green F, Back 57, Aspect 43
+
+TV | Seiki | untried | NECext 40BE
+Power 629D, Source D22D, Channel_up F00F, Volume_up 30CF, OK 52AD, Channel_down 5AA5, Volume_down 9867, 1 807F, 2 40BF, 3 C03F, 4 20DF, 5 A05F, 6 609F, 7 E01F, 8 10EF, 9 906F, 0 FF, Last 827D, Info F20D, Menu A25D, Sleep 8877, Blue 8F7, Green 2AD5, Red CA35, Yellow A857
+
+TV | SOYO | NEC0, untried | NEC 0
+Power 2, Source 19, Channel_up 1F, Volume_up 4C, OK B, Channel_down 40, Volume_down 54, Play 5, Forward FF, Stop 58, Pause F, 1 A, 2 9, 3 8, 4 12, 5 11, 6 10, 7 E, 8 D, 9 C, Menu 1A, 0 15, Info FF, Dash FF, Exit 18
+
+TV | SOYO | NEC3, untried | NECext C035
+Power FA05, Source C837, Channel_up 5AA5, Volume_up 52AD, OK DA25, Channel_down BA45, Volume_down B24D, 1 F00F, 2 F807, 3 2AD5, 4 708F, 5 58A7, 6 AA55, 7 D02F, 8 D827, 9 8A75, Last 50AF, 0 7887, Menu 9A65, Sleep B04F
+
+TV | Strong | SRT40FX4003-TV, untried | NECext 7070
+Power CF30, Mute 4FB0, Volume_up D728, Up BD42, Channel_up B748, Left DD22, OK 9D62, Right 5DA2, Volume_down 57A8, Down 3DC2, Channel_down 37C8, Menu 7788, Exit 52AD, Back 22DD, 1 7F80, 2 BF40, 3 3FC0, 4 DF20, 5 5FA0, 6 9F60, 7 1FE0, 8 EF10, 9 6F90, Guide 32CD, Info 9768
+
+TV | Sylvania | untried | NECext 2107
+Power 4FB, Source 2FD, Audio A659, Menu EF1, Sleep 44BB, Info D926, Exit 1EE1, Volume_up 6F9, Channel_up AF5, OK EE11, Volume_down 8679, Channel_down 8A75, 1 807F, 2 40BF, 3 C03F, 4 20DF, 5 A05F, 6 609F, 7 E01F, 8 10EF, 9 906F, Dash D827, 0 FF, Last EA15
+
+TV | Samsung | BN59-01005A, untried | NECext 707
+Power FD02, Source FE01, 1 FB04, 2 FA05, 3 F906, 4 F708, 5 F609, 6 F50A, 7 F30C, 8 F20D, 9 F10E, 0 EE11, Volume_up F807, Channel_up ED12, Volume_down F40B, Channel_down EF10, Menu E51A, Guide B04F, Info E01F, OK 9768, Exit D22D, Blue EB14
+
+TV | UMC | untried | NEC 40
+Power 4, Source 45, Menu 11, Info 46, Channel_up 17, Volume_up 5, Channel_down B, Volume_down A, 1 4B, 2 1B, 3 5E, 4 8, 5 42, 6 0, 7 F, 8 1E, 9 1D, Last D, 0 1C
+
+TV | Upstar | untried | NECext 3E01
+Power F50A, Info AF50, Source F40B, 1 ED12, 2 F807, 3 EC13, 4 E916, 5 FD02, 6 E817, 7 E51A, 8 FC03, 9 E41B, 0 EF10, Exit AB54, Guide AC53, Volume_up E11E, Up A15E, Channel_up E01F, Left A45B, OK A55A, Right A758, Volume_down A05F, Down A956, Channel_down A35C, Menu A857, Sleep A659
+
+TV | Upstar | untried | NECext BF00
+Power E31C, Source A55A, Live_TV B946, 1 AC53, 2 AF50, 3 ED12, 4 B04F, 5 B34C, 6 F10E, 7 B44B, 8 B748, 9 F50A, 0 BB44, Red BD42, Green BE41, Yellow FE01, Blue FF00, OK F906, Exit EF10, Guide A15E, Info E51A, Volume_up BF40, Up A659, Channel_up FC03, Left A956, Right EB14, Volume_down A25D, Down AE51, Channel_down E01F, Menu EC13, Previous B54A, Play F609, Next F708, Stop B649, Forward FB04, Sleep E817
+
+TV | VDC | 1902LBD, untried | NEC 8
+Power C, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Guide A, 0 0, Last 1D, Audio 40, OK 14, Menu F, Channel_up 12, Volume_up 10, Channel_down 13, Volume_down 11, Exit 1E, Back B, Info 44, Red 19, Green 1A, Yellow 1B, Blue 1C
+
+TV | Xiaomi | TV 4S, untried | NEC 86
+Info AC, 1 C1, 2 C2, 3 C3, 4 C4, 5 C5, 6 C6, 7 C7, 8 C8, 9 C9, Source 1, 0 CA, Guide A2, Channel_up AA, OK D, Mute A1, Channel_down AB, Back 7, Red CB, Volume_up E, Yellow CD, Green CC, Volume_down F, Blue CE
+NEC 3C
+Power CC
+
+TV | Yakumo | LCDTV81J, untried | NECext FB06
+Power F10E, 1 EC13, 2 EF10, 3 EE11, 4 F00F, 5 F30C, 6 F20D, 7 F40B, 8 F708, 9 F609, Guide FB04, 0 B649, Channel_up E916, Volume_up AB54, OK A35C, Channel_down F50A, Volume_down BD42, Menu B44B, Exit F807, Back E817, Info A15E, Red F906, Green E11E, Yellow E01F, Blue A25D
+
 BOX | Roku | sticks and boxes | NECext C7EA
 Power E817, Home FC03, Back 9966, Up E619, Down CC33, Left E11E, Right D22D, OK D52A, Rewind CB34, Play_pause B34C, Forward AA55, Menu 9E61, Last 8778, Netflix AD52, Volume_up F00F, Volume_down EF10, Mute DF20
 

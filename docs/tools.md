@@ -10,7 +10,7 @@
 | **Who's home** | Watches which devices are on your home Wi-Fi, and tells with sound and vibration when one connects or loses the connection. See [below](#whos-home). |
 | **Find my device** | Leads you to earbuds, a watch, a tracker or anything else with Bluetooth: the phone vibrates faster and a circle grows, the closer you get. See [below](#find-my-device). |
 | **Cell towers** | The base station in use and its neighbours: operator, eNodeB/gNodeB, sector, cell ID, tracking area, band, exact frequencies, channel width, combined carriers, every signal value, and distance where the modem reports it. Says how good each value is, how busy the cell seems and what speed to expect. Tap a cell or a SIM for everything the phone knows, and any value to read what it means. Counts the packets over mobile data, keeps a log of cell changes, and can place cells on a map. |
-| **Wi-Fi map of my home** | Shows on a map where the Wi-Fi is weak and where the router might be better off. See [below](#wi-fi-map-of-my-home). |
+| **Wi-Fi map** | Shows on a map where the Wi-Fi is weak and where the router might be better off. See [below](#wi-fi-map). |
 | **Ping** | ICMP or TCP, with latency, jitter, loss and a graph. |
 | **Traceroute** | ICMP or UDP, with the owner and location of each router, and continuous measuring like `mtr`. |
 | **Speed test** | Download, upload, latency, and how much latency suffers under load. Uses Cloudflare or your own LibreSpeed server. |
@@ -71,9 +71,12 @@ after a restart of the router, one notification names them all.
 - **Sleeping phones** often stay silent for a while. In the instant watch, the app learns which ones do that and waits longer for them, up to a minute.
   The time you see is when a device was last heard.
 - **People:** turn on *Belongs to somebody* for a phone, and give it a name. It then stands at the top.
-- **How long and since when:** each device says how long it has been here or away, with a bar for the last 24 hours. A thin line in the bar means that
-  nobody was watching. Touch a device for its own page: the time at home on each of the last seven days, and every stay with its beginning, its end and its
-  length. Breaks of less than five minutes do not end a stay.
+- **How long and since when:** each device says how long it has been here or away.
+- **The day in one picture:** below the list, all devices stand under each other with the same hours from midnight to midnight. Green is at home, grey is
+  away, and slanted lines mean that nobody was watching, such as while this phone was elsewhere. The number at the right is the time at home that was really
+  seen. Touch a bar for the exact times, and the arrows for the days before.
+- **One device:** touch it for its last seven days in the same picture, and every stay with its beginning, its end and its length. Breaks of less than five
+  minutes do not end a stay.
 - **Quiet devices:** touch a device to turn off its notifications, or turn them all off at the top.
 - **While you are away**, this phone cannot see who is at home. What has changed in the meantime is written down without a notification.
 
@@ -88,7 +91,7 @@ It only works while the device is on and sends something. Earbuds in a closed ca
 often silent for a search as well. For those, *Play a tone* helps. Phones and some trackers change their address every few minutes, so they can only
 be followed for as long as they keep it.
 
-## Wi-Fi map of my home
+## Wi-Fi map
 
 The square stands for your home seen from above. Go to a room, touch where you stand on the square, name the room and wait six seconds. The app
 measures the signal, the speed of the link and the delay to the router. After four places it says what would help: nothing, another place for the

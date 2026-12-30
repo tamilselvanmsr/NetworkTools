@@ -141,6 +141,12 @@ class ControlBook(context: Context, private val store: Store) {
         store.setText("$SECRET$key", vault.hide(JSONObject(all.toMap()).toString()))
     }
 
+    /** The infrared remote of a device that is on the network as well becomes one of its ways. @param id of the remote @param owner of the device */
+    suspend fun join(id: String, owner: String) {
+        val own = load().firstOrNull { it.id == id }?.ways?.firstOrNull { it.way == Way.INFRARED } ?: return
+        change { all -> all.filterNot { it.id == id }.map { if (it.id == owner) it.copy(ways = (it.ways.filterNot { way -> way.way == Way.INFRARED } + own).sortedBy { way -> way.way }) else it } }
+    }
+
     /** Whether a device lets this phone in without any questions, since it has done so before. */
     fun isSettled(gadget: Gadget): Boolean = secret(gadget.key, SETTLED) != null
     fun settle(gadget: Gadget) = setSecret(gadget.key, SETTLED, "yes")

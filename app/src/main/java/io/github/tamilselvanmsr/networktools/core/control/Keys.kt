@@ -177,6 +177,22 @@ data class IrRemote(val brand: String, val model: String, val kind: GadgetKind, 
     /** Those that have no place of their own on the page, or whose place is taken. */
     fun others(shown: Set<Key>): List<IrButton> = buttons.filter { button -> button.key.let { it == null || it !in shown || byKey[it] != button.code } }
     val title: String get() = listOf(brand, model).filter { it.isNotBlank() }.joinToString(" ")
+
+    /**
+     * The commands of the same device that no button here has, those next to known ones first, since makers number related buttons in a row. The
+     * real remote may have some of them, such as the buttons for apps. Empty where the codes tell too little.
+     */
+    fun free(): List<KnownIr> {
+        val (group, own) = buttons.mapNotNull { it.code as? KnownIr }.groupBy { it.protocol to it.address }.maxByOrNull { it.value.size } ?: return emptyList()
+        if (own.size < 5) return emptyList()
+        val (protocol, address) = group
+        val known = own.mapTo(HashSet()) { it.command }
+        // In the longer form of NEC, the second half of a command mostly repeats the first one upside down.
+        val isDoubled = protocol.room == 1 shl 16 && known.all { (it and 0xFF) xor (it shr 8) == 0xFFL }
+        if (protocol.room > 256 && !isDoubled) return emptyList()
+        val used = if (isDoubled) known.map { it and 0xFF } else known.toList()
+        return (0L..<minOf(protocol.room, 256)).filter { it !in used }.sortedBy { free -> used.minOf { kotlin.math.abs(it - free) } }.map { KnownIr(protocol, address, if (isDoubled) it or ((it xor 0xFF) shl 8) else it) }
+    }
 }
 
 /** The text files in which people collect and exchange remote controls. The Flipper Zero made them common. */
