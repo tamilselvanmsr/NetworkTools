@@ -22,11 +22,13 @@ import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.KeyboardLine
 import io.github.tamilselvanmsr.networktools.core.control.Line
 import io.github.tamilselvanmsr.networktools.core.control.NotAllowed
+import io.github.tamilselvanmsr.networktools.core.control.NotPaired
 import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
 import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.ToldLine
 import io.github.tamilselvanmsr.networktools.core.control.Touch
 import io.github.tamilselvanmsr.networktools.core.control.Way
+import io.github.tamilselvanmsr.networktools.core.control.asks
 import io.github.tamilselvanmsr.networktools.core.control.isNear
 import io.github.tamilselvanmsr.networktools.core.control.line
 import io.github.tamilselvanmsr.networktools.core.control.place
@@ -139,6 +141,17 @@ class ControlBook(context: Context, private val store: Store) {
         store.setText("$SECRET$key", vault.hide(JSONObject(all.toMap()).toString()))
     }
 
+    /** Whether a device lets this phone in without any questions, since it has done so before. */
+    fun isSettled(gadget: Gadget): Boolean = secret(gadget.key, SETTLED) != null
+    fun settle(gadget: Gadget) = setSecret(gadget.key, SETTLED, "yes")
+
+    /** The same device, with a way in front that works without questions if there is one. For all places where nobody could answer them. */
+    fun arranged(appliance: Appliance): Appliance {
+        if (appliance.ways.size < 2) return appliance
+        val ready = appliance.ways.firstOrNull { !it.way.asks || isSettled(it) } ?: return appliance
+        return if (ready == appliance.best) appliance else appliance.copy(ways = listOf(ready) + (appliance.ways - ready))
+    }
+
     private fun file(id: String) = File(folder, "${id.filter { it.isLetterOrDigit() || it == '-' }}.json")
 
     fun remote(id: String): SavedRemote? = runCatching { SavedRemote.fromJson(JSONObject(file(id).readText())) }.getOrNull()
@@ -163,6 +176,7 @@ class ControlBook(context: Context, private val store: Store) {
     private companion object {
         const val NAME = "appliances"
         const val SECRET = "control."
+        const val SETTLED = "settled"
     }
 }
 
@@ -191,6 +205,9 @@ sealed interface ControlState {
     data object Connecting : ControlState
     data object Ready : ControlState
     data class Failed(val message: String) : ControlState
+
+    /** The device would ask the person something, so nothing happens until the person wants that. See [Control.pair]. */
+    data object Unpaired : ControlState
 }
 
 /**
@@ -254,7 +271,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         usedAt = SystemClock.elapsedRealtime()
         if (!quiet) pages++
         isQuiet = pages == 0
-        if (job?.isActive != true) job = scope.launch(Dispatchers.IO) { work() } else if (!quiet && state.value is ControlState.Failed) retry()
+        if (job?.isActive != true) job = scope.launch(Dispatchers.IO) { work() } else if (!quiet && (state.value is ControlState.Failed || state.value == ControlState.Unpaired)) retry()
     }
 
     /** The connection stays for a moment: people come back, and buttons on the list are pressed twice. */
@@ -305,6 +322,19 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         orders.trySend(Order(null, now()) { })
     }
 
+    /** Whether the person wants to answer the device's questions now. Good for one try. */
+    @Volatile
+    private var mayPair = false
+
+    /** Whether the device still has questions before it lets this phone in. */
+    val isStrange: Boolean get() = !isDraft && gadget.way.asks && !book.isSettled(gadget)
+
+    /** Connects to a device that has questions, such as the code on its screen. Only a touch on the page may lead here. */
+    fun pair() {
+        mayPair = true
+        retry()
+    }
+
     private fun now() = System.nanoTime() / 1_000_000
 
     private suspend fun work() {
@@ -318,7 +348,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
                 val next = if (order?.slot == null) order else latest.remove(order.slot)
                 val line = line
                 when {
-                    next == null && order != null -> Unit
+                    next == null && (order != null || state.value == ControlState.Unpaired) -> Unit
                     line == null || state.value !is ControlState.Ready || !line.isAlive -> {
                         val isBack = connect()
                         lostAt = if (isBack) null else lostAt ?: SystemClock.elapsedRealtime()
@@ -343,6 +373,10 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
     }
 
     private suspend fun connect(): Boolean {
+        if (isStrange && !mayPair) {
+            state.value = ControlState.Unpaired
+            return false
+        }
         line?.let { runCatching { it.close() } }
         state.value = ControlState.Connecting
         Journal.step(gadget.place, gadget.way.label, "Connecting to ${gadget.title}") { listOf("Kind" to gadget.kind.label, "Maker" to gadget.maker, "Model" to gadget.model, "Address" to gadget.address, "Port" to if (gadget.port > 0) "${gadget.port}" else "").plus(gadget.details.toList()).filter { it.second.isNotEmpty() }.joinToString("\n") { "${it.first}: ${it.second}" } }
@@ -368,12 +402,16 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         try {
             fresh.open(host)
             // Tells the list of devices that it can be used without anybody's help from now on.
-            if (!isDraft && book.secret(gadget.key, SETTLED) == null) book.setSecret(gadget.key, SETTLED, "yes")
+            if (!isDraft && !book.isSettled(gadget)) book.settle(gadget)
             state.value = ControlState.Ready
             Journal.step(gadget.place, gadget.way.label, "Ready") { fresh.skills.value.describe() }
             return true
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (error: NotPaired) {
+            state.value = ControlState.Unpaired
+            Journal.step(gadget.place, gadget.way.label, "It does not know this phone any more. It is only paired again when you touch “Connect”")
+            return false
         } catch (error: Exception) {
             state.value = ControlState.Failed(error.friendly())
             Journal.failed(gadget.place, gadget.way.label, "Not connected: ${error.friendly()}", error)
@@ -381,6 +419,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         } finally {
             hint.value = ""
             ask.value = null
+            mayPair = false
         }
     }
 
@@ -484,10 +523,10 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         override fun login(title: String, text: String): Pair<String, String>? = ask(Ask(title, text, 0, false))?.let { it[0] to it[1] }?.also { (name, password) -> listOf(name, password).forEach(Journal::hide) }
         override fun get(name: String): String? = book.secret(gadget.key, name)
         override fun set(name: String, value: String?) = book.setSecret(gadget.key, name, value)
+        override fun mayPair(): Boolean = mayPair
     }
 
     companion object {
-        const val SETTLED = "settled"
         private const val LINGER = 25_000L
         private const val REFRESH = 5_000L
         private const val IDLE = 20_000L

@@ -103,7 +103,8 @@ fun felt(buzz: Buzz = Buzz.KEY, action: () -> Unit): () -> Unit {
 }
 
 /**
- * A button that knows how long the finger stays. A finger that begins to scroll does not count.
+ * A button that knows how long the finger stays. A finger that begins to scroll does not count. The touch belongs to the button alone, so whatever it
+ * lies on, such as a row that opens a page, does not react as well.
  *
  * @param onDown comes right away, [onUp] follows in any case
  */
@@ -116,7 +117,7 @@ fun Modifier.holdable(label: String, enabled: Boolean = true, onPressed: (Boolea
     return pointerInput(enabled, buzz) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
-            awaitFirstDown()
+            awaitFirstDown().consume()
             pressed(true)
             var isGone = false
             val quick = try {

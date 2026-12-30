@@ -23,6 +23,7 @@ import io.github.tamilselvanmsr.networktools.core.control.LifxLine
 import io.github.tamilselvanmsr.networktools.core.control.MagicHomeLine
 import io.github.tamilselvanmsr.networktools.core.control.NanoleafLine
 import io.github.tamilselvanmsr.networktools.core.control.NotAllowed
+import io.github.tamilselvanmsr.networktools.core.control.NotPaired
 import io.github.tamilselvanmsr.networktools.core.control.OnkyoLine
 import io.github.tamilselvanmsr.networktools.core.control.Paint
 import io.github.tamilselvanmsr.networktools.core.control.PanasonicLine
@@ -664,6 +665,7 @@ class ControlDevicesTest {
         var isPaired = false
         val heard = CopyOnWriteArrayList<ProtoReader>()
         var shown = ""
+        var assistant = ""
         fun send(socket: SSLSocket, fill: ProtoWriter.() -> Unit) = socket.outputStream.write(AndroidTvLine.framed(ProtoWriter().apply(fill).bytes))
         val pairing = FakeLine(tls = true, wantsClient = true) { plain ->
             val socket = plain as SSLSocket
@@ -714,7 +716,12 @@ class ControlDevicesTest {
                 else if (link == "https://example.com" || link == "https://example.org") Unit
                 else if (link != null) return@FakeLine
                 if (message.message(10)?.number(1) == 176L) front("com.disney.disneyplus")
-                if (message.message(10)?.number(1) == 84L) send(socket) { message(30) { number(1, 7) } }
+                if (message.message(10)?.number(1) == 84L) send(socket) { message(30) { number(1, 7); if (assistant.isNotEmpty()) text(2, assistant) } }
+                // Its assistant takes a moment to open, and closes when it has an answer.
+                if (31 in message && assistant.isNotEmpty()) when (heard.count { 31 in it }) {
+                    3 -> front(assistant)
+                    8 -> front("com.google.android.youtube.tv")
+                }
             }
         }
         pairing.use {
@@ -722,6 +729,8 @@ class ControlDevicesTest {
                 val saved = HashMap<String, String>()
                 val person = object : io.github.tamilselvanmsr.networktools.core.control.Host by Person() {
                     var questions = 0
+                    var wants = false
+                    override fun mayPair() = wants
                     override fun code(title: String, text: String, length: Int, isHex: Boolean): String {
                         questions++
                         return shown
@@ -733,6 +742,10 @@ class ControlDevicesTest {
                     }
                 }
                 fun line() = AndroidTvLine(gadget(Way.ANDROID_TV), binder, remote.port, pairing.port)
+                line().use { line -> assertThrows(NotPaired::class.java) { line.open(person) } }
+                assertEquals("Nothing appears on the TV before somebody wants that", 0, person.questions)
+                assertEquals("", shown)
+                person.wants = true
                 line().use { line ->
                     line.open(person)
                     until("The state arrives") { line.state.value.source == "Netflix" }
@@ -814,7 +827,22 @@ class ControlDevicesTest {
                     assertEquals(listOf(10, 30, 31, 31, 31, 32), heard.mapNotNull { message -> listOf(10, 30, 31, 32).firstOrNull { it in message } })
                     assertEquals(listOf(8_192, 20_480, 9_520), heard.mapNotNull { it.message(31)?.data(2)?.size })
                     assertEquals(setOf(7L), heard.mapNotNull { it.message(31)?.number(1) }.toSet())
+
+                    // The film goes on until the assistant is open, and its sound is not for the TV. After that the TV ends it itself.
+                    assistant = "com.google.android.katniss"
+                    heard.clear()
+                    var begun = -1
+                    var asked = 0
+                    line.talk({ begun = asked }) {
+                        Thread.sleep(60)
+                        ByteArray(8_192) { 5 }.also { asked++ }
+                    }
+                    val sounds = heard.mapNotNull { it.message(31)?.data(2) }.map { piece -> piece.any { it != 0.toByte() } }
+                    assertTrue("speaking begins with the assistant: $begun", begun in 3..5)
+                    assertEquals("silence before, and speech from then on", List(sounds.size) { it >= begun }, sounds)
+                    assertTrue("and ends with it: ${sounds.size}", sounds.size in 10..14)
                 }
+                person.wants = false
                 line().use { it.open(person) }
                 assertEquals("The next time nobody is asked", 1, person.questions)
                 assertEquals(emptyList<Throwable>(), pairing.problems + remote.problems)

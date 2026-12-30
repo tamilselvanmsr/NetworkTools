@@ -53,6 +53,12 @@ enum class Way(val label: String, /** What a person has to do the first time, or
 private val telling = setOf(Way.WIZ, Way.YEELIGHT, Way.LIFX, Way.KASA, Way.TAPO, Way.MAGIC_HOME, Way.GOVEE, Way.TASMOTA, Way.SHELLY, Way.WLED, Way.HUE, Way.NANOLEAF, Way.ELGATO, Way.DENON, Way.YAMAHA, Way.ONKYO, Way.SOUNDTOUCH, Way.ROKU, Way.CAST, Way.RENDERER, Way.SOUND, Way.INFRARED)
 val Way.tells: Boolean get() = this in telling
 
+/**
+ * Whether the device wants something from the person before it lets the phone in, such as the code on its screen. That never begins by itself. Whoever
+ * makes the phone a keyboard has chosen the device for that already, and some lamps only need a setting in their own app.
+ */
+val Way.asks: Boolean get() = effort.isNotEmpty() && this != Way.YEELIGHT && this != Way.GOVEE && this != Way.KEYBOARD
+
 /** Whether it reaches the device without a network. */
 val Way.isNear: Boolean get() = this >= Way.BLUETOOTH
 
@@ -190,7 +196,13 @@ interface Host {
     /** What was agreed with this device earlier, such as a password that it has given out. */
     operator fun get(name: String): String?
     operator fun set(name: String, value: String?)
+
+    /** Whether the person wants to be asked right now. Otherwise nothing may appear on the screen of the device. */
+    fun mayPair(): Boolean = true
 }
+
+/** The device wants to be paired, but nobody has asked for that. */
+class NotPaired : IOException("The device has to be paired with this phone")
 
 /** The person has given up, or the device has said no. */
 class NotAllowed(message: String) : IOException(message)

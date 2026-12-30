@@ -144,6 +144,7 @@ class NearbyService : Service() {
             when (state) {
                 ControlState.Connecting -> "Connecting…"
                 is ControlState.Failed -> "Connection lost, trying again"
+                ControlState.Unpaired -> "Has to be paired again"
                 ControlState.Ready -> null
             },
             isOn?.let { if (it) "On" else "Off" }, doing.climate?.takeIf { it.on }?.let { "${it.mode.label} ${it.temperature}°" }, doing.title.ifEmpty { null } ?: doing.source.ifEmpty { null }, doing.volume?.let { "Volume $it" }, doing.brightness?.let { "Brightness $it %" }, doing.speed?.let { "Speed $it" },

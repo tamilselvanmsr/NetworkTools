@@ -118,7 +118,7 @@ class SceneHub(private val context: Context, private val services: Services) {
 
     /** Whether a device that is connected already says that the scene has ended. Nobody waits for the others. */
     private suspend fun isOver(wish: Wish): Boolean {
-        val control = hub.book.find(wish.device)?.let { hub.control(it.best) } ?: return false
+        val control = hub.book.find(wish.device)?.let { hub.control(hub.book.arranged(it).best) } ?: return false
         control.begin(quiet = true)
         try {
             if (withTimeoutOrNull(1_500) { control.state.first { it !is ControlState.Connecting } } != ControlState.Ready) return false
@@ -178,7 +178,7 @@ class SceneHub(private val context: Context, private val services: Services) {
     }
 
     private suspend fun fulfil(wish: Wish, onBefore: (Wish) -> Unit): SceneStep {
-        val appliance = hub.book.find(wish.device) ?: return SceneStep(wish.device, wish.title, SceneStep.State.FAILED, "It is not among your devices any more")
+        val appliance = hub.book.find(wish.device)?.let(hub.book::arranged) ?: return SceneStep(wish.device, wish.title, SceneStep.State.FAILED, "It is not among your devices any more")
         fun step(state: SceneStep.State, text: String = "") = SceneStep(wish.device, appliance.title, state, text)
         val control = hub.control(appliance.best)
         Journal.step(control.gadget.place, "Scene", "Is to be: ${wish.describe()}")
@@ -189,7 +189,7 @@ class SceneHub(private val context: Context, private val services: Services) {
             var isReady = settle(5_500)
             // What only answers after a wake-up call was asleep before.
             val wasAsleep = !isReady
-            if (!isReady && wish.wantsOn && control.rouse()) isReady = withTimeoutOrNull(24_000) {
+            if (!isReady && control.state.value != ControlState.Unpaired && wish.wantsOn && control.rouse()) isReady = withTimeoutOrNull(24_000) {
                 // A TV takes its time from the wake-up call to the first answer.
                 while (true) {
                     delay(3_000)
@@ -197,6 +197,7 @@ class SceneHub(private val context: Context, private val services: Services) {
                     if (settle(5_000)) break
                 }
             } != null
+            if (control.state.value == ControlState.Unpaired) return step(SceneStep.State.FAILED, "Has to be paired first. Open its page for that")
             if (!isReady) return step(SceneStep.State.SILENT, if (wish.on == false) "Does not answer, so it may be off already" else "Does not answer")
             // Many TVs have one button for on and off, so it has to say first which of them it is.
             if (wish.on != null && control.gadget.way != Way.INFRARED) withTimeoutOrNull(1_500) { control.doing.first { (it.on ?: it.climate?.on) != null } }

@@ -9,11 +9,12 @@ import io.github.tamilselvanmsr.networktools.core.control.Speech
 import java.io.IOException
 
 /**
- * The phone's microphone, for speaking to a TV. It is on from the beginning, so that nothing is lost while the TV gets ready, until it is closed.
+ * The phone's microphone, for speaking to a TV. It is on from the beginning, so that it is ready when the TV is, until it is closed.
  * Nothing of it is kept. The callers see to the permission.
  */
 class Microphone(private val isWanted: () -> Boolean, private val onLevel: (Float) -> Unit) : AutoCloseable {
-    private val speech = Speech()
+    private var speech = Speech()
+    private var isReady = false
     private var isOver = false
     private val record = open()
 
@@ -36,6 +37,14 @@ class Microphone(private val isWanted: () -> Boolean, private val onLevel: (Floa
         return fresh
     }
 
+    /** The TV listens from now on. What came before, such as the sound of the film, does not count. */
+    fun begin() {
+        val old = ByteArray(PIECE)
+        while (record.read(old, 0, old.size, AudioRecord.READ_NON_BLOCKING) > 0) Unit
+        speech = Speech()
+        isReady = true
+    }
+
     /** Waits for the next half second. Null once somebody has finished speaking. */
     fun next(): ByteArray? {
         if (isOver) return null
@@ -48,7 +57,7 @@ class Microphone(private val isWanted: () -> Boolean, private val onLevel: (Floa
             size += count
             val level = Speech.level(piece)
             onLevel(level)
-            isOver = !isWanted() || !speech.hear(level, count * 1_000L / (2 * RATE))
+            isOver = !isWanted() || isReady && !speech.hear(level, count * 1_000L / (2 * RATE))
         }
         return sound.copyOf(size)
     }
@@ -64,7 +73,7 @@ class Microphone(private val isWanted: () -> Boolean, private val onLevel: (Floa
         /** A tenth of a second, in bytes. */
         const val PIECE = 1_600
 
-        /** Android keeps so much for later, in bytes: eight seconds, which is longer than any TV takes to get ready. */
-        const val WAITING = 8 * 2 * RATE
+        /** Android keeps so much for later, in bytes: two seconds, in case the network is slow. */
+        const val WAITING = 2 * 2 * RATE
     }
 }

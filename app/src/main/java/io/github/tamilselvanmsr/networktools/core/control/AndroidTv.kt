@@ -14,6 +14,7 @@ import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -56,6 +57,10 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     @Volatile
     private var voice: CompletableFuture<Long>? = null
 
+    /** The app that listens on the TV, or "" when the TV does not name it. */
+    @Volatile
+    private var assistant = ""
+
     /** Whether the TV has heard enough. */
     @Volatile
     private var hasHeard = false
@@ -84,6 +89,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         val identity = known ?: Identity.make("Network Tools").also { host[IDENTITY] = it.write() }
         this.identity = identity
         if (known == null || host[PAIRED] == null || !connect(identity)) {
+            if (!host.mayPair()) throw NotPaired()
             pair(identity, host)
             host[PAIRED] = "yes"
             if (!connect(identity)) throw NotAllowed("The TV does not accept this phone, although the code was right. Try again.")
@@ -184,7 +190,10 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 message.message(22)!!.message(2)?.let { fieldCounter = it.number(1) }
                 now { it.copy(wantsText = true) }
             }
-            30 in message -> voice?.complete(message.message(30)!!.number(1))
+            30 in message -> message.message(30)!!.let {
+                assistant = it.text(2)
+                voice?.complete(it.number(1))
+            }
             32 in message -> hasHeard = true
             40 in message -> {
                 now { it.copy(on = message.message(40)!!.number(1) == 1L) }
@@ -443,7 +452,10 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     /**
      * Lets the TV hear what somebody says, as its own remote does with the microphone.
      *
-     * @param onListening once the TV listens
+     * Its assistant takes about a second to open, and silences the film only then. Until that moment the TV gets silence, so that it does not take
+     * its own sound for the question.
+     *
+     * @param onListening once the TV listens, and somebody can speak
      * @param next waits for the next piece of sound, 16 bit with 8000 values a second, and returns null at the end
      */
     fun talk(onListening: () -> Unit = {}, next: () -> ByteArray?) {
@@ -458,11 +470,25 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                 listens(answer)
             } ?: throw CannotDo("The TV does not listen to the phone. Its search may be open now, so type there or use the TV's own remote.")
             send { message(30) { number(1, session) } }
-            onListening()
             var pieces = 0
+            var loudest = 0f
+            var isReady = false
+            var away = 0
+            val latest = System.nanoTime() + OPENS_UP * 1_000_000L
             try {
                 while (!hasHeard) {
-                    val sound = next() ?: break
+                    val isOpen = assistant.isEmpty() || front == assistant
+                    if (!isReady && (isOpen || System.nanoTime() > latest)) {
+                        isReady = true
+                        // Some TVs never say that it is open, and then its end is no news either.
+                        if (!isOpen) assistant = ""
+                        onListening()
+                    }
+                    // Something else may flash up for a moment, which is not the end.
+                    away = if (isReady && !isOpen) away + 1 else 0
+                    if (away > AWAY) break
+                    val heard = next() ?: break
+                    val sound = if (isReady) heard.also { loudest = maxOf(loudest, Speech.level(it)) } else ByteArray(heard.size)
                     for (from in sound.indices step MOST_SOUND) {
                         val piece = sound.copyOfRange(from, minOf(from + MOST_SOUND, sound.size))
                         // Some TVs hang up on shorter pieces.
@@ -476,7 +502,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                     }
                 }
             } finally {
-                Journal.step(gadget.address, gadget.way.label, "Speech: $pieces pieces went to the TV" + if (hasHeard) ", which then had heard enough" else "")
+                Journal.step(gadget.address, gadget.way.label, "Speech: $pieces pieces went to the TV, the loudest at ${"%.1f".format(Locale.ROOT, loudest * 100)} %. ${if (hasHeard) "The TV had heard enough" else if (away > AWAY) "The TV has closed its assistant" else if (isReady) "Then it was quiet, or somebody has touched it" else "Somebody has ended it before the assistant was open"}")
                 if (isAlive) send { message(32) { number(1, session) } }
             }
         } finally {
@@ -541,6 +567,12 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         /** After so long, a finger stays, and then it steps so often. In milliseconds. */
         private const val LONG = 450L
         private const val STEP = 120L
+
+        /** How long the assistant may take to open, in milliseconds. */
+        private const val OPENS_UP = 2_500L
+
+        /** For how many pieces of half a second something else may be in front of the assistant. */
+        private const val AWAY = 2
 
         /** How long an app may take to come to the front, and the TV to listen. In milliseconds. */
         private const val ARRIVES = 2_500L

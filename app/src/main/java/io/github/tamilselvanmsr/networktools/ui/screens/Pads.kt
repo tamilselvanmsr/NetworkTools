@@ -393,8 +393,11 @@ private class Talk(private val control: Control) {
         level = 0f
         try {
             Microphone({ isWanted }) { level = it }.use { microphone ->
-                line.talk({ isHeard = true }, microphone::next)
-                if (microphone.isSilent) trouble = "The microphone heard nothing at all. Android may be blocking it: look for its switch in the quick settings."
+                line.talk({
+                    microphone.begin()
+                    isHeard = true
+                }, microphone::next)
+                if (isHeard && microphone.isSilent) trouble = "The microphone heard nothing at all. Android may be blocking it: look for its switch in the quick settings."
             }
         } catch (error: IOException) {
             trouble = error.friendly()
@@ -414,11 +417,13 @@ private fun TalkPanel(talk: Talk) {
         if (talk.trouble.isNotEmpty()) Text(talk.trouble, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
         return
     }
+    val view = LocalView.current
+    LaunchedEffect(talk.isHeard) { if (talk.isHeard) view.tick(Buzz.STRONG) }
     val shown by animateFloatAsState((level * 6).coerceIn(0.06f, 1f), label = "level")
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).clickable(onClickLabel = "Finish") { talk.stop() }.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(if (talk.isHeard) "Speak now" else "The TV is getting ready…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text(if (talk.isHeard) "Speak now" else "One moment…", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
         Meter(shown, MaterialTheme.colorScheme.primary)
-        Text(if (talk.isHeard) "It ends by itself when you stop, or when you touch it." else "You can already speak. Nothing gets lost.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        Text(if (talk.isHeard) "It ends by itself when you stop, or when you touch it." else "The TV opens its assistant. The phone vibrates when you can speak.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
     }
 }
 

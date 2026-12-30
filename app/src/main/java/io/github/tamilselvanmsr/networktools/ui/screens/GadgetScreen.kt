@@ -73,6 +73,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
@@ -94,6 +95,7 @@ import io.github.tamilselvanmsr.networktools.core.control.RadioCode
 import io.github.tamilselvanmsr.networktools.core.control.SavedRemote
 import io.github.tamilselvanmsr.networktools.core.control.Skills
 import io.github.tamilselvanmsr.networktools.core.control.Way
+import io.github.tamilselvanmsr.networktools.core.control.asks
 import io.github.tamilselvanmsr.networktools.core.control.isNear
 import io.github.tamilselvanmsr.networktools.core.control.place
 import io.github.tamilselvanmsr.networktools.core.control.short
@@ -141,7 +143,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     if (appliance == null) return ToolScreen(Tool.GADGET.title, onBack) {
         if (saved != null) item { EmptyState(androidx.compose.material.icons.Icons.Rounded.TouchApp, "This device is not here any more", "Go back and scan again.") }
     }
-    var way by rememberSaveable { mutableStateOf(appliance.best.key) }
+    var way by rememberSaveable { mutableStateOf((if (mine != null) model.hub.book.arranged(mine) else appliance).best.key) }
     val gadget = appliance.ways.firstOrNull { it.key == way } ?: appliance.best
     val control = remember(gadget) { model.hub.control(gadget) }
     LifecycleStartEffect(control) {
@@ -225,14 +227,15 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         }
     }) {
         item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
-        if (appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget) { way = it.key } }
+        if (appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget, { it.way.asks && !model.hub.book.isSettled(it) }) { way = it.key } }
+        if (state == ControlState.Unpaired) item(key = "pair") { PairPanel(gadget, control::pair) }
         ask?.let { question -> item(key = "ask") { AskPanel(question) } }
         if (hint.isNotEmpty()) item(key = "hint") { Hint(hint) }
         if (problem != null) item(key = "problem") { Notice(problem!!, Tone.WARNING) }
         (state as? ControlState.Failed)?.let { failed ->
             item(key = "failed") {
-                val canWake = "mac" in gadget.details && !gadget.way.isNear
-                Notice(failed.message, Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else control.retry() }
+                val canWake = "mac" in gadget.details && !gadget.way.isNear && !control.isStrange
+                Notice(failed.message, Tone.WARNING, action = if (canWake) "Wake it up" else "Try again") { if (canWake) control.press(Key.POWER) else if (control.isStrange) control.pair() else control.retry() }
             }
         }
         if (skills != Skills()) item(key = "pad") { PadFor(Pad(control, appliance.kind, skills, doing, state == ControlState.Ready)) }
@@ -284,13 +287,14 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
             ControlState.Connecting -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
             ControlState.Ready -> if (isAway) Label("Not connected", Tint.SLATE) else Label(if (gadget.way == Way.INFRARED) "Ready" else "Connected", Tint.GREEN)
             is ControlState.Failed -> Label("Not connected", Tint.RED)
+            ControlState.Unpaired -> Label("Not paired", Tint.SLATE)
         }
     }
 }
 
 /** The ways to control one and the same device, each with what it is good for. They stay one device, since it has one name, one place and one power button. */
 @Composable
-private fun WayPanel(ways: List<Gadget>, chosen: Gadget, onChoose: (Gadget) -> Unit) {
+private fun WayPanel(ways: List<Gadget>, chosen: Gadget, /** Whether it has to be paired first. */ isStrange: (Gadget) -> Boolean, onChoose: (Gadget) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${ways.size} ways to control it", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         // Large letters need the whole width.
@@ -308,9 +312,23 @@ private fun WayPanel(ways: List<Gadget>, chosen: Gadget, onChoose: (Gadget) -> U
                         val ink = if (isChosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                         Text(gadget.way.label, style = MaterialTheme.typography.titleSmall, color = ink)
                         Text(gadget.way.purpose, style = MaterialTheme.typography.bodySmall, color = if (isChosen) ink else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (isStrange(gadget)) Text("Pair it once", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
+        }
+    }
+}
+
+/** Stands where the remote control will be, until the person wants to pair. Before that, nothing appears on the screen of the device. */
+@Composable
+private fun PairPanel(gadget: Gadget, onPair: () -> Unit) {
+    Panel {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            IconTile(gadget.way.icon, size = 60.dp, tint = gadget.way.tint)
+            Text("Not paired with this phone", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text("${gadget.way.effort}.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Button(onClick = onPair, Modifier.fillMaxWidth().height(52.dp), shape = MaterialTheme.shapes.medium) { Text("Connect and pair") }
         }
     }
 }

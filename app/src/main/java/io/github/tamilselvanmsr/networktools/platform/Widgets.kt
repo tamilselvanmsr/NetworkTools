@@ -232,7 +232,7 @@ class Widgets(private val context: Context, private val services: Services) {
 
     /** Every device that a widget could show, in the order of the list. */
     suspend fun tiles(): List<Tile> {
-        val mine = hub.book.load().filter { it.best.way != Way.SOUND }
+        val mine = hub.book.load().map(hub.book::arranged).filter { it.best.way != Way.SOUND }
         if (hub.bluetooth.beacons.value.isEmpty()) lookAtBluetooth()
         val beacons = hub.bluetooth.beacons.value
         val held = hub.held.value.map { it.appliance to it.control.doing.value }
@@ -257,9 +257,9 @@ class Widgets(private val context: Context, private val services: Services) {
     private suspend fun chosen(id: Int, tiles: List<Tile>): Pair<Appliance, Tile>? {
         val wanted = store.text(DEVICE + id)
         val tile = tiles.firstOrNull { it.id == wanted && wanted.isNotEmpty() } ?: tiles.firstOrNull { it.quick.isNotEmpty() && wanted.isEmpty() }
-        if (tile != null) return hub.book.find(tile.id)?.let { it to tile }
+        if (tile != null) return hub.book.find(tile.id)?.let { hub.book.arranged(it) to tile }
         // Headphones that are switched off are not in the list, but they are still what this widget is for.
-        return hub.book.find(wanted)?.let { it to Tile(it.id, it.title, it.kind, "Not connected", isOn = false, isConnected = false, quick = Quick.few(it.best)) } ?: tiles.firstOrNull { it.quick.isNotEmpty() }?.let { other -> hub.book.find(other.id)?.let { it to other } }
+        return hub.book.find(wanted)?.let(hub.book::arranged)?.let { it to Tile(it.id, it.title, it.kind, "Not connected", isOn = false, isConnected = false, quick = Quick.few(it.best)) } ?: tiles.firstOrNull { it.quick.isNotEmpty() }?.let { other -> hub.book.find(other.id)?.let { hub.book.arranged(it) to other } }
     }
 
     /** Goes on to the next device that can be controlled. */
@@ -334,7 +334,7 @@ class Widgets(private val context: Context, private val services: Services) {
     /** Finds out which of the devices on the network can be used right now. @param isAsked also looks for others */
     private suspend fun lookOnNetwork(isAsked: Boolean) = coroutineScope {
         val held = hub.held.value.mapTo(HashSet()) { it.appliance.id }
-        val mine = hub.book.load().filter { !it.best.way.isNear && it.id !in held }
+        val mine = hub.book.load().map(hub.book::arranged).filter { !it.best.way.isNear && it.id !in held }
         val lan = withContext(Dispatchers.IO) { attempt { services.network.lanTarget() } }?.takeIf { !it.target.isShared }
         val now = System.currentTimeMillis()
         if (lan == null) {
@@ -373,12 +373,12 @@ class Widgets(private val context: Context, private val services: Services) {
 
     /** Keeps how a device was when its connection has ended, so that the widgets still know it later. */
     private suspend fun rest(control: Control) {
-        val appliance = hub.book.load().firstOrNull { it.best.key == control.gadget.key } ?: return
+        val appliance = hub.book.load().firstOrNull { hub.book.arranged(it).best.key == control.gadget.key } ?: return
         val now = System.currentTimeMillis()
         when (control.state.value) {
             ControlState.Ready -> note(mapOf(appliance.id to control.doing.value.let { LastState(it.brief(), it.on ?: it.climate?.on, now) }))
             is ControlState.Failed -> note(mapOf(appliance.id to LastState("Does not answer", null, now, isTrouble = true)))
-            ControlState.Connecting -> return
+            ControlState.Connecting, ControlState.Unpaired -> return
         }
         paint(WidgetKind.DEVICES)
         paint(WidgetKind.REMOTE)
@@ -417,12 +417,12 @@ class Widgets(private val context: Context, private val services: Services) {
 
     /** Does what a button says. */
     suspend fun press(id: String, quick: Quick) {
-        val appliance = hub.book.find(id) ?: id.takeIf { it.startsWith("sound:") }?.let {
+        val appliance = (hub.book.find(id) ?: id.takeIf { it.startsWith("sound:") }?.let {
             // After the app has been closed, only Android knows the headphones.
             lookAtBluetooth()
             tiles()
             hub.book.find(id)
-        } ?: return
+        } ?: return).let(hub.book::arranged)
         hub.haptics.play(if (quick == Quick.POWER) Buzz.STRONG else Buzz.KEY)
         hub.use(id)
         val control = hub.control(appliance.best)
@@ -431,7 +431,8 @@ class Widgets(private val context: Context, private val services: Services) {
         try {
             if (control.state.value is ControlState.Failed) control.retry()
             val state = withTimeoutOrNull(5_500) { control.state.first { it !is ControlState.Connecting } }
-            if (state != ControlState.Ready) {
+            if (state == ControlState.Unpaired) note(id, LastState("Has to be paired first", null, System.currentTimeMillis(), isTrouble = true))
+            else if (state != ControlState.Ready) {
                 // A TV that sleeps hears nothing but its own name.
                 val canWake = quick == Quick.POWER && "mac" in control.gadget.details
                 if (canWake) control.press(Key.POWER)
