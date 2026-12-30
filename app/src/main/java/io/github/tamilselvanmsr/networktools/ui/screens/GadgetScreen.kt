@@ -9,10 +9,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,6 +64,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextRange
@@ -264,14 +266,15 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remote: SavedRemote?, isAway: Boolean) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         KindTile(appliance.kind, size = 46.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(listOf(appliance.maker, appliance.model).filter { it.isNotEmpty() && !appliance.title.contains(it, ignoreCase = true) }.joinToString(" ").ifEmpty { appliance.kind.label }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Label(gadget.way.label, gadget.way.tint, Modifier.weight(1f, fill = false), icon = gadget.way.icon)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Label(gadget.way.label, gadget.way.tint, icon = gadget.way.icon)
                 gadget.way.path.let { (name, tint) -> if (!gadget.way.label.startsWith(name)) Label(name, tint) }
                 // The frequency that the lamp flickers with.
                 remote?.let { own -> (if (own.scheme != null) listOf(38_000) else own.remote.buttons.map { it.code.carrier }.distinct().take(2)).forEach { Label(frequency(it), Tint.SLATE) } }
@@ -290,7 +293,8 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
 private fun WayPanel(ways: List<Gadget>, chosen: Gadget, onChoose: (Gadget) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${ways.size} ways to control it", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for (row in ways.chunked(2)) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Large letters need the whole width.
+        for (row in ways.chunked(if (LocalDensity.current.fontScale > 1.15f) 1 else 2)) Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (gadget in row) {
                 val isChosen = gadget == chosen
                 val shape = MaterialTheme.shapes.medium
@@ -307,7 +311,6 @@ private fun WayPanel(ways: List<Gadget>, chosen: Gadget, onChoose: (Gadget) -> U
                     }
                 }
             }
-            if (row.size == 1) Spacer(Modifier.weight(1f))
         }
     }
 }

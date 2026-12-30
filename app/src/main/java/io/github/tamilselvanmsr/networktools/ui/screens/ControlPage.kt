@@ -19,6 +19,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -670,6 +672,7 @@ private fun QuickPower(control: Control, isOn: Boolean, isHeld: Boolean) {
     ) { Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = if (isOn) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(21.dp)) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FoundRow(appliance: Appliance, onOpen: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Control", onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -677,8 +680,8 @@ private fun FoundRow(appliance: Appliance, onOpen: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(appliance.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(appliance.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (way in appliance.ways.take(2)) Label(way.way.label, way.way.tint, Modifier.weight(1f, fill = false), icon = way.way.icon)
+            FlowRow(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (way in appliance.ways.take(2)) Label(way.way.label, way.way.tint, icon = way.way.icon)
                 if (appliance.ways.size > 2) Label("+${appliance.ways.size - 2}", Tint.SLATE)
             }
         }
