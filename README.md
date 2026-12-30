@@ -252,7 +252,8 @@ The pictures in widgets and notifications are [Material icons](https://github.co
 
 **Infrared codes**
 
-- The remotes in the app are a table of our own (`tools/remotes.txt`) and those parts of
+- The remotes in the app are a table of our own (`tools/remotes.txt`), whose numbers for some TVs and boxes come from public
+  lists, among them the converted ones in the collection named next, and those parts of
   [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that their authors have put into the public domain (CC0 1.0). The
   rest of that collection is downloaded only when you ask for it, and is then kept on your phone.
 
