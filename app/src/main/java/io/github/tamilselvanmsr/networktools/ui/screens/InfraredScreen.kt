@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material3.Button
@@ -61,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import io.github.tamilselvanmsr.networktools.ui.components.CollectionPanel
 import io.github.tamilselvanmsr.networktools.core.Problems
 import io.github.tamilselvanmsr.networktools.core.control.AcScheme
 import io.github.tamilselvanmsr.networktools.core.control.AcState
@@ -83,6 +83,8 @@ import io.github.tamilselvanmsr.networktools.ui.Open
 import io.github.tamilselvanmsr.networktools.ui.Tool
 import io.github.tamilselvanmsr.networktools.ui.ToolModel
 import io.github.tamilselvanmsr.networktools.ui.components.Choices
+import io.github.tamilselvanmsr.networktools.ui.components.CollectionPanel
+import io.github.tamilselvanmsr.networktools.ui.components.IconTile
 import io.github.tamilselvanmsr.networktools.ui.components.KindTile
 import io.github.tamilselvanmsr.networktools.ui.components.ListRow
 import io.github.tamilselvanmsr.networktools.ui.components.Notice
@@ -229,6 +231,8 @@ class InfraredModel(application: Application) : ToolModel(application) {
 
     private fun reset() {
         halt()
+        deep.halt()
+        isDeep = false
         error = null
         sent = 0
         hasReacted = false
@@ -294,7 +298,10 @@ class InfraredModel(application: Application) : ToolModel(application) {
 
     fun back() {
         halt()
-        if (hasReacted) hasReacted = false else if (brand != null) {
+        if (isDeep) {
+            deep.halt()
+            isDeep = false
+        } else if (hasReacted) hasReacted = false else if (brand != null) {
             sorting?.cancel()
             isSorting = false
             brand = null
@@ -337,13 +344,36 @@ class InfraredModel(application: Application) : ToolModel(application) {
         is Candidate.Climate -> null
     }
 
+    /** For devices whose remote is in no list. */
+    val deep = DeepHunt(viewModelScope, services.store) { signal -> withContext(Dispatchers.IO) { ready().send(signal) } }
+    var isDeep by mutableStateOf(false)
+        private set
+
+    fun goDeep() {
+        halt()
+        deep.prepare(library, kind ?: return, brand.orEmpty())
+        isDeep = true
+    }
+
+    /** @param then gets the device's place in the book */
+    fun keep(remote: IrRemote, then: (String) -> Unit) {
+        val to = target
+        viewModelScope.launch(Problems.handler) {
+            val id = hub.book.add(remote, sender, to)
+            close()
+            then(id)
+        }
+    }
+
+    private fun ready(): Beam = beam ?: hub.beam(sender).also {
+        it.open(Quiet)
+        beam = it
+    }
+
     private suspend fun transmit(candidate: Candidate) {
         val code = codeOf(candidate)
         withContext(Dispatchers.IO) {
-            val beam = beam ?: hub.beam(sender).also {
-                it.open(Quiet)
-                beam = it
-            }
+            val beam = ready()
             turn++
             when {
                 candidate is Candidate.Climate -> beam.send(candidate.scheme.signal(AcState(on = true, temperature = 24)))
@@ -396,6 +426,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
 
     fun close() {
         halt()
+        deep.halt()
         beam?.let { old -> viewModelScope.launch(Dispatchers.IO + Problems.handler) { runCatching { old.close() } } }
         beam = null
     }
@@ -432,9 +463,9 @@ fun InfraredScreen(entry: Entry, onBack: () -> Unit, swap: Open, model: Infrared
     val hubs = remember(saved) { model.hubs() }
     val back = { if (kind == null) onBack() else model.back() }
     BackHandler(enabled = kind != null) { model.back() }
-    KeepAwake(brand != null)
+    KeepAwake(brand != null || model.isDeep)
     var filter by remember(kind) { mutableStateOf("") }
-    ToolScreen(if (kind == null) Tool.INFRARED.title else if (brand == null) kind.plural else "${brand.ifEmpty { "Any brand," }} ${kind.word}", back) {
+    ToolScreen(if (kind == null) Tool.INFRARED.title else if (model.isDeep) "Deep search" else if (brand == null) kind.plural else "${brand.ifEmpty { "Any brand," }} ${kind.word}", back) {
         if (!model.hub.infrared.isThere && hubs.isEmpty()) item(key = "none") {
             Notice("This phone has no infrared lamp, so it cannot send these codes itself. A Broadlink hub on your Wi-Fi can do it: scan for it first. TVs and lights on the Wi-Fi need no infrared at all.", Tone.WARNING)
         } else if (hubs.isNotEmpty()) item(key = "sender") {
@@ -443,9 +474,25 @@ fun InfraredScreen(entry: Entry, onBack: () -> Unit, swap: Open, model: Infrared
         model.error?.let { item(key = "error") { Notice(it, Tone.WARNING) } }
         when {
             kind == null -> kinds(model)
+            model.isDeep -> deepSearch(model.deep) { remote -> model.keep(remote) { swap(Tool.GADGET, it) } }
             brand == null -> brands(model, kind, filter) { filter = it }
             else -> trial(model, kind) { chosen -> model.keep(chosen) { swap(Tool.GADGET, it) } }
         }
+    }
+}
+
+/** What is worth a search beyond all lists. */
+private val deepKinds = setOf(GadgetKind.TV, GadgetKind.BOX)
+
+@Composable
+private fun DeepRow(model: InfraredModel) = ListRow(first = true, last = true) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = model::goDeep).padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconTile(Icons.Rounded.Radar)
+        Column(Modifier.weight(1f)) {
+            Text("Nothing works? Deep search", style = MaterialTheme.typography.titleSmall)
+            Text("Makes up thousands of power codes, for devices that no list knows", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -524,6 +571,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.brands(model: Infrare
             }
         }
     }
+    if (filter.isBlank() && kind in deepKinds) item(key = "deep") { DeepRow(model) }
+    if (brands.isNotEmpty()) item(key = "brands") { SectionTitle("By brand", trailing = "known remotes") }
     itemsIndexed(brands, key = uniqueKeys(brands) { brand -> "brand-${brand.first}" }) { index, (name, count) ->
         ListRow(index == 0, index == brands.lastIndex) {
             Row(Modifier.fillMaxWidth().clickable { model.choose(name) }.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -612,6 +661,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trial(model: Infrared
             }
         }
     }
+    if (kind in deepKinds) item(key = "deep") { DeepRow(model) }
     if ((candidate as? Candidate.Known)?.guess?.entries?.isNotEmpty() == true) item(key = "for") { Text("This code belongs to ${candidate.guess.entries.take(6).joinToString { it.title }}${if (candidate.guess.entries.size > 6) " and ${candidate.guess.entries.size - 6} more" else ""}.", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     if (model.fromWeb == 0) item(key = "web") { WebRow(model) }
 }

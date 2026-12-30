@@ -44,6 +44,9 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
   infrared remote to join the two. From then on the remote sends its buttons by infrared, and the rest over the Wi-Fi.
 - **Find missing buttons** below an infrared remote sends the codes that are still free, one by one, and you say when something happens. That way you find
   buttons whose codes nobody has published. A code may also open a menu or change a setting, so stop when that is not what you want.
+- **Deep search** is for a TV or box that no list knows, such as many small brands. The app makes up power codes from the addresses and commands that real
+  TVs have, about nine a second, for up to 17 minutes. Turn the TV on by its own button, lay the phone in front of it, and touch the large button as soon
+  as the TV goes off. Up to eight questions then find the right code. It only ever sends power codes.
 - **Boxes in India:** Airtel Digital TV, Tata Play and d2h come with the app. Nobody has published codes for Jio, Dish TV, Sun Direct and the Airtel
   Xstream box. Boxes with Android TV need no infrared: the app controls them over the Wi-Fi.
 - **Get the collection** there fetches a public collection of about 2,000 more remotes once (13 MB) and keeps it on the phone, with
