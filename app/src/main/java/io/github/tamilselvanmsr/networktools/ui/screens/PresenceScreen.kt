@@ -95,7 +95,12 @@ import io.github.tamilselvanmsr.networktools.ui.theme.AppTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class PresenceModel(application: Application) : ToolModel(application) {
@@ -112,8 +117,28 @@ class PresenceModel(application: Application) : ToolModel(application) {
     var here by mutableStateOf<Pair<String, String>?>(null)
         private set
 
-    fun look() {
-        viewModelScope.launch(Problems.handler) { here = scenes.here() }
+    /** Whether the app knows by now where the phone is. */
+    var isKnown by mutableStateOf(false)
+        private set
+    private var following: Job? = null
+
+    /** Keeps an eye on the network that this phone is on, and on who is there, while the page is open. */
+    fun follow() {
+        following?.cancel()
+        following = viewModelScope.launch(Problems.handler) {
+            launch {
+                services.network.changes().map { all -> all.firstOrNull { it.isLocal }?.handle }.distinctUntilChanged().collectLatest {
+                    here = scenes.here()
+                    isKnown = true
+                }
+            }
+            combine(home.wants, home.pace) { _, _ -> }.collectLatest { home.attendTo() }
+        }
+    }
+
+    fun rest() {
+        following?.cancel()
+        isKnown = false
     }
 
     /** Makes the network that the phone is on now the home. */
@@ -159,9 +184,9 @@ fun PresenceScreen(key: String, onBack: () -> Unit, open: Open, model: PresenceM
     var isHidden by remember { mutableStateOf(true) }
     val notifications = rememberNotifications()
     LifecycleResumeEffect(Unit) {
-        model.look()
+        model.follow()
         isHidden = HomeService.isHidden(context)
-        onPauseOrDispose { }
+        onPauseOrDispose { model.rest() }
     }
     val now by rememberNow()
     var showsAll by rememberSaveable { mutableStateOf(false) }
@@ -179,9 +204,13 @@ fun PresenceScreen(key: String, onBack: () -> Unit, open: Open, model: PresenceM
             return@ToolScreen
         }
         val here = book.residents.filter { it.isHere }
+        val place = model.here
+        val isAtHome = place != null && place.first == book.home
+        // Whoever was there at the last look may have left since.
+        val isLive = isOn && book.isWatched(now) && (isAtHome || !model.isKnown)
         item(key = "head") {
             Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
-                Toggle("Watch “${book.homeName}”", if (!isOn) "Paused. Nothing is written down" else if (book.lookedAt == 0L) "The first look is on its way" else "${here.size} of ${book.residents.size} are here, looked ${ago(book.lookedAt, maxOf(now, book.lookedAt))}", isOn, icon = Icons.Rounded.Home) { model.turn(it) }
+                Toggle("Watch “${book.homeName}”", if (!isOn) "Paused. Nothing is written down" else if (book.lookedAt == 0L) "The first look is on its way" else if (isLive) "${here.size} of ${book.residents.size} are here right now" else "${if (isAtHome || !model.isKnown) "Looking… " else ""}Last look ${ago(book.lookedAt, maxOf(now, book.lookedAt))}", isOn, icon = Icons.Rounded.Home) { model.turn(it) }
                 Hairline()
                 Toggle("Tell me about everybody", "Sound and vibration when a device connects or loses the connection", tells, enabled = isOn, icon = Icons.Rounded.Notifications) { on ->
                     if (on && !notifications.isAllowed) notifications.ask()
@@ -203,13 +232,13 @@ fun PresenceScreen(key: String, onBack: () -> Unit, open: Open, model: PresenceM
                 }
             }
         }
-        val place = model.here
-        if (isOn && place != null && place.first != book.home) item(key = "elsewhere") { Notice("This phone is on “${place.second}” now, not at home. From here, it cannot see who is there.", action = "Make this my home") { model.begin() } }
+        if (isOn && place != null && !isAtHome) item(key = "elsewhere") { Notice("This phone is on “${place.second}” now, not at home. From here, it cannot see who is there. The list shows who was there at the last look.", action = "Make this my home") { model.begin() } }
+        if (isOn && place == null && model.isKnown) item(key = "offline") { Notice("This phone is not on “${book.homeName}” now, so it cannot see who is there. The list shows who was there at the last look.", Tone.WARNING) }
         val (people, things) = book.residents.sortedWith(compareByDescending<Resident> { it.isHere }.thenBy { it.title.lowercase() }).partition { it.isPerson }
         fun list(title: String, all: List<Resident>) {
             if (all.isEmpty()) return
-            item(key = title) { SectionTitle(title, trailing = "${all.count { it.isHere }} of ${all.size} here") }
-            itemsIndexed(all, key = uniqueKeys(all) { "$title ${it.key}" }) { index, one -> ListRow(index == 0, index == all.lastIndex) { ResidentRow(one, book, now) { open(Tool.PRESENCE, one.key) } } }
+            item(key = title) { SectionTitle(title, trailing = "${all.count { it.isHere }} of ${all.size} ${if (isLive) "here" else "were here"}") }
+            itemsIndexed(all, key = uniqueKeys(all) { "$title ${it.key}" }) { index, one -> ListRow(index == 0, index == all.lastIndex) { ResidentRow(one, book, now, isLive) { open(Tool.PRESENCE, one.key) } } }
         }
         list("People", people)
         list(if (people.isEmpty()) "Devices" else "Other devices", things)
@@ -252,10 +281,11 @@ private fun DayTitle(text: String) = Text(text, Modifier.padding(start = 4.dp, t
 private fun dayOf(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
 
 /** How long somebody has been here or away, in words. @param stays the latest first */
-fun standing(one: Resident, stays: List<Stay>, now: Long): String {
+fun standing(one: Resident, stays: List<Stay>, now: Long, /** null while somebody is watching */ lastLook: Long? = null): String {
     val last = stays.firstOrNull()
     val left = last?.until ?: one.since.takeIf { it > 0 }
     return when {
+        one.isHere && lastLook != null -> "Was here ${atTime(lastLook)}"
         one.isHere && last != null -> (if (last.isSure) "Here for " else "Here for at least ") + howLong(last.length(now))
         one.isHere -> "Here"
         left != null -> "Away for ${howLong(maxOf(0, now - left))}"
@@ -277,20 +307,20 @@ fun beginning(one: Resident, stays: List<Stay>): String {
 private val Resident.picture: ImageVector get() = if (kind == DeviceKind.UNKNOWN) (if (isPerson) Icons.Rounded.Person else Icons.Rounded.DevicesOther) else kind.icon()
 
 @Composable
-fun ResidentRow(one: Resident, book: PresenceBook, now: Long, onClick: () -> Unit) {
+fun ResidentRow(one: Resident, book: PresenceBook, now: Long, isLive: Boolean = true, onClick: () -> Unit) {
     val stays = remember(book, one.key) { book.stays(one.key) }
     Column(Modifier.fillMaxWidth().clickable(onClickLabel = "Show the history", onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconTile(one.picture, active = one.isHere && one.isPerson, dimmed = !one.isHere)
+            IconTile(one.picture, active = isLive && one.isHere && one.isPerson, dimmed = !one.isHere || !isLive)
             Column(Modifier.weight(1f)) {
                 Text(one.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(standing(one, stays, now), style = MaterialTheme.typography.bodyMedium, color = if (one.isHere) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(standing(one, stays, now, book.lookedAt.takeIf { !isLive }), style = MaterialTheme.typography.bodyMedium, color = if (one.isHere && isLive) AppTheme.signals.good else MaterialTheme.colorScheme.onSurfaceVariant)
                 beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (!one.tells) Icon(Icons.Rounded.NotificationsOff, contentDescription = "No notifications", tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(18.dp))
             Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        DayBar(book.spans(one.key, now - DAY, now), book.unknown(one.key, now - DAY, now), now - DAY, now, Modifier.padding(start = 52.dp, top = 8.dp))
+        DayBar(book.spans(one.key, now - DAY, book.known(now)), book.unknown(one.key, now - DAY, now), now - DAY, now, Modifier.padding(start = 52.dp, top = 8.dp))
     }
 }
 
@@ -359,22 +389,28 @@ private fun PassageRow(passage: Passage, book: PresenceBook, onClick: () -> Unit
 private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: PresenceModel) {
     val book by model.home.book.collectAsState()
     val now by rememberNow()
+    LifecycleResumeEffect(Unit) {
+        model.follow()
+        onPauseOrDispose { model.rest() }
+    }
+    val isOn by model.home.wants.collectAsState()
+    val isLive = isOn && book.isWatched(now) && (!model.isKnown || model.here?.first == book.home)
     val one = book.find(key) ?: return ToolScreen(Tool.PRESENCE.title, onBack) { item { EmptyState(Icons.Rounded.DevicesOther, "Nothing is known about it", "It was forgotten. It comes back as soon as it answers again.") } }
     val stays = remember(book, key) { book.stays(key) }
-    val days = remember(book, key, now) { book.days(key, now, ZoneId.systemDefault()) }
+    val days = remember(book, key, now) { book.days(key, book.known(now), ZoneId.systemDefault()) }
     var label by rememberSaveable(key) { mutableStateOf(one.label) }
     var showsAll by rememberSaveable { mutableStateOf(false) }
     ToolScreen(one.title, onBack) {
         item(key = "head") {
             Panel {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconTile(one.picture, active = one.isHere, dimmed = !one.isHere, size = 52.dp)
+                    IconTile(one.picture, active = one.isHere && isLive, dimmed = !one.isHere || !isLive, size = 52.dp)
                     Column(Modifier.weight(1f)) {
-                        Text(standing(one, stays, now), style = MaterialTheme.typography.titleLarge, color = if (one.isHere) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
+                        Text(standing(one, stays, now, book.lookedAt.takeIf { !isLive }), style = MaterialTheme.typography.titleLarge, color = if (one.isHere && isLive) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
                         beginning(one, stays).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
-                DayBar(book.spans(key, now - DAY, now), book.unknown(key, now - DAY, now), now - DAY, now, Modifier.padding(top = 16.dp))
+                DayBar(book.spans(key, now - DAY, book.known(now)), book.unknown(key, now - DAY, now), now - DAY, now, Modifier.padding(top = 16.dp))
                 Box(Modifier.padding(top = 8.dp)) { DayLegend() }
             }
         }
@@ -395,7 +431,7 @@ private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: Pre
         if (stays.isNotEmpty()) {
             item(key = "stays") { SectionTitle("History", trailing = if (stays.size == 1) "1 stay" else "${stays.size} stays") }
             val shown = stays.take(if (showsAll) 200 else 12)
-            itemsIndexed(shown, key = { index, stay -> "$index ${stay.from}" }) { index, stay -> ListRow(index == 0, index == shown.lastIndex) { StayRow(stay, stays.getOrNull(index + 1), now) } }
+            itemsIndexed(shown, key = { index, stay -> "$index ${stay.from}" }) { index, stay -> ListRow(index == 0, index == shown.lastIndex) { StayRow(stay, stays.getOrNull(index + 1), book.known(now), isLive) } }
             if (!showsAll && stays.size > shown.size) item(key = "more") { TextButton(onClick = { showsAll = true }) { Text("Show all ${stays.size}") } }
         }
         item(key = "settings") {
@@ -429,17 +465,17 @@ private fun ResidentPage(key: String, onBack: () -> Unit, open: Open, model: Pre
 
 /** One stay with its beginning, its end and its length. @param before the one before it, which tells how long the device had been away */
 @Composable
-private fun StayRow(stay: Stay, before: Stay?, now: Long) {
+private fun StayRow(stay: Stay, before: Stay?, now: Long, isLive: Boolean) {
     val until = stay.until
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(dayName(dayOf(stay.from)), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("${timeOfDay(stay.from)} – " + if (until == null) "now" else if (dayOf(until) == dayOf(stay.from)) timeOfDay(until) else timeAndDay(until), style = MaterialTheme.typography.titleSmall)
+            Text("${timeOfDay(stay.from)} – " + if (until == null) (if (isLive) "now" else "last look ${atTime(now)}") else if (dayOf(until) == dayOf(stay.from)) timeOfDay(until) else timeAndDay(until), style = MaterialTheme.typography.titleSmall)
             val more = listOfNotNull(
                 if (!stay.isSure) "Was already here when the watch began" else null, before?.until?.let { "Had been away for ${howLong(stay.from - it)}" }, if (stay.breaks > 0) count(stay.breaks, "short break") else null,
             )
             if (more.isNotEmpty()) Text(more.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text(howLong(stay.length(now)), style = MaterialTheme.typography.titleSmall, color = if (until == null) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
+        Text(howLong(stay.length(now)), style = MaterialTheme.typography.titleSmall, color = if (until == null && isLive) AppTheme.signals.good else MaterialTheme.colorScheme.onSurface)
     }
 }

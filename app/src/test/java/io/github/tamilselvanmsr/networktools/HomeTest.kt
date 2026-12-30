@@ -507,6 +507,18 @@ class PresenceTest {
     }
 
     @Test
+    fun `nobody claims to know who is there when nobody looks`() {
+        val hour = 3_600_000L
+        val (book, _) = PresenceBook("h", "Home").look(listOf(Present("192.168.1.20", "AA:BB:CC:01:02:03", "Phone")), 100 * hour)
+        assertTrue(book.isWatched(100 * hour + 5_000))
+        assertEquals(100 * hour + 5_000, book.known(100 * hour + 5_000))
+        assertTrue(!book.isWatched(103 * hour))
+        assertEquals(100 * hour, book.known(103 * hour))
+        assertTrue("the time since then is not known", (100 * hour)..(103 * hour) in book.unknown("AA:BB:CC:01:02:03", 90 * hour, 103 * hour))
+        assertTrue(!PresenceBook().isWatched(hour))
+    }
+
+    @Test
     fun `times without a watch are known as such`() {
         look(phone)
         val last = now

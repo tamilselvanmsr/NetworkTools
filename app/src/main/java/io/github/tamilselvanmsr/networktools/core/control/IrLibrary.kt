@@ -47,6 +47,16 @@ class IrLibrary private constructor(val entries: List<Entry>) {
         return byCode.values.map { (button, entries) -> Guess(button, entries.sortedByDescending { it.count }) }.sortedByDescending { it.entries.size }
     }
 
+    /**
+     * What else to try when the codes of a brand do nothing: those of the brands that the same factory makes, and then all others. A small brand
+     * buys its remotes where the big ones do, so one of them often fits.
+     */
+    fun others(kind: GadgetKind, brand: String): List<Guess> {
+        val tried = guesses(kind, brand).mapTo(HashSet()) { it.code }
+        val family = families.filter { names -> names.any { it.equals(brand, ignoreCase = true) } }.flatten()
+        return guesses(kind).filter { it.code !in tried }.sortedByDescending { guess -> guess.entries.any { entry -> family.any { it.equals(entry.brand, ignoreCase = true) } } }
+    }
+
     /** @param button what the signal should do @param entries the remotes that have it, the most complete first */
     data class Guess(val button: IrButton, val entries: List<Entry>) {
         val code: IrCode get() = button.code
@@ -54,6 +64,12 @@ class IrLibrary private constructor(val entries: List<Entry>) {
 
     companion object {
         val Empty = IrLibrary(emptyList())
+        /** Brands that share a factory or a kind of box. The first line is made in India by one company. */
+        private val families = listOf(
+            listOf("Westinghouse", "White Westinghouse", "Kodak", "Thomson", "Blaupunkt", "Reconnect", "VEON"),
+            listOf("Airtel", "Tata Play", "d2h", "Videocon", "Dish TV", "Sun Direct", "Jio"),
+            listOf("Videocon", "Sansui", "Akai", "Onida", "BPL"),
+        )
         private val probes = listOf(Key.POWER, Key.POWER_ON, Key.POWER_OFF, Key.COOL, Key.MUTE, Key.PLAY_PAUSE, Key.VOLUME_UP, Key.OK)
         fun load(input: InputStream): IrLibrary = parse(GZIPInputStream(input).bufferedReader().use { it.readText() })
 

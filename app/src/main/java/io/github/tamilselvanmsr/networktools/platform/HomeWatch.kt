@@ -205,6 +205,13 @@ class HomeWatch(private val context: Context, private val services: Services) {
         }, isInstant)
     }
 
+    /** For as long as somebody has the page open, it looks all the time, whatever the pace. Runs until it is cancelled. */
+    suspend fun attendTo() {
+        // Android may have ended the instant watch, which begins again here.
+        if (isInstant) resume()
+        if (isOn && !isInstant) watch()
+    }
+
     /** Looks all the time while the phone is at home, and rests while it is elsewhere. Runs until it is cancelled. */
     suspend fun watch() {
         val links = services.network.changes().map { all -> all.firstOrNull { it.isLocal }?.let { it.handle to it.ipv4 } }.distinctUntilChanged()

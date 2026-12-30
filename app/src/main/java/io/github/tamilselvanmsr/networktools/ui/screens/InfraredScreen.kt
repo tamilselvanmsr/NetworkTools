@@ -158,6 +158,9 @@ class InfraredModel(application: Application) : ToolModel(application) {
     /** "" stands for all brands at once. */
     var brand by mutableStateOf<String?>(null)
         private set
+    /** How many of the [candidates] belong to the brand itself. The others follow in case none of them works. */
+    var ownCount by mutableStateOf(0)
+        private set
     var candidates by mutableStateOf<List<Candidate>>(emptyList())
         private set
     var at by mutableIntStateOf(0)
@@ -253,7 +256,7 @@ class InfraredModel(application: Application) : ToolModel(application) {
     fun brands(kind: GadgetKind): List<Pair<String, Int>> {
         // Read every time, so that the page notices when there are more.
         val entries = library.entries
-        return brandsOf.getOrPut(kind) { tally(entries.filter { it.kind == kind }.map { it.brand } + if (kind == GadgetKind.AIR) AcScheme.entries.flatMap { it.brands } else emptyList()) }
+        return brandsOf.getOrPut(kind) { (if (kind == GadgetKind.BOX) boxesWithout.filter { name -> entries.none { it.brand.equals(name, ignoreCase = true) } }.map { it to 0 } else emptyList()) + tally(entries.filter { it.kind == kind }.map { it.brand } + if (kind == GadgetKind.AIR) AcScheme.entries.flatMap { it.brands } else emptyList()) }.let { all -> all.sortedBy { it.first.lowercase() } }
     }
 
     private fun tally(brands: List<String>): List<Pair<String, Int>> {
@@ -281,7 +284,10 @@ class InfraredModel(application: Application) : ToolModel(application) {
         sorting = viewModelScope.launch(Problems.handler) {
             val known = withContext(Dispatchers.Default) { library.guesses(kind, brand.ifEmpty { null }).map(Candidate::Known) }
             // A scheme sets every temperature, while a recorded code knows only the one it was recorded with.
-            candidates = schemes + known
+            val own = schemes + known
+            val others = if (brand.isEmpty() || kind == GadgetKind.AIR) emptyList() else withContext(Dispatchers.Default) { library.others(kind, brand).map(Candidate::Known) }
+            ownCount = own.size
+            candidates = own + others
             isSorting = false
         }
     }
@@ -448,9 +454,12 @@ private val GadgetKind.word: String get() = if (label.startsWith("TV")) label el
 
 /** Brands that many people have, so that they need not be looked for. */
 private val wellKnown = listOf(
-    "Samsung", "LG", "Sony", "Panasonic", "TCL", "Philips", "Xiaomi", "OnePlus", "Hisense", "Toshiba", "Vizio", "Sharp", "Voltas", "Daikin", "Blue Star", "Hitachi", "Lloyd", "Carrier", "Mitsubishi", "Whirlpool", "Haier", "Midea", "Gree",
+    "Airtel", "Tata Play", "d2h", "Dish TV", "Sun Direct", "Jio", "Samsung", "LG", "Sony", "Panasonic", "TCL", "Philips", "Xiaomi", "OnePlus", "Hisense", "Toshiba", "Vizio", "Sharp", "Voltas", "Daikin", "Blue Star", "Hitachi", "Lloyd", "Carrier", "Mitsubishi", "Whirlpool", "Haier", "Midea", "Gree",
     "Dyson", "Honeywell", "Bose", "JBL", "Yamaha", "Denon", "Pioneer", "Epson", "BenQ", "Apple", "Roku",
 )
+
+/** Boxes that many people look for, although nobody has published their codes. */
+private val boxesWithout = listOf("Jio")
 
 private val offered = listOf(GadgetKind.TV, GadgetKind.AIR, GadgetKind.FAN, GadgetKind.LIGHT, GadgetKind.SPEAKER, GadgetKind.BOX, GadgetKind.PROJECTOR, GadgetKind.PLAYER, GadgetKind.CLIMATE, GadgetKind.VACUUM, GadgetKind.CAMERA, GadgetKind.OTHER)
 
@@ -570,6 +579,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trial(model: Infrared
         } else item(key = "keep") { Button(onClick = { onChosen(entries.firstOrNull()) }, Modifier.fillMaxWidth().height(50.dp), shape = MaterialTheme.shapes.medium) { Text("Yes, use this remote") } }
         return
     }
+    if (model.ownCount == 0 && kind == GadgetKind.BOX && boxesWithout.any { it.equals(model.brand, ignoreCase = true) }) item(key = "without") {
+        Notice("Nobody has published the infrared codes of ${model.brand} yet, and its remote mostly uses Bluetooth. The app can try those of other boxes. If yours runs Android TV, you do not need infrared: connect both to the same Wi-Fi, and it turns up on the Control page with all buttons.")
+    }
     item(key = "try") {
         Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 20.dp)) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -580,12 +592,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.trial(model: Infrared
                     Text(candidate.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 LinearProgressIndicator(progress = { (model.at + 1f) / model.candidates.size }, Modifier.fillMaxWidth())
+                if (!model.brand.isNullOrEmpty() && model.ownCount < model.candidates.size) Text(
+                    if (model.at < model.ownCount) "${count(model.ownCount, "code")} for ${model.brand} first, then those of other brands" else "Now the codes of other brands. Many share the same remote",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center,
+                )
                 Text("${model.at + 1} of ${model.candidates.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = { model.step(1) }, Modifier.weight(1f).height(50.dp), enabled = model.at < model.candidates.lastIndex, shape = MaterialTheme.shapes.medium) { Text("Nothing, next") }
                     Button(onClick = model::react, Modifier.weight(1f).height(50.dp), enabled = model.sent > 0, shape = MaterialTheme.shapes.medium) { Text(if (kind == GadgetKind.AIR) "It beeped" else "It reacted") }
                 }
-                if (model.at == model.candidates.lastIndex && !model.brand.isNullOrEmpty()) TextButton(onClick = { model.choose("") }) { Text("None of them. Try all brands") }
             }
         }
     }

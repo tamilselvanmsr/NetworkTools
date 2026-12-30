@@ -718,6 +718,7 @@ class ControlDevicesTest {
                 if (message.message(10)?.number(1) == 176L) front("com.disney.disneyplus")
                 if (message.message(10)?.number(1) == 84L) send(socket) { message(30) { number(1, 7); if (assistant.isNotEmpty()) text(2, assistant) } }
                 // Its assistant takes a moment to open, and closes when it has an answer.
+                if (31 in message && assistant.isEmpty() && heard.count { it.data(31)?.all { byte -> byte == 0.toByte() } == true } == 4) send(socket) { message(31) { number(1, 7) } }
                 if (31 in message && assistant.isNotEmpty()) when (heard.count { 31 in it }) {
                     3 -> front(assistant)
                     8 -> front("com.google.android.youtube.tv")
@@ -822,11 +823,18 @@ class ControlDevicesTest {
                     heard.clear()
                     assertTrue(line.skills.value.voice)
                     val said = ArrayDeque(listOf(ByteArray(3_000) { 1 }, ByteArray(30_000) { 2 }))
-                    line.talk { said.removeFirstOrNull() }
-                    until("The speech ends") { heard.any { 32 in it } }
-                    assertEquals(listOf(10, 30, 31, 31, 31, 32), heard.mapNotNull { message -> listOf(10, 30, 31, 32).firstOrNull { it in message } })
-                    assertEquals(listOf(8_192, 20_480, 9_520), heard.mapNotNull { it.message(31)?.data(2)?.size })
-                    assertEquals(setOf(7L), heard.mapNotNull { it.message(31)?.number(1) }.toSet())
+                    var isSpoken = false
+                    line.talk(onSpoken = { isSpoken = true }) { said.removeFirstOrNull() }
+                    assertTrue(isSpoken)
+                    val pieces = heard.mapNotNull { it.data(31) }
+                    // The TV takes every single byte for sound.
+                    assertEquals(listOf(3_000, 20_480, 9_520), pieces.take(3).map { it.size })
+                    assertTrue(pieces[0].all { it == 1.toByte() } && (pieces[1] + pieces[2]).all { it == 2.toByte() })
+                    assertTrue("silence, until the TV says that it has understood", pieces.size in 7..10 && pieces.drop(3).all { piece -> piece.all { it == 0.toByte() } })
+                    assertTrue("and not a word more before it has the answer", heard.none { 32 in it })
+                    Thread.sleep(3_100)
+                    until("Then the speech ends") { heard.any { 32 in it } }
+                    assertEquals(listOf(10, 30, 32), heard.mapNotNull { message -> listOf(10, 30, 32).firstOrNull { it in message } })
 
                     // The film goes on until the assistant is open, and its sound is not for the TV. After that the TV ends it itself.
                     assistant = "com.google.android.katniss"
@@ -834,13 +842,13 @@ class ControlDevicesTest {
                     var begun = -1
                     var asked = 0
                     line.talk({ begun = asked }) {
-                        Thread.sleep(60)
-                        ByteArray(8_192) { 5 }.also { asked++ }
+                        Thread.sleep(30)
+                        ByteArray(3_200) { 5 }.also { asked++ }
                     }
-                    val sounds = heard.mapNotNull { it.message(31)?.data(2) }.map { piece -> piece.any { it != 0.toByte() } }
+                    val sounds = heard.mapNotNull { it.data(31) }.map { piece -> piece.any { it != 0.toByte() } }
                     assertTrue("speaking begins with the assistant: $begun", begun in 3..5)
                     assertEquals("silence before, and speech from then on", List(sounds.size) { it >= begun }, sounds)
-                    assertTrue("and ends with it: ${sounds.size}", sounds.size in 10..14)
+                    assertTrue("and ends with it: ${sounds.size}", sounds.size in 14..18)
                 }
                 person.wants = false
                 line().use { it.open(person) }

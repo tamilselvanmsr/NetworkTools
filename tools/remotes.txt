@@ -63,6 +63,48 @@ Power F00F, Volume_up F30C, Volume_down F20D, Mute F10E, Channel_up F50A, Channe
 TV | Sanyo | | NEC 38
 Power 12, Volume_up E, Volume_down F, Mute 18, Channel_up A, Channel_down B, Source 13, Menu 17, Info C, Up 4E, Down 4F, Left 1F, Right 1E, OK 54, Exit 53, 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
 
+# Boxes and TVs in India. Those marked "untried" come from lists, and nobody has said yet that they work.
+
+BOX | Airtel | Digital TV HD | RCMM32 260026
+Power C, Mute D, Volume_up 10, Volume_down 11, Channel_up 20, Channel_down 21, Up 58, Down 59, Left 5A, Right 5B, OK 5C, Menu 54, Exit 15, Back 83, Guide 81, Info CB, Live_TV 12, Red BE, Green BF, Yellow C0, Blue C1
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Play 2C, Pause 30, Stop 31, Forward 28, Rewind 29, Record 37
+
+BOX | Airtel | Digital TV, second kind | RCMM32 260027
+Power C, Mute D, Volume_up 10, Volume_down 11, Channel_up 20, Channel_down 21, Up 58, Down 59, Left 5A, Right 5B, OK 5C, Menu 54, Exit 15, Back 83, Blue C1
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
+
+BOX | Airtel | older box, untried | NECext 7B85
+Power 7B84, Mute 6B94, Volume_up 7D82, Volume_down 6F90, Channel_up 7E81, Channel_down 7788, Back 7C83, 1 7887, 2 7986, 3 7A85, 4 748B, 5 758A, 6 7689, 7 708F, 8 718E, 9 728D, 0 6D92, Menu 6C93, Exit 6996, OK 6699
+
+BOX | Tata Play | also Tata Sky | RC6-6-20 0
+Power C, Mute D, Volume_up 10, Volume_down 11, Channel_up 20, Channel_down 21, Up 58, Down 59, Left 5A, Right 5B, OK 5C, Back 83, Home 84, Guide CC, Info CB, Live_TV 80, Settings 7E, Apps F5, Red 6D, Green 6E, Yellow 6F, Blue 70
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Play_pause 24, Forward 28, Rewind 3D, Record 40
+
+BOX | d2h | Videocon, untried | NEC 60
+Power 12, Volume_up 1A, Volume_down 1E, Mute 10, Channel_up 1B, Channel_down 1F, Up 5F, Down 54, Left 59, Right 58, OK 60, Menu 47, Exit 5B, Back E, Info 52, Audio 43, Red 13, Green 15, Yellow 63, Blue 17
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
+
+TV | Westinghouse | | NECext 7D02
+Power B946, Volume_up F30C, Volume_down E619, Mute B34C, Channel_up F00F, Channel_down A55A, Source B44B, Menu BA45, Up B748, Down B24D, Left B14E, Right B649, OK B54A, Exit F20D, Back E916
+
+TV | Westinghouse | RMT-13 | NEC 1
+Power 10, Volume_up E, Volume_down F, Mute 11, Channel_up C, Channel_down D, Source 12, Menu 15, Up 19, Down 1A, Left 1B, Right 1C, OK 1D, Exit 16, Info 13, Sleep 17, Aspect 42, Last 5B
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9, Dash A, Red 54, Green 4C, Yellow 56, Blue 55, Subtitle 57, Guide 59, Audio 5A
+
+TV | Reconnect | also Silver and many small brands | NECext F700
+1 FE01, 2 FD02, 3 FC03, 4 FB04, 5 FA05, 6 F906, 7 F807, 8 F708, 9 F609, Power F30C, Volume_up EF10, Volume_down F00F, Channel_up F10E, Channel_down F20D, Mute EE11, Menu ED12, Up EC13, Down EB14, Left EA15, Right E916, OK E817, Source E718
+
+TV | VEON | also many small brands | NECext 7F00
+Power EA15, Mute E916, Volume_up E41B, Volume_down E51A, Channel_up E619, Channel_down E718, Menu EE11, Source ED12, Up F30C, Down F20D, Left F00F, Right F10E, OK EF10, Exit EC13, 0 FF00, 1 FE01, 2 FD02, 3 FC03, 4 FB04, 5 FA05, 6 F906, 7 F807, 8 F708, 9 F609
+
+TV | Videocon | untried | NEC 1C
+Power 12, Volume_up 1A, Volume_down 1E, Mute 10, Channel_up 1B, Channel_down 1F, Source 14, Menu C, OK 60, Exit 5E, Info 50, Dash A
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
+
+TV | BPL | untried | RC5 18
+Power C, Volume_up 10, Volume_down 11, Mute D, Channel_up 20, Channel_down 21, Source 39, Menu 3B, Info F, Last 22
+0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
+
 BOX | Roku | sticks and boxes | NECext C7EA
 Power E817, Home FC03, Back 9966, Up E619, Down CC33, Left E11E, Right D22D, OK D52A, Rewind CB34, Play_pause B34C, Forward AA55, Menu 9E61, Last 8778, Netflix AD52, Volume_up F00F, Volume_down EF10, Mute DF20
 

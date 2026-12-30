@@ -121,6 +121,12 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
         return copy(residents = all, passages = log, lookedAt = now, begun = start, gaps = silent.filter { now - it.last < KEPT }.takeLast(300)) to events.filter { event -> event.isSeen && all.firstOrNull { it.key == event.key }?.tells != false }
     }
 
+    /** Whether somebody looks right now. Otherwise nobody can say who is there, only who was. */
+    fun isWatched(now: Long): Boolean = lookedAt > 0 && now - lookedAt < FRESH
+
+    /** The latest moment that is known: now, or that of the last look. */
+    fun known(now: Long): Long = if (isWatched(now)) now else minOf(now, lookedAt)
+
     /** Since when anything is known about a device. */
     fun knownSince(one: Resident): Long = maxOf(one.first, begun)
 
@@ -150,10 +156,10 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
     }
 
     /** The times within a span about which nothing is known: before the first look, and while nobody has watched. */
-    fun unknown(key: String, from: Long, until: Long): List<LongRange> {
+    fun unknown(key: String, from: Long, until: Long, now: Long = until): List<LongRange> {
         val one = find(key) ?: return emptyList()
         val start = minOf(knownSince(one), stays(key).lastOrNull()?.from ?: Long.MAX_VALUE)
-        return (listOf(Long.MIN_VALUE..start) + gaps).mapNotNull { gap ->
+        return (listOf(Long.MIN_VALUE..start) + gaps + listOf(known(now)..now).filter { it.first < it.last }).mapNotNull { gap ->
             val begin = maxOf(gap.first, from)
             val end = minOf(gap.last, until)
             if (begin < end) begin..end else null
@@ -197,6 +203,9 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
         const val SHORT = 8_000L
         const val MISSES_INSTANT = 4
         private const val LONG = 60_000L
+
+        /** How old the last look may be to stand for the present. */
+        private const val FRESH = 40_000L
 
         /** Whoever comes back within this time has most likely been asleep. */
         private const val NAP = 180_000L

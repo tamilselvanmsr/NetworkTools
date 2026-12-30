@@ -206,6 +206,35 @@ class ControlCodesTest {
     }
 
     @Test
+    fun `speaks to the boxes of Airtel and Tata Play`() {
+        val library = File("src/main/assets/remotes.dat").inputStream().use(IrLibrary::load)
+        // Recorded from a real remote of Airtel: the digit 4 is 0x26002604. Two bits stand in each pause.
+        val four = library.entries.first { it.brand == "Airtel" }.remote.buttons.first { it.key == Key.D4 }.code
+        fun value(turn: Int) = four.press(turn).times.drop(3).filterIndexed { index, _ -> index % 2 == 0 }.take(16).fold(0L) { sum, pause -> sum * 4 + (pause - 278) / 167 }
+        assertEquals(0x26002604L, value(0))
+        assertEquals("the next press is another one", 0x2600A604L, value(1))
+        assertEquals(four, IrProtocol.recognise(four.press(1).times))
+        assertEquals(36_000, four.carrier)
+        // The power button of Tata Play, as somebody has recorded it.
+        val power = library.entries.first { it.brand == "Tata Play" }.remote.buttons.first { it.key == Key.POWER }.code
+        val recorded = listOf(2663, 888, 444, 444, 444, 444, 444, 888, 444, 888, 888) + List(31) { 444 } + listOf(888, 444, 444, 888, 444, 444, 444)
+        assertTrue(recorded.zip(power.press().times).all { (a, b) -> kotlin.math.abs(a - b) < 10 } && power.press().times.size == recorded.size + 1)
+        // Other programs do not know these schemes, so a file for them holds the light itself.
+        val file = IrFile.write(IrRemote("Airtel", "", GadgetKind.BOX, listOf(IrButton("4", four))))
+        assertTrue(file, "type: raw" in file && "RCMM" !in file)
+        assertTrue(library.others(GadgetKind.TV, "Westinghouse").first().entries.any { it.brand in listOf("Thomson", "Kodak", "Reconnect", "VEON", "Blaupunkt") })
+        assertTrue("every TV gets its turn", library.others(GadgetKind.TV, "Westinghouse").size > 30)
+    }
+
+    @Test
+    fun `goes on with the brands of the same factory and then with all others`() {
+        val library = IrLibrary.parse("=TV|LG|\nPower\tNEC 4 8\n=TV|Kodak|\nPower\tNEC 5 1\n=TV|Westinghouse|\nPower\tNEC 6 1\n=TV|Sony|\nPower\tNEC 6 1\n=BOX|Thomson|\nPower\tNEC 7 1\n")
+        assertEquals(listOf("NEC 6 1"), library.guesses(GadgetKind.TV, "westinghouse").map { it.code.write() })
+        assertEquals("what was tried does not come again", listOf("NEC 5 1", "NEC 4 8"), library.others(GadgetKind.TV, "westinghouse").map { it.code.write() })
+        assertEquals("a brand without codes gets all of them", 1, library.others(GadgetKind.BOX, "Jio").size)
+    }
+
+    @Test
     fun `knows its way around the collection on the web`() {
         val list = """{"tree":[{"path":"README.md"},{"path":"TVs/Samsung/Samsung_BN59-01315.ir","sha":"a1"},{"path":"Fans/Dyson_AM07.ir","sha":"b1"},{"path":"_Converted_/TVs/x.ir"},{"path":"ACs/LG/LG AC & Heat.ir","sha":"c1"}]}"""
         val index = IrOnline.parseIndex(list)
