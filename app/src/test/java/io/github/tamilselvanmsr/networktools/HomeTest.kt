@@ -24,9 +24,13 @@ import io.github.tamilselvanmsr.networktools.core.control.Way
 import io.github.tamilselvanmsr.networktools.core.control.Whereabouts
 import io.github.tamilselvanmsr.networktools.core.control.WishLine
 import io.github.tamilselvanmsr.networktools.core.control.Wish
+import io.github.tamilselvanmsr.networktools.core.lan.DeviceKind
+import io.github.tamilselvanmsr.networktools.core.lan.Passage
 import io.github.tamilselvanmsr.networktools.core.lan.PresenceBook
 import io.github.tamilselvanmsr.networktools.core.lan.Present
 import io.github.tamilselvanmsr.networktools.core.lan.Pulse
+import io.github.tamilselvanmsr.networktools.core.lan.Resident
+import io.github.tamilselvanmsr.networktools.core.lan.Stay
 import io.github.tamilselvanmsr.networktools.core.net.NetBinder
 import io.github.tamilselvanmsr.networktools.core.wifi.HomeMap
 import io.github.tamilselvanmsr.networktools.core.wifi.Reception
@@ -327,7 +331,7 @@ class HomingTest {
 
 /** Who comes and who leaves. */
 class PresenceTest {
-    private val phone = Present("192.168.1.31", "AA:BB:CC:01:02:03", "Phone of Ada", isPhone = true)
+    private val phone = Present("192.168.1.31", "AA:BB:CC:01:02:03", "Phone of Ada", DeviceKind.PHONE)
     private val tv = Present("192.168.1.40", "AA:BB:CC:01:02:04", "TV")
     private var now = 1_000_000_000L
     private var book = PresenceBook().at("home", "Home")
@@ -456,6 +460,61 @@ class PresenceTest {
         assertEquals(listOf(begin..left, back..now), book.spans("AA:BB:CC:01:02:03", begin, now))
         assertEquals(listOf(begin..now), book.spans("AA:BB:CC:01:02:04", begin, now))
         assertEquals(emptyList<LongRange>(), book.spans("nobody", begin, now))
+    }
+
+    @Test
+    fun `each stay tells when it began and how long it was`() {
+        val key = "AA:BB:CC:01:02:03"
+        look(phone, tv)
+        val begin = now
+        repeat(6) { look(phone, tv, after = 10) }
+        val left = now
+        // Gone for an hour.
+        repeat(6) { look(tv, after = 10) }
+        look(phone, tv, after = 10)
+        val back = now
+        look(phone, tv, after = 10)
+        val (current, before) = book.stays(key)
+        assertEquals(Stay(back, null), current)
+        assertEquals("it was there when the first look came, so nobody knows since when", Stay(begin, left, isSure = false), before)
+        assertEquals(10 * MINUTE, current.length(now))
+        assertEquals(60 * MINUTE, before.length(now))
+        assertEquals("how long it was away, and how long it was here before that", listOf(back - left, null), book.passages.filter { it.key == key }.map(book::lasted))
+        assertEquals("nothing is known from before", listOf(begin - 5 * MINUTE..begin), book.unknown(key, begin - 5 * MINUTE, now))
+        assertEquals(listOf(Stay(begin, null, isSure = false)), book.stays("AA:BB:CC:01:02:04"))
+    }
+
+    @Test
+    fun `a short break does not end a stay and does not fill the history`() {
+        val key = "AA:BB:CC:01:02:03"
+        fun event(minute: Long, isHere: Boolean) = Passage(key, "Phone", minute * MINUTE, isHere)
+        val log = listOf(event(0, true), event(60, false), event(62, true), event(100, false), event(103, true), event(200, false), event(300, true))
+        val book = PresenceBook("home", "Home", listOf(Resident(key, "192.168.1.31", "Phone", since = 300 * MINUTE)), log.reversed(), 310 * MINUTE)
+        assertEquals(listOf(Stay(300 * MINUTE, null), Stay(0, 200 * MINUTE, breaks = 2)), book.stays(key))
+        assertEquals(listOf(300L, 200L, 0L), book.history().map { it.time / MINUTE })
+        assertEquals("the list says the same as the page of the device", listOf(100L, 200L, null), book.history().map { book.lasted(it)?.div(MINUTE) })
+    }
+
+    @Test
+    fun `the days add up`() {
+        val zone = ZoneId.of("Europe/Berlin")
+        val key = "AA:BB:CC:01:02:03"
+        fun at(day: Int, hour: Int) = ZonedDateTime.of(2025, 1, day, hour, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val log = listOf(Passage(key, "Phone", at(13, 20), true), Passage(key, "Phone", at(14, 8), false), Passage(key, "Phone", at(14, 18), true))
+        val book = PresenceBook("home", "Home", listOf(Resident(key, "192.168.1.31", "Phone", since = at(14, 18))), log.reversed(), at(15, 9), at(13, 12))
+        assertEquals(listOf(9L, 14L, 4L), book.days(key, at(15, 9), zone, 3).map { it.second / (60 * MINUTE) })
+        assertEquals("2025-01-15", "${book.days(key, at(15, 9), zone, 3).first().first}")
+    }
+
+    @Test
+    fun `times without a watch are known as such`() {
+        look(phone)
+        val last = now
+        look(phone, after = 600)
+        assertEquals(listOf(last..now), book.unknown("AA:BB:CC:01:02:03", last - MINUTE + MINUTE, now))
+        assertEquals(DeviceKind.PHONE, book.residents.first().kind)
+        look(phone.copy(kind = DeviceKind.TV))
+        assertFalse("it has turned out to be a TV", book.residents.first().isPerson)
     }
 
     @Test

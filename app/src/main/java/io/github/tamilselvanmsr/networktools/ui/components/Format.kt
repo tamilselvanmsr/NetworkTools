@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import io.github.tamilselvanmsr.networktools.platform.Transfer
 import java.text.DateFormat
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
@@ -77,6 +78,42 @@ fun dateTime(time: Long): String = DateFormat.getDateTimeInstance(DateFormat.MED
 
 /** The time for something from today, and the date for anything earlier. For places where both do not fit. */
 fun shortly(time: Long): String = if (DateUtils.isToday(time)) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time)) else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(time))
+
+/** The time of day as this phone writes it everywhere else: "7:54 am" or "07:54". */
+fun timeOfDay(time: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time))
+
+/** "Today", "Yesterday", or "Mon, 29 Dec". */
+fun dayName(day: LocalDate, today: LocalDate = LocalDate.now()): String = when (day) {
+    today -> "Today"
+    today.minusDays(1) -> "Yesterday"
+    else -> dayFormat.format(day)
+}
+
+private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
+
+/** The time for something from today, and the day in front of it for anything earlier. */
+fun timeAndDay(time: Long): String = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().let { day -> if (day == LocalDate.now()) timeOfDay(time) else "${dayName(day)}, ${timeOfDay(time)}" }
+
+/** The same within a sentence: "at 7:54 am", "yesterday at 7:54 am", "on Mon, 29 Dec at 7:54 am". */
+fun atTime(time: Long): String {
+    val day = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
+    return when (day) {
+        LocalDate.now() -> ""
+        LocalDate.now().minusDays(1) -> "yesterday "
+        else -> "on ${dayName(day)} "
+    } + "at ${timeOfDay(time)}"
+}
+
+/** A length of time for people, who do not count the seconds: "6 min", "1 h 58 min", "2 days 4 h". */
+fun howLong(millis: Long): String {
+    val minutes = millis / 60_000
+    return when {
+        minutes < 1 -> "less than a minute"
+        minutes < 60 -> "$minutes min"
+        minutes < 48 * 60 -> "${minutes / 60} h" + if (minutes % 60 > 0) " ${minutes % 60} min" else ""
+        else -> "${minutes / 1440} days" + if (minutes / 60 % 24 > 0) " ${minutes / 60 % 24} h" else ""
+    }.unbroken()
+}
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss")
 private val exactClockFormat = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
