@@ -19,7 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUTPUT = os.path.join(HERE, "..", "app", "src", "main", "assets", "remotes.dat")
 FIRST_FREE_COMMIT = "2319685"
-ADDRESS = re.compile(r"^(NEC|NECext|NEC42|NEC42ext|Samsung32|Pioneer|RCA|JVC|Kaseikyo|RC5|RC5X|RC6|SIRC|SIRC15|SIRC20) ([0-9A-Fa-f]+)$")
+ADDRESS = re.compile(r"^(NEC|NECext|NEC42|NEC42ext|Samsung32|Pioneer|RCA|JVC|Kaseikyo|RC5|RC5X|RC6|SIRC|SIRC15|SIRC20|RC6-6-20|RCMM32) ([0-9A-Fa-f]+)$")
 PROTOCOLS = {"NEC", "NECext", "NEC42", "NEC42ext", "Samsung32", "Pioneer", "RCA", "JVC", "Kaseikyo", "RC5", "RC5X", "RC6", "SIRC", "SIRC15", "SIRC20"}
 KINDS = {
     "ACs": "AIR", "Air_Purifiers": "CLIMATE", "Audio_and_Video_Receivers": "SPEAKER", "Blu-Ray": "PLAYER", "CD_Players": "PLAYER", "Cameras": "CAMERA", "CCTV": "CAMERA", "DVB-T": "BOX", "DVD_Players": "PLAYER",

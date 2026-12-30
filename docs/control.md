@@ -34,11 +34,14 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
 | | *Lights and plugs:* WiZ, Philips Hue, Yeelight, LIFX, Kasa, Tapo, Govee, Nanoleaf, Elgato, Shelly, Tasmota, WLED, Magic Home | Hue and Nanoleaf: press the button on the device. Tapo: the login of its app |
 | | *Speakers and receivers:* Google Cast, Sonos and other UPnP players, Denon, Marantz, Yamaha, Onkyo, Pioneer, Bose SoundTouch | Nothing |
 | **Bluetooth** | LED strips and bulbs (Lotus Lantern, Triones, LEDnetWF, Govee, iLink, SP110E, Playbulb and more), SwitchBot | Nothing, not even pairing |
-| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 212 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
+| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 223 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
 | **Phone as keyboard** | Anything that takes a Bluetooth keyboard: TVs, consoles, computers. With a touchpad | Pair once |
 
 - **Infrared remotes** finds the right codes: choose the device and its brand, and the app sends one power code after the other
-  until you say that it reacted. It needs a phone with an infrared lamp, or a Broadlink hub.
+  until you say that it reacted. After the codes of your brand it goes on with those of the brands from the same factory, and then with all
+  others, since small brands often share a remote. It needs a phone with an infrared lamp, or a Broadlink hub.
+- **Boxes in India:** Airtel Digital TV, Tata Play and d2h come with the app. Nobody has published codes for Jio, Dish TV, Sun Direct and the Airtel
+  Xstream box. Boxes with Android TV need no infrared: the app controls them over the Wi-Fi.
 - **Get the collection** there fetches a public collection of about 2,000 more remotes once (13 MB) and keeps it on the phone, with
   all codes, so that it works without the internet. People keep adding to it: **Check for new remotes** compares your copy
   with the web and fetches only what is new or changed.
@@ -72,7 +75,8 @@ The code only appears on the TV after you touch **Connect and pair** on its page
 Samsung, LG and Sony, the bridge of Philips Hue, and Tapo. Everything else, Google Cast included, connects as soon as you open its page.
 
 - **Speak** passes what you say into the phone on to the TV's assistant. That takes about a second to open and to silence the film. The phone
-  vibrates and shows *Speak now* when it is ready. It ends by itself about two seconds after your last word, or when the TV has heard enough.
+  vibrates and shows *Speak now* when it is ready. It ends by itself about two seconds after your last word, or when the TV has heard enough. Then the microphone
+  is off, and the TV looks for the answer.
 - **Apps:** Google has broken the common way to open an app by its name. The app therefore uses the link that each app has of its own, looks on the TV
   whether the right one has come up, and tries the next way if not. What has worked is used first the next time.
 - **Apps that the TV does not have:** some TVs hang up when nobody there knows a link. The app then connects again by itself and never sends that link

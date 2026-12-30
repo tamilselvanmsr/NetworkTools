@@ -233,7 +233,7 @@ object IrFile {
         append("Filetype: IR signals file\nVersion: 1\n# ${remote.title}\n")
         for (button in remote.buttons) {
             append("#\nname: ${button.name}\n")
-            when (val code = button.code) {
+            when (val code = button.code.let { if (it is KnownIr && !it.protocol.isCommon) it.press().let { signal -> RawIr(signal.carrier, signal.times) } else it }) {
                 is KnownIr -> append("type: parsed\nprotocol: ${code.protocol.label}\naddress: ${bytes(code.address)}\ncommand: ${bytes(code.command)}\n")
                 is RawIr -> append("type: raw\nfrequency: ${code.carrier}\nduty_cycle: 0.330000\ndata: ${code.times.joinToString(" ")}\n")
                 is RadioCode -> append("type: radio\nfrequency: ${code.carrier}\ndata: ${code.data}\n")

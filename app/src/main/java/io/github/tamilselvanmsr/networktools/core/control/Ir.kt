@@ -96,10 +96,19 @@ enum class IrProtocol(val label: String, val carrier: Int, internal val least: I
     RC5("RC5", 36_000, 1, 5, 6),
     RC5X("RC5X", 36_000, 1, 5, 6),
     RC6("RC6", 36_000, 1, 8, 8),
+
+    /** Philips' longer form, which the boxes of Sky and Tata Play use. */
+    RC6_20("RC6-6-20", 36_000, 1, 12, 8),
+
+    /** Nokia's, in the boxes of Airtel and Canal. Each pause stands for two bits at once. */
+    RCMM("RCMM32", 36_000, 1, 24, 8),
     SIRC("SIRC", 40_000, 3, 5, 7),
     SIRC15("SIRC15", 40_000, 3, 8, 7),
     SIRC20("SIRC20", 40_000, 3, 13, 7),
     ;
+
+    /** Whether other programs know it by its name. Files for them have to hold the signal itself otherwise. */
+    val isCommon: Boolean get() = this != RC6_20 && this != RCMM
 
     /** One whole message, with the pause after it. */
     internal fun frame(address: Long, command: Long, turn: Int): List<Int> {
@@ -117,7 +126,10 @@ enum class IrProtocol(val label: String, val carrier: Int, internal val least: I
             KASEIKYO -> spaced(3456 to 1728, kaseikyo(a, c), 432, 432, 1296, 130_000)
             RC5 -> halves(listOf(true, true, turn % 2 == 1) + high(a, 5) + high(c, 6), 889, 114_000)
             RC5X -> halves(listOf(true, false, turn % 2 == 1) + high(a, 5) + high(c, 6), 889, 114_000)
-            RC6 -> rc6(a, c, turn)
+            RC6 -> rc6(listOf(true, false, false, false), turn % 2 == 1, high(a, 8) + high(c, 8))
+            // These boxes tell two presses apart by the pause alone.
+            RC6_20 -> rc6(listOf(true, true, true, false), false, high(a, 12) + high(c, 8))
+            RCMM -> rcmm((a and 0x80L.inv()) or (if (turn % 2 == 1) 0x80 else 0), c)
             SIRC, SIRC15, SIRC20 -> widths(low(c, 7) + low(a, addressBits))
         }
     }
@@ -163,7 +175,9 @@ enum class IrProtocol(val label: String, val carrier: Int, internal val least: I
         RC5, RC5X -> halfBits(times, 889)?.let { bits ->
             if (bits.size != 14 || !bits[0]) null else KnownIr(if (bits[1]) RC5 else RC5X, number(bits.subList(3, 8).reversed()), number(bits.subList(8, 14).reversed()))
         }
-        RC6 -> readRc6(times)
+        RC6 -> readRc6(times, listOf(true, false, false, false), 16)?.let { KnownIr(RC6, number(it.subList(0, 8).reversed()), number(it.subList(8, 16).reversed())) }
+        RC6_20 -> readRc6(times, listOf(true, true, true, false), 20)?.let { KnownIr(RC6_20, number(it.subList(0, 12).reversed()), number(it.subList(12, 20).reversed())) }
+        RCMM -> readRcmm(times)
         SIRC, SIRC15, SIRC20 -> readWidths(times)
     }
 
@@ -178,30 +192,43 @@ enum class IrProtocol(val label: String, val carrier: Int, internal val least: I
     }
 
     /** Its first bits are ordinary ones. The one that flips with each press takes twice as long. */
-    private fun rc6(address: Long, command: Long, turn: Int): List<Int> {
+    private fun rc6(mode: List<Boolean>, isFlipped: Boolean, data: List<Boolean>): List<Int> {
         val levels = mutableListOf<Pair<Boolean, Int>>()
         fun add(bit: Boolean, unit: Int) {
             levels += bit to unit
             levels += !bit to unit
         }
-        for (bit in listOf(true, false, false, false)) add(bit, 444)
-        add(turn % 2 == 1, 888)
-        for (bit in high(address, 8) + high(command, 8)) add(bit, 444)
+        for (bit in mode) add(bit, 444)
+        add(isFlipped, 888)
+        for (bit in data) add(bit, 444)
         return finished(listOf(2666, 889) + merged(levels), 107_000)
     }
 
-    private fun readRc6(times: List<Int>): KnownIr? {
+    private fun readRc6(times: List<Int>, mode: List<Boolean>, count: Int): List<Boolean>? {
         if (times.size < 10 || !near(times[0], 2666) || !near(times[1], 889)) return null
         // In half bits: true for each one that is lit.
         val units = mutableListOf<Boolean>()
         for ((index, time) in times.drop(2).withIndex()) repeat((time / 444.0).roundToInt().also { if (it !in 1..4) return null }) { units += index % 2 == 0 }
-        // Four bits, the long one, and sixteen more.
-        while (units.size < 44) units += false
-        if (units.size > 44 || !units[0] || units[1]) return null
+        // Four bits, the long one, and the data.
+        val size = 12 + 2 * count
+        while (units.size < size) units += false
+        if (units.size > size) return null
         fun bit(at: Int): Boolean? = if (units[at] != units[at + 1]) units[at] else null
-        if ((1..3).any { bit(it * 2) != false } || units[8] != units[9] || units[10] != units[11] || units[8] == units[10]) return null
-        val bits = (12..42 step 2).map { bit(it) ?: return null }
-        return KnownIr(RC6, number(bits.subList(0, 8).reversed()), number(bits.subList(8, 16).reversed()))
+        if (mode.indices.any { bit(it * 2) != mode[it] } || units[8] != units[9] || units[10] != units[11] || units[8] == units[10]) return null
+        return (12..<size step 2).map { bit(it) ?: return null }
+    }
+
+    private fun rcmm(address: Long, command: Long): List<Int> {
+        val pairs = high((address shl 8) or command, 32).chunked(2).map { (first, second) -> (if (first) 2 else 0) + (if (second) 1 else 0) }
+        return finished(listOf(417, 278) + pairs.flatMap { listOf(167, 278 + 167 * it) } + 167, 100_000)
+    }
+
+    private fun readRcmm(times: List<Int>): KnownIr? {
+        if (times.size != 35 || times[0] !in 320..520 || times[1] !in 190..370) return null
+        if (times.drop(2).filterIndexed { index, _ -> index % 2 == 0 }.any { it !in 80..270 }) return null
+        val value = times.drop(3).filterIndexed { index, _ -> index % 2 == 0 }.fold(0L) { sum, pause -> (sum shl 2) or ((pause - 278) / 167.0).roundToInt().also { if (it !in 0..3) return null }.toLong() }
+        // The bit that flips with each press is no part of the address.
+        return KnownIr(RCMM, (value shr 8) and 0x80L.inv(), value and 0xFF)
     }
 
     /** Sony's: here the light itself is short or long. */
