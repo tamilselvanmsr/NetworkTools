@@ -83,6 +83,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.Toggle
 import io.github.tamilselvanmsr.networktools.ui.components.Tone
 import io.github.tamilselvanmsr.networktools.ui.components.ToolScreen
 import io.github.tamilselvanmsr.networktools.ui.components.ago
+import io.github.tamilselvanmsr.networktools.ui.components.atTime
 import io.github.tamilselvanmsr.networktools.ui.components.count
 import io.github.tamilselvanmsr.networktools.ui.components.dayName
 import io.github.tamilselvanmsr.networktools.ui.components.fact
@@ -267,8 +268,8 @@ fun beginning(one: Resident, stays: List<Stay>): String {
     val last = stays.firstOrNull()
     val left = last?.until ?: one.since.takeIf { it > 0 }
     return when {
-        one.isHere && last != null -> if (last.isSure) "Since ${timeAndDay(last.from)}" else "Already here at ${timeAndDay(last.from)}"
-        !one.isHere && left != null -> "Left at ${timeAndDay(left)}"
+        one.isHere && last != null -> if (last.isSure) "Connected ${atTime(last.from)}" else "First seen ${atTime(last.from)}"
+        !one.isHere && left != null -> "Left ${atTime(left)}"
         else -> ""
     }
 }

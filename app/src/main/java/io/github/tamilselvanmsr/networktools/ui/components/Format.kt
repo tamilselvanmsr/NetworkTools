@@ -94,6 +94,16 @@ private val dayFormat = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH
 /** The time for something from today, and the day in front of it for anything earlier. */
 fun timeAndDay(time: Long): String = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().let { day -> if (day == LocalDate.now()) timeOfDay(time) else "${dayName(day)}, ${timeOfDay(time)}" }
 
+/** The same within a sentence: "at 7:54 am", "yesterday at 7:54 am", "on Mon, 29 Dec at 7:54 am". */
+fun atTime(time: Long): String {
+    val day = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate()
+    return when (day) {
+        LocalDate.now() -> ""
+        LocalDate.now().minusDays(1) -> "yesterday "
+        else -> "on ${dayName(day)} "
+    } + "at ${timeOfDay(time)}"
+}
+
 /** A length of time for people, who do not count the seconds: "6 min", "1 h 58 min", "2 days 4 h". */
 fun howLong(millis: Long): String {
     val minutes = millis / 60_000
@@ -102,7 +112,7 @@ fun howLong(millis: Long): String {
         minutes < 60 -> "$minutes min"
         minutes < 48 * 60 -> "${minutes / 60} h" + if (minutes % 60 > 0) " ${minutes % 60} min" else ""
         else -> "${minutes / 1440} days" + if (minutes / 60 % 24 > 0) " ${minutes / 60 % 24} h" else ""
-    }
+    }.unbroken()
 }
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm:ss")

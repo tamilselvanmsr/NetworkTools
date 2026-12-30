@@ -492,6 +492,7 @@ class PresenceTest {
         val book = PresenceBook("home", "Home", listOf(Resident(key, "192.168.1.31", "Phone", since = 300 * MINUTE)), log.reversed(), 310 * MINUTE)
         assertEquals(listOf(Stay(300 * MINUTE, null), Stay(0, 200 * MINUTE, breaks = 2)), book.stays(key))
         assertEquals(listOf(300L, 200L, 0L), book.history().map { it.time / MINUTE })
+        assertEquals("the list says the same as the page of the device", listOf(100L, 200L, null), book.history().map { book.lasted(it)?.div(MINUTE) })
     }
 
     @Test

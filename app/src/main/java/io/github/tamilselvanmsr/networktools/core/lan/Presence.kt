@@ -169,8 +169,8 @@ data class PresenceBook(val home: String = "", val homeName: String = "", val re
         }
     }
 
-    /** How long a device had been away before it came, or at home before it left. Null when nobody has seen the beginning. */
-    fun lasted(passage: Passage): Long? = passages.filter { it.key == passage.key && it.time < passage.time }.maxByOrNull { it.time }?.takeIf { it.isHere != passage.isHere }?.let { passage.time - it.time }
+    /** How long a device had been away before it came, or at home before it left, short breaks included. Null when nobody has seen the beginning. */
+    fun lasted(passage: Passage): Long? = history().let { log -> if (passage in log) log else passages }.filter { it.key == passage.key && it.time < passage.time }.maxByOrNull { it.time }?.takeIf { it.isHere != passage.isHere }?.let { passage.time - it.time }
 
     /** Who came and left, the latest first, without those who were back a moment later. */
     fun history(): List<Passage> {
