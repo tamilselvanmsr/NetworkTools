@@ -85,7 +85,7 @@ Power 12, Volume_up 1A, Volume_down 1E, Mute 10, Channel_up 1B, Channel_down 1F,
 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
 
 TV | Westinghouse | India | NEC 2
-Power 5, Volume_up 17, Volume_down 57, Mute 46, Source 1F, Menu 5F, Down 40, Left F, Right 4, Exit 7, Info 48, Play 44, Pause 81, Previous 4B, Equalizer 50, Picture 55, Sleep 52, Freeze 56, Audio 12, Aspect 11
+Power 5, Volume_up 17, Volume_down 57, Mute 46, Source 1F, Menu 5F, Up 48, Down 40, Left 47, Right 4, OK 44, Back 5B, Exit 7, Info 1B, Play_pause B, Pause 81, Next 3, Rewind 4B, Forward 8, Equalizer 50, Picture 14, Sleep 52, Freeze 56, Audio 12, Aspect 11
 
 TV | Westinghouse | | NECext 7D02
 Power B946, Volume_up F30C, Volume_down E619, Mute B34C, Channel_up F00F, Channel_down A55A, Source B44B, Menu BA45, Up B748, Down B24D, Left B14E, Right B649, OK B54A, Exit F20D, Back E916

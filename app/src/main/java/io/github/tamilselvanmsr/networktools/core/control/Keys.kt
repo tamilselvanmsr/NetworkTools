@@ -88,7 +88,7 @@ enum class Key(val label: String) {
             put(HOME, "smarthub", "homemenu", "smart", "hub")
             put(MENU, "mainmenu", "topmenu", "popupmenu", "discmenu")
             put(EXIT, "close", "clear", "cancel")
-            put(INFO, "display", "information", "osd", "status", "i")
+            put(INFO, "sourceinfo", "display", "information", "osd", "status", "i")
             put(GUIDE, "epg", "tvguide", "programguide")
             put(SOURCE, "input", "inputs", "tvinput", "inputselect", "tv/av", "tvav", "av", "inputsource", "sourceselect", "function")
             put(SETTINGS, "setup", "tools", "options", "option", "setting", "config", "quickmenu")

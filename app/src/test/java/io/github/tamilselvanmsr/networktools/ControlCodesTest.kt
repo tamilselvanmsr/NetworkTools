@@ -208,6 +208,14 @@ class ControlCodesTest {
     }
 
     @Test
+    fun `has the buttons that somebody has found for a Westinghouse TV`() {
+        val library = File("src/main/assets/remotes.dat").inputStream().use(IrLibrary::load)
+        val remote = library.entries.first { it.brand == "Westinghouse" && it.remote[Key.POWER] == IrCode.parse("NEC 2 5") }.remote
+        for ((key, command) in listOf(Key.UP to "48", Key.DOWN to "40", Key.LEFT to "47", Key.RIGHT to "4", Key.OK to "44", Key.BACK to "5b", Key.PLAY_PAUSE to "b", Key.INFO to "1b", Key.PICTURE to "14")) assertEquals("$key", IrCode.parse("NEC 2 $command"), remote[key])
+        assertEquals("no two buttons send the same", remote.buttons.size, remote.buttons.map { it.code }.toSet().size)
+    }
+
+    @Test
     fun `buttons change their meaning without losing a code`() {
         val remote = IrRemote("", "My TV", GadgetKind.TV, listOf(IrButton("Left", IrCode.parse("NEC 2 4")!!), IrButton("Right", IrCode.parse("NEC 2 f")!!), IrButton("Button 3", IrCode.parse("NEC 2 40")!!)))
         val swapped = remote.renamed(0, "Right")
@@ -228,6 +236,7 @@ class ControlCodesTest {
     fun `names with pictures and words of their own find their icon`() {
         assertEquals(Key.SLEEP, Key.named("Sleep \uD83D\uDCA4"))
         assertEquals(Key.FREEZE, Key.named("Freeze"))
+        assertEquals(Key.INFO, Key.named("Source Info"))
         assertNull(Key.named("\uD83D\uDCA4"))
         assertNull(Key.named("Picture Mode D"))
         assertEquals(Key.PICTURE, Key.like("Picture Mode D"))
