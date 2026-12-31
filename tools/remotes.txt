@@ -84,6 +84,9 @@ BOX | d2h | Videocon, untried | NEC 60
 Power 12, Volume_up 1A, Volume_down 1E, Mute 10, Channel_up 1B, Channel_down 1F, Up 5F, Down 54, Left 59, Right 58, OK 60, Menu 47, Exit 5B, Back E, Info 52, Audio 43, Red 13, Green 15, Yellow 63, Blue 17
 0 0, 1 1, 2 2, 3 3, 4 4, 5 5, 6 6, 7 7, 8 8, 9 9
 
+TV | Westinghouse | India | NEC 2
+Power 5, Volume_up 17, Volume_down 57, Mute 46, Source 1F, Menu 5F, Down 40, Left F, Right 4, Exit 7, Info 48, Play 44, Pause 81, Previous 4B, Equalizer 50, Picture 55, Sleep 52, Freeze 56, Audio 12, Aspect 11
+
 TV | Westinghouse | | NECext 7D02
 Power B946, Volume_up F30C, Volume_down E619, Mute B34C, Channel_up F00F, Channel_down A55A, Source B44B, Menu BA45, Up B748, Down B24D, Left B14E, Right B649, OK B54A, Exit F20D, Back E916
 

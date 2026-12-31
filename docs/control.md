@@ -34,7 +34,7 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
 | | *Lights and plugs:* WiZ, Philips Hue, Yeelight, LIFX, Kasa, Tapo, Govee, Nanoleaf, Elgato, Shelly, Tasmota, WLED, Magic Home | Hue and Nanoleaf: press the button on the device. Tapo: the login of its app |
 | | *Speakers and receivers:* Google Cast, Sonos and other UPnP players, Denon, Marantz, Yamaha, Onkyo, Pioneer, Bose SoundTouch | Nothing |
 | **Bluetooth** | LED strips and bulbs (Lotus Lantern, Triones, LEDnetWF, Govee, iLink, SP110E, Playbulb and more), SwitchBot | Nothing, not even pairing |
-| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 265 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
+| **Infrared** | TVs, boxes, fans, speakers, projectors, lights: 266 remotes come with the app, and about 2,000 more can be saved for offline use. Air conditioners by their makers' 17 schemes | Point and try until the device reacts |
 | **Phone as keyboard** | Anything that takes a Bluetooth keyboard: TVs, consoles, computers. With a touchpad | Pair once |
 
 - **Infrared remotes** finds the right codes: choose the device and its brand, and the app sends one power code after the other
@@ -42,6 +42,8 @@ as three quick ones. *Turn vibration off* is in the menu of every device's page.
   others, since small brands often share a remote. It needs a phone with an infrared lamp, or a Broadlink hub.
 - **Speech, apps and writing on an infrared remote:** infrared only carries buttons. If the box is on the Wi-Fi as well, touch *It is …* below the
   infrared remote to join the two. From then on the remote sends its buttons by infrared, and the rest over the Wi-Fi.
+- **Change the buttons** of an infrared remote with the pen at the top: touch one to try it, copy its code, give it another meaning or another code, or delete it. Where a
+  meaning is taken, the two buttons change places. Faint buttons have no code yet; touch one to paste a code or to search for it.
 - **Find missing buttons** below an infrared remote sends the codes that are still free, one by one, and you say when something happens. That way you find
   buttons whose codes nobody has published. A code may also open a menu or change a setting, so stop when that is not what you want.
 - **Deep search** is for a TV or box that no list knows, such as many small brands. The app makes up power codes from the addresses and commands that real

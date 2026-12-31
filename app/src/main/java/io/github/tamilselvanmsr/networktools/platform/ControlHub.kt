@@ -419,7 +419,8 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
         }
         line = fresh
         val watching = scope.launch {
-            launch { fresh.skills.collect { skills.value = it } }
+            // The buttons stay where they are until it is known which ones there are now.
+            launch { fresh.skills.collect { if (it != Skills() || state.value == ControlState.Ready) skills.value = it } }
             launch {
                 fresh.state.collect {
                     doing.value = it
@@ -433,6 +434,7 @@ class Control(val gadget: Gadget, private val book: ControlBook, private val sco
             fresh.open(host)
             // Tells the list of devices that it can be used without anybody's help from now on.
             if (!isDraft && !book.isSettled(gadget)) book.settle(gadget)
+            skills.value = fresh.skills.value
             state.value = ControlState.Ready
             Journal.step(gadget.place, gadget.way.label, "Ready") { fresh.skills.value.describe() }
             return true

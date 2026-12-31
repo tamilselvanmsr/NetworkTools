@@ -62,6 +62,9 @@ data class RawIr(override val carrier: Int, val times: List<Int>) : IrCode {
     override val summary: String get() = "Recorded, ${times.size} changes"
     override fun write(): String = "raw $carrier ${times.joinToString(" ")}"
 
+    /** The two numbers behind the recording, or null where it follows no usual scheme, or holds more than one command. */
+    fun known(): KnownIr? = IrProtocol.split(times).map { IrProtocol.recognise(it) ?: return null }.distinct().singleOrNull()?.takeIf { kotlin.math.abs(it.carrier - carrier) < 5_000 }
+
     private companion object {
         const val PAUSE = 40_000
         const val MOST = 2048

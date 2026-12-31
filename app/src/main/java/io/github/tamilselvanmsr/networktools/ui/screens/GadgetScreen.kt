@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +28,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
@@ -52,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -93,6 +97,7 @@ import io.github.tamilselvanmsr.networktools.core.control.GadgetKind
 import io.github.tamilselvanmsr.networktools.core.control.Gatt
 import io.github.tamilselvanmsr.networktools.core.control.GattValue
 import io.github.tamilselvanmsr.networktools.core.control.IrFile
+import io.github.tamilselvanmsr.networktools.core.control.IrLine
 import io.github.tamilselvanmsr.networktools.core.control.IrRemote
 import io.github.tamilselvanmsr.networktools.core.control.Key
 import io.github.tamilselvanmsr.networktools.core.control.Names
@@ -213,7 +218,11 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         }
         onDispose { HardKeys.onVolume = null }
     }
-    val remote by produceState<SavedRemote?>(null, gadget) { value = if (gadget.way == Way.INFRARED) withContext(Dispatchers.IO) { model.hub.book.remote(gadget.key.removePrefix("ir:")) } else null }
+    // Goes up whenever a button has changed.
+    var edition by remember { mutableIntStateOf(0) }
+    var isEditing by rememberSaveable { mutableStateOf(false) }
+    var touched by remember { mutableStateOf<Touched?>(null) }
+    val remote by produceState<SavedRemote?>(null, gadget, edition) { value = if (gadget.way == Way.INFRARED) withContext(Dispatchers.IO) { model.hub.book.remote(gadget.key.removePrefix("ir:")) } else null }
     // The hub that sends for it. Null for the phone itself.
     val sender = gadget.details["hub"]?.takeIf { it.isNotEmpty() }?.let { key -> saved.orEmpty().firstOrNull { appliance -> appliance.ways.any { it.key == key } }?.title ?: "A hub that is not here any more" }
     var isRenaming by remember { mutableStateOf(false) }
@@ -223,7 +232,10 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         model.hub.letGo(id)
         onBack()
     }
+    val own = remote?.takeIf { it.scheme == null && gadget.way == Way.INFRARED }
+    val edit = own?.let { PadEdit(isEditing, { key -> touched = Touched(own.remote.find(key.plain), key.plain) }) { index -> touched = Touched(index, own.remote.buttons.getOrNull(index)?.name.orEmpty()) } }
     ToolScreen(appliance.title, onBack, actions = {
+        if (own != null) IconButton(onClick = { isEditing = !isEditing }) { Icon(if (isEditing) Icons.Rounded.Check else Icons.Rounded.Edit, contentDescription = if (isEditing) "Done" else "Change the buttons") }
         var isOpen by remember { mutableStateOf(false) }
         Box {
             IconButton(onClick = { isOpen = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More") }
@@ -235,8 +247,8 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 })
                 Entry("Name") { isRenaming = true }
                 if (appliance.ways.none { it.way == Way.INFRARED }) Entry("Add its infrared remote") { open(Tool.INFRARED, "for $id") }
-                remote?.takeIf { it.scheme == null }?.let { own ->
-                    Entry("Add or change buttons") { open(Tool.LEARN, "edit $id ${own.id}") }
+                if (own != null) {
+                    Entry("All buttons on one list") { open(Tool.LEARN, "edit $id ${own.id}") }
                     Entry("Share as a file") { context.shareRemote(own.remote) }
                 }
                 if (model.hub.haptics.isThere) Entry(if (vibrates) "Turn vibration off" else "Turn vibration on") { model.hub.haptics.turn(!vibrates) }
@@ -245,7 +257,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
             }
         }
     }) {
-        val pad = Pad(control, appliance.kind, skills, doing, state == ControlState.Ready, net)
+        val pad = Pad(control, appliance.kind, skills, doing, state == ControlState.Ready, net, edit)
         // A remote control gets the whole window, so what there is to say goes into one line above it.
         val isRemote = pad.hasScreen && ask == null && state != ControlState.Unpaired
         if (isRemote) {
@@ -253,6 +265,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 // The keyboard takes half of the window, and small windows have no room for everything.
                 val isTall = LocalConfiguration.current.screenHeightDp >= 620 && !typing.isOn && !doing.wantsText
                 TvPad(pad, if (isTall) Modifier.fillParentMaxHeight() else Modifier, typing) {
+                    if (isEditing) return@TvPad EditLine { isEditing = false }
                     val failed = state as? ControlState.Failed
                     val canWake = "mac" in gadget.details && !gadget.way.isNear
                     StatusLine(gadget, appliance.ways, state, net?.doing ?: doing, hint, problem ?: failed?.message ?: OFFLINE.takeIf { state == ControlState.Offline } ?: netProblem, if (failed == null) "" else if (canWake) "Wake up" else "Try again", { if (canWake) control.press(Key.POWER) else control.retry() }) { way = it.key }
@@ -260,6 +273,7 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
             }
             item(key = "extras") { TvExtras(pad) }
         }
+        if (!isRemote && isEditing && own != null) item(key = "editing") { EditLine { isEditing = false } }
         if (!isRemote) item(key = "head") { Head(appliance, gadget, state, remote, isAway = gadget.way == Way.SOUND && doing.on == false) }
         if (!isRemote && appliance.ways.size > 1) item(key = "ways") { WayPanel(appliance.ways, gadget, { it.way.asks && !model.hub.book.isSettled(it) }) { way = it.key } }
         if (state == ControlState.Unpaired) item(key = "pair") { PairPanel(gadget, control::pair) }
@@ -287,13 +301,14 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
                 }
             }
         }
-        if (gadget.way == Way.INFRARED) remote?.takeIf { it.scheme == null }?.let { own ->
-            item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", "Tries the codes that are still free, one by one, such as those for apps", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
+        if (own != null && own.remote.buttons.any { it.code !is RadioCode }) {
+            val missing = usual(own.remote.kind).filter { it !in own.remote.keys && it.digit == null }.map { it.label }.take(4)
+            item(key = "missing") { ActionCard(Icons.Rounded.Search, "Find missing buttons", if (missing.isEmpty()) "Tries the codes that are still free, one by one" else "No code yet for ${missing.joinToString(", ")}. The app can try those that are left, one by one", Modifier.fillMaxWidth()) { open(Tool.LEARN, "edit $id ${own.id}") } }
         }
         if (gadget.way == Way.SOUND) item(key = "sound") { SoundPanel(gadget.address, model, open) }
         if (isHub) item(key = "hub") { HubPanel(gadget, saved.orEmpty(), state == ControlState.Ready || mine != null, open) }
         ((if (state == ControlState.Ready) control.line else null) as? BluetoothLine)?.gatt?.let { gatt -> item(key = "gatt") { GattPanel(gatt, control, isLight = skills != Skills()) } }
-        remote?.takeIf { it.scheme == null }?.let { own -> item(key = "codes") { CodePanel(own.remote) } }
+        if (own != null) item(key = "codes") { CodePanel(own.remote) { touched = Touched(it, own.remote.buttons[it].name) } }
         if (isHeld) item(key = "leave") { OutlinedButton(onClick = ::leave, Modifier.fillMaxWidth().height(48.dp), shape = MaterialTheme.shapes.medium) { Text("Disconnect") } }
         item(key = "facts") {
             FactPanel(
@@ -304,6 +319,19 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         item(key = "journal") { JournalPanel(open, appliance.ways.mapTo(HashSet()) { it.place }) }
         if (gadget.way == Way.INFRARED) item(key = "blind") { Text("Infrared goes one way only: the device never answers, so the app cannot know whether it has listened. ${if (sender == null) "Point the phone's upper edge at it." else "Nothing may stand between it and $sender."}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
+    val now = touched
+    if (now != null && own != null) ButtonSheet(now, own.remote, { code -> control.run { (control.line as? IrLine)?.check(code) } }, { name ->
+        touched = null
+        open(Tool.LEARN, "edit $id ${own.id}" + Key.named(name)?.let { "#${it.plain}" }.orEmpty())
+    }, { changed ->
+        touched = null
+        model.change {
+            withContext(Dispatchers.IO) { model.hub.book.remote(own.id)?.let { model.hub.book.setRemote(it.copy(remote = changed)) } }
+            edition++
+            // Reads the codes anew.
+            control.retry()
+        }
+    }) { touched = null }
     if (isRenaming) RenameDialog(appliance.name.ifEmpty { appliance.title }, { isRenaming = false }) { name -> model.change { if (mine == null) model.hub.book.save(appliance.copy(name = name)) else model.hub.book.update(id) { it.copy(name = name) } } }
     if (isRemoving) AlertDialog(
         onDismissRequest = { isRemoving = false }, title = { Text("Remove ${appliance.title}?") }, text = { Text("The app forgets this device and what was agreed with it. Nothing changes on the device itself.") },
@@ -332,7 +360,7 @@ private fun Head(appliance: Appliance, gadget: Gadget, state: ControlState, remo
                 Label(gadget.way.label, gadget.way.tint, icon = gadget.way.icon)
                 gadget.way.path.let { (name, tint) -> if (!gadget.way.label.startsWith(name)) Label(name, tint) }
                 // The frequency that the lamp flickers with.
-                remote?.let { own -> (if (own.scheme != null) listOf(38_000) else own.remote.buttons.map { it.code.carrier }.distinct().take(2)).forEach { Label(frequency(it), Tint.SLATE) } }
+                remote?.let { own -> (if (own.scheme != null) listOf(38_000) else own.remote.buttons.map { it.code.carrier }).map(::frequency).distinct().take(2).forEach { Label(it, Tint.SLATE) } }
             }
         }
         when (state) {
@@ -360,7 +388,7 @@ private fun StatusLine(gadget: Gadget, ways: List<Gadget>, state: ControlState, 
         Column(Modifier.weight(1f)) {
             if (trouble != null || hint.isNotEmpty()) Text(trouble ?: hint, style = MaterialTheme.typography.bodySmall, color = if (trouble != null) colors.error else colors.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
             else {
-                Text(if (state == ControlState.Connecting) "Connecting…" else doing.brief().ifEmpty { "Connected" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (state == ControlState.Connecting) "Connecting…" else doing.brief().ifEmpty { if (gadget.way != Way.INFRARED) "Connected" else if (gadget.details["hub"].isNullOrEmpty()) "Point the phone at it" else "The hub sends for it" }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(gadget.way.label, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -374,6 +402,16 @@ private fun StatusLine(gadget: Gadget, ways: List<Gadget>, state: ControlState, 
                 ) { Icon(one.way.icon, contentDescription = null, tint = if (isChosen) one.way.tint.onPicture else colors.onSurfaceVariant, modifier = Modifier.size(20.dp)) }
             }
         }
+    }
+}
+
+/** Says that a touch changes a button now, instead of sending it. */
+@Composable
+private fun EditLine(onDone: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(14.dp)).background(colors.primaryContainer).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Touch a button to change it", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = colors.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextButton(onClick = onDone) { Text("Done", color = colors.onPrimaryContainer) }
     }
 }
 
@@ -556,7 +594,7 @@ fun RenameDialog(before: String, onClose: () -> Unit, title: String = "Name", on
 
 /** What each button sends, for the curious and for other programs. */
 @Composable
-private fun CodePanel(remote: IrRemote) {
+private fun CodePanel(remote: IrRemote, onOpen: (Int) -> Unit) {
     val context = LocalContext.current
     var isOpen by rememberSaveable { mutableStateOf(false) }
     Panel(padding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {
@@ -569,11 +607,12 @@ private fun CodePanel(remote: IrRemote) {
         }
         AnimatedVisibility(isOpen) {
             Column {
-                for (button in remote.buttons) {
+                remote.buttons.forEachIndexed { index, button ->
                     Hairline()
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Change this button") { onOpen(index) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (button.key ?: Key.like(button.name))?.icon?.let { Icon(it, contentDescription = null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) } ?: Spacer(Modifier.size(22.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(button.label, style = MaterialTheme.typography.bodyMedium)
+                            Text(button.key?.label ?: button.label, style = MaterialTheme.typography.bodyMedium)
                             Text(button.code.summary, style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Label(frequency(button.code.carrier), Tint.SLATE)

@@ -20,8 +20,8 @@ class HubBeam(private val hub: BroadlinkLine) : Beam {
 }
 
 /** A remote control that somebody has chosen or taught. @param scheme for an air conditioner, whose remote has no fixed codes @param air what was sent to it last */
-data class SavedRemote(val id: String, val remote: IrRemote, val scheme: AcScheme? = null, val air: AcState = AcState()) {
-    fun toJson(): JSONObject = JSONObject().put("id", id).put("brand", remote.brand).put("model", remote.model).put("kind", remote.kind.name).put("scheme", scheme?.name.orEmpty()).put("air", air.write())
+data class SavedRemote(val id: String, val remote: IrRemote, val scheme: AcScheme? = null, val air: AcState = AcState(), /** Commands that somebody has sent already in the search for missing buttons. */ val tried: Set<Long> = emptySet()) {
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("brand", remote.brand).put("model", remote.model).put("kind", remote.kind.name).put("scheme", scheme?.name.orEmpty()).put("air", air.write()).put("tried", tried.joinToString(" "))
         .put("buttons", JSONArray(remote.buttons.map { "${it.name.replace('\t', ' ')}\t${it.code.write()}" }))
 
     /** @param hub the key of the hub that sends for it, or "" for the phone */
@@ -33,7 +33,7 @@ data class SavedRemote(val id: String, val remote: IrRemote, val scheme: AcSchem
             val buttons = (0..<lines.length()).mapNotNull { index -> lines.optString(index).let { line -> IrCode.parse(line.substringAfter('\t'))?.let { IrButton(line.substringBefore('\t'), it) } } }
             val kind = GadgetKind.entries.firstOrNull { it.name == json.optString("kind") } ?: GadgetKind.OTHER
             val scheme = AcScheme.entries.firstOrNull { it.name == json.optString("scheme") }
-            return SavedRemote(json.optString("id").ifEmpty { return null }, IrRemote(json.optString("brand"), json.optString("model"), kind, buttons), scheme, AcState.parse(json.optString("air")) ?: AcState())
+            return SavedRemote(json.optString("id").ifEmpty { return null }, IrRemote(json.optString("brand"), json.optString("model"), kind, buttons), scheme, AcState.parse(json.optString("air")) ?: AcState(), json.optString("tried").split(' ').mapNotNullTo(LinkedHashSet()) { it.toLongOrNull() })
         }
     }
 }
@@ -57,6 +57,12 @@ class IrLine(gadget: Gadget, private val remote: IrRemote, private val beam: Bea
         if (touch == Touch.UP) return
         turn++
         send(remote[key] ?: throw CannotDo())
+    }
+
+    /** Sends a code that no button has yet. */
+    fun check(code: IrCode) {
+        turn++
+        send(code)
     }
 
     override fun again(key: Key) = send(remote[key] ?: throw CannotDo(), isHeld = true)

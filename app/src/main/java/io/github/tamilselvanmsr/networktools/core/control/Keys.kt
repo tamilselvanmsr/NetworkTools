@@ -54,7 +54,7 @@ enum class Key(val label: String) {
     SPEED("Speed"), SPEED_UP("Faster"), SPEED_DOWN("Slower"), SWING("Swing"), TIMER("Timer"), MODE("Mode"), SLEEP("Sleep"), BOOST("Boost"), REVERSE("Reverse"), LIGHT("Light"), NATURAL("Natural wind"),
     BRIGHTER("Brighter"), DIMMER("Dimmer"), WARMER("Warmer"), COOLER("Cooler"), WHITE("White"), FLASH("Flash"), STROBE("Strobe"), FADE("Fade"), SMOOTH("Smooth"), NIGHT("Night light"),
     TEMPERATURE_UP("Warmer"), TEMPERATURE_DOWN("Cooler"), COOL("Cool"), HEAT("Heat"), DRY("Dry"), AUTO("Auto"), FAN_ONLY("Fan"),
-    BLUETOOTH("Bluetooth"), USB("USB"), AUX("AUX"), HDMI("HDMI"), OPTICAL("Optical"), BASS_UP("More bass"), BASS_DOWN("Less bass"), EQUALIZER("Sound mode"),
+    BLUETOOTH("Bluetooth"), USB("USB"), AUX("AUX"), HDMI("HDMI"), OPTICAL("Optical"), BASS_UP("More bass"), BASS_DOWN("Less bass"), EQUALIZER("Sound mode"), FREEZE("Freeze"),
     ;
 
     /** For files, in the way in which people write them there. [named] finds the button again. */
@@ -144,12 +144,22 @@ enum class Key(val label: String) {
             put(BASS_DOWN, "bass-", "bassdown", "bassdn", "subwooferdown", "woofer-", "subdown")
             put(EQUALIZER, "eq", "sound", "soundmode", "smode", "soundeffect", "sfx", "preset", "equalizer")
             put(YOUTUBE, "yt")
+            put(FREEZE, "still", "freezepicture")
+            // Also as this app writes them itself.
+            for (key in Key.entries) key.label.lowercase().filter { it.isLetterOrDigit() || it == '+' }.let { if (it.isNotEmpty() && it !in this) put(it, key) }
         }
 
         /** Which button a name means: "Vol_up", "VOL +" and "volume up" are all the same one. */
         fun named(name: String): Key? {
-            val plain = name.trim().lowercase()
+            // Some people put a small picture behind the name.
+            val plain = name.filter { it.code < 0x2000 }.trim().lowercase()
             return names[plain.filterNot { it == ' ' || it == '_' || it == '.' && plain.length > 1 }] ?: names[plain.filterNot { it == ' ' || it == '_' || it == '-' || it == '.' || it == '/' }.ifEmpty { return null }]
+        }
+
+        /** Which picture suits a button with a name of its own: "Picture mode D" is about the picture. */
+        fun like(name: String): Key? {
+            val words = name.replace('_', ' ').trim().split(' ')
+            return (words.size downTo 1).firstNotNullOfOrNull { named(words.take(it).joinToString(" ")) }?.takeIf { it.digit == null && it != POWER && it != POWER_ON && it != POWER_OFF && it != OK }
         }
     }
 }
@@ -178,12 +188,26 @@ data class IrRemote(val brand: String, val model: String, val kind: GadgetKind, 
     fun others(shown: Set<Key>): List<IrButton> = buttons.filter { button -> button.key.let { it == null || it !in shown || byKey[it] != button.code } }
     val title: String get() = listOf(brand, model).filter { it.isNotBlank() }.joinToString(" ")
 
+    /** Which button has this name, or one that means the same. */
+    fun find(name: String): Int = Key.named(name).let { key -> buttons.indexOfFirst { it.name.equals(name.trim(), ignoreCase = true) || key != null && it.key == key } }
+
+    /** Gives a button another meaning. Where another one has it already, the two change places, so that no code is lost. */
+    fun renamed(index: Int, name: String): IrRemote {
+        val before = buttons.getOrNull(index) ?: return this
+        val holder = find(name).takeIf { it != index } ?: -1
+        return copy(buttons = buttons.mapIndexed { place, button -> if (place == index) button.copy(name = name.trim()) else if (place == holder) button.copy(name = before.name) else button })
+    }
+
+    /** Adds a button, or gives the one with this name another code. */
+    fun with(name: String, code: IrCode): IrRemote = find(name).let { at -> copy(buttons = if (at < 0) buttons + IrButton(name.trim(), code) else buttons.mapIndexed { place, button -> if (place == at) button.copy(code = code) else button }) }
+    fun without(index: Int): IrRemote = copy(buttons = buttons.filterIndexed { place, _ -> place != index })
+
     /**
      * The commands of the same device that no button here has, those next to known ones first, since makers number related buttons in a row. The
      * real remote may have some of them, such as the buttons for apps. Empty where the codes tell too little.
      */
     fun free(): List<KnownIr> {
-        val (group, own) = buttons.mapNotNull { it.code as? KnownIr }.groupBy { it.protocol to it.address }.maxByOrNull { it.value.size } ?: return emptyList()
+        val (group, own) = buttons.mapNotNull { button -> button.code.let { if (it is RawIr) it.known() else it } as? KnownIr }.groupBy { it.protocol to it.address }.maxByOrNull { it.value.size } ?: return emptyList()
         // A few buttons of a mixed remote tell too little about where they belong.
         if (own.size < 5 && own.size < buttons.size) return emptyList()
         val (protocol, address) = group
@@ -229,14 +253,14 @@ object IrFile {
     /** A code in one of the usual ways to write it: Pronto's groups of digits, the hubs' letters, or a scheme with its two numbers. */
     fun code(text: String): IrCode? {
         val plain = text.trim()
-        if (Pronto.looksLike(plain)) return Pronto.parse(plain)
+        if (Pronto.looksLike(plain)) return Pronto.parse(plain)?.let { it.known() ?: it }
         if (plain.length >= 24 && plain.all { it.isLetterOrDigit() || it in "+/=" }) runCatching { java.util.Base64.getDecoder().decode(plain) }.getOrNull()?.takeIf { it.size > 8 && (it[0].toInt() == 0x26 || it[0] == 0xB2.toByte() || it[0] == 0xD7.toByte()) }?.let { return runCatching { BroadlinkLine.code(it) }.getOrNull() }
         return IrCode.parse(plain)
     }
 
     private fun code(fields: Map<String, String>): IrCode? = runCatching {
         when (fields["type"]) {
-            "raw" -> RawIr(fields["frequency"]?.toIntOrNull() ?: 38_000, fields.getValue("data").trim().split(Regex("\\s+")).map { it.toInt() }).takeIf { it.isSane }
+            "raw" -> RawIr(fields["frequency"]?.toIntOrNull() ?: 38_000, fields.getValue("data").trim().split(Regex("\\s+")).map { it.toInt() }).takeIf { it.isSane }?.let { it.known() ?: it }
             "radio" -> RadioCode(fields.getValue("frequency").toInt(), fields.getValue("data"))
             "parsed" -> KnownIr(IrProtocol.named(fields.getValue("protocol")) ?: return null, number(fields.getValue("address")), number(fields.getValue("command")))
             else -> null

@@ -159,12 +159,12 @@ fun keyColors(isPressed: Boolean, tint: Color? = null): Pair<Color, Color> {
 /** A button of a remote control: a picture or a word on a disc. */
 @Composable
 fun RemoteKey(
-    label: String, onDown: () -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, text: String = "", tint: Color? = null, enabled: Boolean = true, size: Dp = 60.dp, shape: Shape = CircleShape, caption: Boolean = false, buzz: Buzz = Buzz.KEY,
+    label: String, onDown: () -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, text: String = "", tint: Color? = null, enabled: Boolean = true, size: Dp = 60.dp, shape: Shape = CircleShape, caption: Boolean = false, buzz: Buzz = Buzz.KEY, /** Has no code yet, but can be touched. */ isFaint: Boolean = false,
 ) {
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (isPressed) 0.92f else 1f, label = "scale")
     val (back, front) = keyColors(isPressed, tint)
-    Column(modifier.alpha(if (enabled) 1f else 0.38f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    Column(modifier.alpha(if (enabled && !isFaint) 1f else 0.38f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Box(Modifier.scale(scale).then(if (shape == CircleShape) Modifier.size(size) else Modifier.fillMaxWidth().height(size)).clip(shape).background(back).holdable(label, enabled, { isPressed = it }, buzz, onDown, onUp), contentAlignment = Alignment.Center) {
             if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(size * 0.42f))
             else Text(text.ifEmpty { label }, Modifier.padding(horizontal = 6.dp), style = if (text.length in 1..2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -173,12 +173,27 @@ fun RemoteKey(
     }
 }
 
+/** A button with its picture and its name on one tile, for those that few people know by the picture alone. */
+@Composable
+fun LabelKey(label: String, onDown: () -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, tint: Color? = null) {
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (isPressed) 0.94f else 1f, label = "scale")
+    val (back, front) = keyColors(isPressed, tint)
+    Column(
+        modifier.scale(scale).height(68.dp).clip(RoundedCornerShape(16.dp)).background(back).holdable(label, true, { isPressed = it }, onDown = onDown, onUp = onUp).padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(22.dp))
+        Text(label, style = if (icon != null) MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp) else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** The four directions of a ring. */
 enum class Way4(val label: String) { UP("Up"), RIGHT("Right"), DOWN("Down"), LEFT("Left") }
 
 /** The ring with an OK in its middle that nearly every remote control has. It is one surface, so that a thumb finds its way without a look. */
 @Composable
-fun DirectionRing(onDown: (Way4?) -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun DirectionRing(onDown: (Way4?) -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, /** Those without a code. Null stands for the OK. */ faint: Set<Way4?> = emptySet()) {
     val view = LocalView.current
     var isPressed by remember { mutableStateOf(false) }
     var part by remember { mutableStateOf<Way4?>(null) }
@@ -237,7 +252,7 @@ fun DirectionRing(onDown: (Way4?) -> Unit, onUp: () -> Unit, modifier: Modifier 
                     up()
                     true
                 }
-            }, contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = if (isPressed && part == way) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(34.dp)) }
+            }, contentAlignment = Alignment.Center) { Icon(icon, contentDescription = null, tint = if (isPressed && part == way) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface.copy(alpha = if (way in faint) 0.3f else 1f), modifier = Modifier.size(34.dp)) }
         }
         Text(
             "OK", Modifier.semantics {
@@ -248,7 +263,7 @@ fun DirectionRing(onDown: (Way4?) -> Unit, onUp: () -> Unit, modifier: Modifier 
                     true
                 }
             },
-            style = MaterialTheme.typography.titleLarge, color = if (isPressed && part == null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleLarge, color = if (isPressed && part == null) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface.copy(alpha = if (null in faint) 0.3f else 1f),
         )
     }
 }
@@ -257,7 +272,7 @@ private const val INNER = 0.42f
 
 /** Two buttons on one long key, for more and less of something. */
 @Composable
-fun Rocker(label: String, more: ImageVector, less: ImageVector, moreLabel: String, lessLabel: String, onDown: (isMore: Boolean) -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, value: String = "", enabled: Boolean = true, /** The height comes from the [modifier], if it is to differ. */ width: Dp = 76.dp) {
+fun Rocker(label: String, more: ImageVector, less: ImageVector, moreLabel: String, lessLabel: String, onDown: (isMore: Boolean) -> Unit, onUp: () -> Unit, modifier: Modifier = Modifier, value: String = "", enabled: Boolean = true, /** The height comes from the [modifier], if it is to differ. */ width: Dp = 76.dp, isMoreFaint: Boolean = false, isLessFaint: Boolean = false) {
     val isUsual = width == 76.dp
     Column(modifier.width(width).clip(RoundedCornerShape(width / 2)).background(MaterialTheme.colorScheme.surfaceContainerHigh).alpha(if (enabled) 1f else 0.38f), horizontalAlignment = Alignment.CenterHorizontally) {
         @Composable
@@ -265,7 +280,7 @@ fun Rocker(label: String, more: ImageVector, less: ImageVector, moreLabel: Strin
             var isPressed by remember { mutableStateOf(false) }
             val (back, front) = keyColors(isPressed)
             Box(Modifier.fillMaxWidth().then(share).background(if (isPressed) back else Color.Transparent).holdable(if (isMore) moreLabel else lessLabel, enabled, { isPressed = it }, onDown = { onDown(isMore) }, onUp = onUp), contentAlignment = Alignment.Center) {
-                Icon(if (isMore) more else less, contentDescription = null, tint = front, modifier = Modifier.size(26.dp))
+                Icon(if (isMore) more else less, contentDescription = null, tint = front.copy(alpha = if (if (isMore) isMoreFaint else isLessFaint) 0.3f else 1f), modifier = Modifier.size(26.dp))
             }
         }
         val share = if (isUsual) Modifier.height(62.dp) else Modifier.weight(1f)
