@@ -103,7 +103,23 @@ private val Face.icon: ImageVector
     }
 
 /** Whether a device is best served with arrows or a pointer: a TV, a box, a projector, or a computer that takes the phone for a keyboard. */
-val Pad.hasScreen: Boolean get() = skills.climate == null && kind != GadgetKind.FAN && skills.speeds == 0 && (Key.UP in this && Key.OK in this || skills.pointer)
+val Pad.hasScreen: Boolean get() = skills.climate == null && kind != GadgetKind.FAN && skills.speeds == 0 && (Key.UP in this && Key.OK in this || skills.pointer || isPartial)
+
+/** Whether it is the infrared remote of something with a screen, which looks like one also while some of its buttons are still unknown. */
+private val Pad.isPartial: Boolean get() = control.gadget.way == Way.INFRARED && kind in listOf(GadgetKind.TV, GadgetKind.BOX, GadgetKind.PROJECTOR) && (skills.keys.size > 2 || edit?.isOn == true)
+
+/** Buttons that have a place on the page although they have no code yet. Whoever changes the buttons sees all that a remote control usually has. */
+private val Pad.expected: Set<Key>
+    get() = if (!isPartial) emptySet() else buildSet {
+        addAll(listOf(Key.UP, Key.DOWN, Key.LEFT, Key.RIGHT, Key.OK))
+        for (pair in listOf(listOf(Key.VOLUME_UP, Key.VOLUME_DOWN), listOf(Key.CHANNEL_UP, Key.CHANNEL_DOWN))) if (edit?.isOn == true || pair.any { it in this@expected }) addAll(pair)
+        if (edit?.isOn == true) addAll(listOf(Key.POWER, Key.BACK, Key.HOME, Key.MENU, Key.MUTE, Key.SOURCE) + Key.digits)
+    }
+
+/** What is drawn faintly. A key without a code leads to where it gets one. */
+private val Pad.missing: Set<Key> get() = expected - skills.keys
+private infix fun Pad.draws(key: Key) = key in this || key in expected
+private fun Pad.slots(vararg keys: Key): List<Key> = expected.let { more -> keys.filter { it in this || it in more } }
 
 /** Whether somebody writes on the TV. The page needs to know, since the keyboard takes half of the window. */
 class TvTyping {
@@ -126,9 +142,9 @@ fun TvPad(pad: Pad, modifier: Modifier = Modifier, typing: TvTyping = remember {
     val faces = buildList {
         // A receiver has menus as well, but people turn it up and down far more often.
         if (pad.kind.isSound && pad.skills.volume) add(Face.SOUND)
-        if (Key.UP in pad) add(Face.REMOTE)
+        if (pad draws Key.UP) add(Face.REMOTE)
         if (pad.skills.pointer) add(Face.TOUCH)
-        if (Key.D1 in pad) add(Face.NUMBERS)
+        if (pad draws Key.D1) add(Face.NUMBERS)
         if (apps.isNotEmpty() || far.skills.links) add(Face.APPS)
         if (others.isNotEmpty()) add(Face.INPUTS)
     }
@@ -221,20 +237,20 @@ private fun Stage(pad: Pad, face: Face, place: TvPlaces, talk: Talk) {
             Text("Tap to click, two fingers to scroll", Modifier.align(Alignment.BottomCenter).padding(14.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Row(Modifier.fillMaxWidth().widthIn(max = 440.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            val hasChannels = Key.CHANNEL_UP in pad
+            val hasChannels = pad draws Key.CHANNEL_UP
             Box(Modifier.width(place.rocker.dp), contentAlignment = Alignment.Center) {
-                if (Key.VOLUME_UP in pad) Rocker("Vol", Icons.Rounded.Add, Icons.Rounded.Remove, Key.VOLUME_UP.label, Key.VOLUME_DOWN.label, { pad.control.hold(if (it) Key.VOLUME_UP else Key.VOLUME_DOWN) }, pad.control::release, Modifier.height(side), width = place.rocker.dp, value = (pad.net ?: pad).doing.let { if (it.muted == true) "Muted" else it.volume?.toString().orEmpty() })
+                if (pad draws Key.VOLUME_UP) Rocker("Vol", Icons.Rounded.Add, Icons.Rounded.Remove, Key.VOLUME_UP.label, Key.VOLUME_DOWN.label, { pad.hold(if (it) Key.VOLUME_UP else Key.VOLUME_DOWN) }, pad.control::release, Modifier.height(side), width = place.rocker.dp, value = (pad.net ?: pad).doing.let { if (it.muted == true) "Muted" else it.volume?.toString().orEmpty() }, isMoreFaint = Key.VOLUME_UP in pad.missing, isLessFaint = Key.VOLUME_DOWN in pad.missing)
             }
             when (face) {
                 Face.SOUND -> Box(Modifier.size(side), contentAlignment = Alignment.Center) { VolumeDial(pad) }
                 Face.NUMBERS -> NumberPad(pad, side)
                 else -> {
                     val ways = mapOf(Way4.UP to Key.UP, Way4.RIGHT to Key.RIGHT, Way4.DOWN to Key.DOWN, Way4.LEFT to Key.LEFT)
-                    DirectionRing({ pad.control.hold(it?.let(ways::getValue) ?: Key.OK) }, pad.control::release, Modifier.size(side))
+                    DirectionRing({ pad.hold(it?.let(ways::getValue) ?: Key.OK) }, pad.control::release, Modifier.size(side), faint = (ways + (null to Key.OK)).filterValues { it in pad.missing }.keys)
                 }
             }
             Box(Modifier.width(place.rocker.dp), contentAlignment = Alignment.Center) {
-                if (hasChannels) Rocker("CH", Icons.Rounded.KeyboardArrowUp, Icons.Rounded.KeyboardArrowDown, Key.CHANNEL_UP.label, Key.CHANNEL_DOWN.label, { pad.control.hold(if (it) Key.CHANNEL_UP else Key.CHANNEL_DOWN) }, pad.control::release, Modifier.height(side), width = place.rocker.dp)
+                if (hasChannels) Rocker("CH", Icons.Rounded.KeyboardArrowUp, Icons.Rounded.KeyboardArrowDown, Key.CHANNEL_UP.label, Key.CHANNEL_DOWN.label, { pad.hold(if (it) Key.CHANNEL_UP else Key.CHANNEL_DOWN) }, pad.control::release, Modifier.height(side), width = place.rocker.dp, isMoreFaint = Key.CHANNEL_UP in pad.missing, isLessFaint = Key.CHANNEL_DOWN in pad.missing)
                 else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) { for (key in pad.besideArrows) PadKey(pad, key, size = place.second.dp) }
             }
         }
@@ -247,7 +263,7 @@ private fun NumberPad(pad: Pad, side: Dp) {
     val gap = 7.dp
     Column(Modifier.size(side), verticalArrangement = Arrangement.spacedBy(gap)) {
         for (row in listOf(listOf(Key.D1, Key.D2, Key.D3), listOf(Key.D4, Key.D5, Key.D6), listOf(Key.D7, Key.D8, Key.D9), listOf(if (Key.DASH in pad) Key.DASH else Key.LAST, Key.D0, Key.OK))) Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-            for (key in row) if (key in pad) RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, Modifier.weight(1f), if (key == Key.LAST) key.icon else null, key.label, size = (side - gap * 3) / 4, shape = RoundedCornerShape(16.dp))
+            for (key in row) if (pad draws key) RemoteKey(key.label, { pad.hold(key) }, pad.control::release, Modifier.weight(1f), if (key == Key.LAST) key.icon else null, key.label, size = (side - gap * 3) / 4, shape = RoundedCornerShape(16.dp), isFaint = key in pad.missing)
             else Spacer(Modifier.weight(1f))
         }
     }
@@ -356,15 +372,15 @@ fun TvExtras(pad: Pad) {
     val shown = buildSet {
         addAll(pad.powerKeys + pad.secondRow + pad.playerKeys + shortcuts + colors)
         addAll(listOf(Key.UP, Key.DOWN, Key.LEFT, Key.RIGHT, Key.OK, Key.ASSISTANT, Key.VOLUME_UP, Key.VOLUME_DOWN))
-        addAll(if (Key.CHANNEL_UP in pad) listOf(Key.CHANNEL_UP, Key.CHANNEL_DOWN) else pad.besideArrows)
-        if (Key.D1 in pad) addAll(Key.digits + if (Key.DASH in pad) Key.DASH else Key.LAST)
+        addAll(if (pad draws Key.CHANNEL_UP) listOf(Key.CHANNEL_UP, Key.CHANNEL_DOWN) else pad.besideArrows)
+        if (pad draws Key.D1) addAll(Key.digits + if (Key.DASH in pad) Key.DASH else Key.LAST)
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         NowPlaying(pad)
         if (shortcuts.isNotEmpty() || colors.isNotEmpty()) Panel {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (row in listOf(shortcuts, colors).filter { it.isNotEmpty() }) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (key in row) RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, Modifier.weight(1f), text = if (key in colors) "●" else key.label, tint = key.color, size = 44.dp, shape = RoundedCornerShape(14.dp))
+                    for (key in row) RemoteKey(key.label, { pad.hold(key) }, pad.control::release, Modifier.weight(1f), text = if (key in colors) "●" else key.label, tint = key.color, size = 44.dp, shape = RoundedCornerShape(14.dp))
                 }
             }
         }
@@ -372,7 +388,7 @@ fun TvExtras(pad: Pad) {
     }
 }
 
-private val Pad.powerKeys: List<Key> get() = if (Key.POWER in this) listOf(Key.POWER) else of(Key.POWER_ON, Key.POWER_OFF)
+private val Pad.powerKeys: List<Key> get() = if (Key.POWER in this) listOf(Key.POWER) else of(Key.POWER_ON, Key.POWER_OFF).ifEmpty { slots(Key.POWER) }
 private val Pad.playerKeys: List<Key> get() = of(Key.PREVIOUS, Key.REWIND, Key.PLAY, Key.PAUSE, Key.PLAY_PAUSE, Key.FORWARD, Key.NEXT)
 
 /** Beside the arrows where a device has no channels. */
@@ -381,9 +397,9 @@ private val Pad.besideArrows: List<Key> get() = of(Key.GUIDE, Key.INFO, Key.LAST
 /** Home stands in the middle, and what is needed less at the edges. */
 private val Pad.secondRow: List<Key>
     get() {
-        val middle = of(Key.BACK, Key.HOME, Key.MENU)
+        val middle = slots(Key.BACK, Key.HOME, Key.MENU)
         // A box has no inputs to choose from, while a TV does.
-        val more = (if (control.gadget.way == Way.ANDROID_TV) of(Key.MUTE, Key.SETTINGS, Key.SOURCE) else of(Key.MUTE, Key.SOURCE, Key.SETTINGS)) + of(Key.EXIT, Key.INFO, Key.SEARCH)
+        val more = (if (control.gadget.way == Way.ANDROID_TV) of(Key.MUTE, Key.SETTINGS, Key.SOURCE) else slots(Key.MUTE, Key.SOURCE, Key.SETTINGS)) + of(Key.EXIT, Key.INFO, Key.SEARCH)
         val edges = more.take(5 - middle.size)
         val left = (edges.size + 1) / 2
         return edges.take(left) + middle + edges.drop(left)

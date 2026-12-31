@@ -72,6 +72,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -103,6 +104,7 @@ import io.github.tamilselvanmsr.networktools.ui.components.ArcDial
 import io.github.tamilselvanmsr.networktools.ui.components.BroadSlider
 import io.github.tamilselvanmsr.networktools.ui.components.ColorWheel
 import io.github.tamilselvanmsr.networktools.ui.components.FanIcon
+import io.github.tamilselvanmsr.networktools.ui.components.LabelKey
 import io.github.tamilselvanmsr.networktools.ui.components.Meter
 import io.github.tamilselvanmsr.networktools.ui.components.Panel
 import io.github.tamilselvanmsr.networktools.ui.components.RemoteKey
@@ -122,12 +124,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
+ * Lets people change the buttons of an infrared remote.
+ *
+ * @param isOn whether a touch changes a button instead of sending it. One without a code is always there to be given one
+ * @param onButton gets the place in the remote of a button with a name of its own, or -1 for a new one
+ */
+class PadEdit(val isOn: Boolean, val onKey: (Key) -> Unit, val onButton: (Int) -> Unit)
+
+/**
  * What a page of buttons works with.
  *
  * @param net the same device over the network, for what infrared cannot do: speech, apps and writing. Null when there is no such way
  */
-class Pad(val control: Control, val kind: GadgetKind, val skills: Skills, val doing: Doing, val isReady: Boolean, val net: Pad? = null) {
+class Pad(val control: Control, val kind: GadgetKind, val skills: Skills, val doing: Doing, val isReady: Boolean, val net: Pad? = null, val edit: PadEdit? = null) {
     operator fun contains(key: Key) = key in skills.keys
+
+    fun hold(key: Key) {
+        val isMissing = control.gadget.way == Way.INFRARED && key !in this
+        if (edit != null && (edit.isOn || isMissing)) edit.onKey(key) else if (!isMissing) control.hold(key)
+    }
+
+    fun choose(choice: Choice) = if (edit?.isOn == true) edit.onButton(choice.id.toIntOrNull() ?: -1) else control.run { it.choose(choice) }
 
     /** Keys that a part of the page has taken. The others are listed at its end. */
     fun of(vararg keys: Key): List<Key> = keys.filter { it in skills.keys }
@@ -153,7 +170,7 @@ fun PadFor(pad: Pad) {
 
 @Composable
 internal fun PadKey(pad: Pad, key: Key, modifier: Modifier = Modifier, size: Dp = 60.dp, caption: Boolean = false, icon: ImageVector? = key.icon, text: String = "", tint: Color? = key.color) {
-    RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, modifier, icon, text, tint, size = size, caption = caption, buzz = if (key == Key.POWER || key == Key.POWER_ON || key == Key.POWER_OFF) Buzz.STRONG else Buzz.KEY)
+    RemoteKey(key.label, { pad.hold(key) }, pad.control::release, modifier, icon, text, tint, size = size, caption = caption, isFaint = pad.control.gadget.way == Way.INFRARED && key !in pad, buzz = if (key == Key.POWER || key == Key.POWER_ON || key == Key.POWER_OFF) Buzz.STRONG else Buzz.KEY)
 }
 
 @Composable
@@ -162,21 +179,24 @@ private fun KeyRow(pad: Pad, keys: List<Key>, size: Dp = 56.dp, caption: Boolean
     Row(Modifier.fillMaxWidth()) { for (key in keys) PadKey(pad, key, Modifier.weight(1f), size, caption) }
 }
 
-/** Buttons that have no place of their own, by their names. */
+/** Buttons that have no place of their own, with a picture where there is one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MoreKeys(pad: Pad, shown: Set<Key>) {
     // What a collection calls "On" and "Off" goes by one button here.
     val rest = pad.skills.keys.filter { it !in shown }
     val named = pad.skills.choices.filter { it.group == IrLine.BUTTONS }
-    if (rest.isEmpty() && named.isEmpty()) return
+    val canAdd = pad.edit?.isOn == true
+    if (rest.isEmpty() && named.isEmpty() && !canAdd) return
+    val columns = if (LocalDensity.current.fontScale > 1.15f) 3 else 4
     Panel {
         Text("More buttons", Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
-            for (key in rest) RemoteKey(key.label, { pad.control.hold(key) }, pad.control::release, Modifier.weight(1f), text = key.label, tint = key.color, size = 48.dp, shape = RoundedCornerShape(14.dp))
-            for (choice in named) RemoteKey(choice.title, { pad.control.run { it.choose(choice) } }, {}, Modifier.weight(1f), text = choice.title, tint = colorNamed(choice.title), size = 48.dp, shape = RoundedCornerShape(14.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = columns) {
+            for (key in rest) LabelKey(key.label, { pad.hold(key) }, pad.control::release, Modifier.weight(1f), key.icon, key.color)
+            for (choice in named) LabelKey(choice.title, { pad.choose(choice) }, {}, Modifier.weight(1f), Key.like(choice.title)?.icon, colorNamed(choice.title))
+            if (canAdd) LabelKey("Add a button", { pad.edit?.onButton(-1) }, {}, Modifier.weight(1f), Icons.Rounded.Add)
             // Keeps the last row's buttons as wide as the others.
-            repeat((3 - (rest.size + named.size) % 3) % 3) { Spacer(Modifier.weight(1f)) }
+            repeat((columns - (rest.size + named.size + if (canAdd) 1 else 0) % columns) % columns) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -201,12 +221,12 @@ private fun Rockers(pad: Pad) {
     val hasChannels = Key.CHANNEL_UP in pad
     if (!hasVolume && !hasChannels) return
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        if (hasVolume) Rocker("Volume", Icons.Rounded.Add, Icons.Rounded.Remove, Key.VOLUME_UP.label, Key.VOLUME_DOWN.label, { pad.control.hold(if (it) Key.VOLUME_UP else Key.VOLUME_DOWN) }, pad.control::release, value = if (pad.doing.muted == true) "Muted" else pad.doing.volume?.toString().orEmpty())
+        if (hasVolume) Rocker("Volume", Icons.Rounded.Add, Icons.Rounded.Remove, Key.VOLUME_UP.label, Key.VOLUME_DOWN.label, { pad.hold(if (it) Key.VOLUME_UP else Key.VOLUME_DOWN) }, pad.control::release, value = if (pad.doing.muted == true) "Muted" else pad.doing.volume?.toString().orEmpty())
         val between = pad.of(Key.MUTE, Key.GUIDE, Key.LAST).take(2)
         if (between.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             for (key in between) PadKey(pad, key, size = 56.dp, tint = if (key == Key.MUTE && pad.doing.muted == true) MaterialTheme.colorScheme.error else null)
         }
-        if (hasChannels) Rocker("Channel", Icons.Rounded.KeyboardArrowUp, Icons.Rounded.KeyboardArrowDown, Key.CHANNEL_UP.label, Key.CHANNEL_DOWN.label, { pad.control.hold(if (it) Key.CHANNEL_UP else Key.CHANNEL_DOWN) }, pad.control::release)
+        if (hasChannels) Rocker("Channel", Icons.Rounded.KeyboardArrowUp, Icons.Rounded.KeyboardArrowDown, Key.CHANNEL_UP.label, Key.CHANNEL_DOWN.label, { pad.hold(if (it) Key.CHANNEL_UP else Key.CHANNEL_DOWN) }, pad.control::release)
     }
 }
 
@@ -233,7 +253,7 @@ internal fun MediaKeys(pad: Pad, /** of a button */ size: Dp = 60.dp, /** Whethe
         }
         if (!hasMore) return@Column
         if (isIdle) Text("Nothing is being cast right now. These buttons only control what was started with Cast.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        else if (hasStop && play.isNotEmpty()) RemoteKey(Key.STOP.label, { pad.control.hold(Key.STOP) }, pad.control::release, Modifier.width(120.dp), text = Key.STOP.label, size = 40.dp, shape = RoundedCornerShape(20.dp))
+        else if (hasStop && play.isNotEmpty()) RemoteKey(Key.STOP.label, { pad.hold(Key.STOP) }, pad.control::release, Modifier.width(120.dp), text = Key.STOP.label, size = 40.dp, shape = RoundedCornerShape(20.dp))
     }
 }
 
@@ -247,7 +267,7 @@ private fun PlayerKey(pad: Pad, key: Key, size: Dp, modifier: Modifier, isEnable
     val front = if (isPressed) colors.onPrimaryContainer else if (isMain) colors.onPrimary else colors.onSurface
     val label = if (key == Key.PLAY_PAUSE && pad.doing.playing != null) (if (pad.doing.playing == true) "Pause" else "Play") else key.label
     val icon = if (key == Key.PLAY_PAUSE && pad.doing.playing == true) Icons.Rounded.Pause else key.icon
-    Box(modifier.height(size).alpha(if (isEnabled) 1f else 0.38f).holdable(label, isEnabled, { isPressed = it }, onDown = { pad.control.hold(key) }, onUp = pad.control::release), contentAlignment = Alignment.Center) {
+    Box(modifier.height(size).alpha(if (isEnabled) 1f else 0.38f).holdable(label, isEnabled, { isPressed = it }, onDown = { pad.hold(key) }, onUp = pad.control::release), contentAlignment = Alignment.Center) {
         Box(Modifier.scale(scale).then(if (isMain) Modifier.size(size) else Modifier.fillMaxWidth().padding(horizontal = 2.dp).height(size - 8.dp)).clip(RoundedCornerShape(30.dp)).background(back), contentAlignment = Alignment.Center) {
             if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(if (isMain) size * 0.56f else size * 0.46f)) else Text(key.label, style = MaterialTheme.typography.labelLarge, color = front)
         }
@@ -396,7 +416,7 @@ private fun PowerDisc(pad: Pad, size: Dp = 132.dp, icon: ImageVector = Icons.Rou
     ) { Icon(icon, contentDescription = null, tint = if (tint != null && !isPressed) MaterialTheme.colorScheme.onPrimary else front, modifier = Modifier.size(size * 0.42f).rotate(spin)) }
 }
 
-private fun toggle(pad: Pad) = if (pad.skills.switches && pad.doing.on != null) (!pad.doing.on).let { on -> pad.control.run { it.power(on) } } else pad.control.press(if (Key.POWER in pad) Key.POWER else Key.POWER_ON)
+private fun toggle(pad: Pad) = if (pad.edit?.isOn == true) pad.hold(if (Key.POWER in pad) Key.POWER else Key.POWER_ON) else if (pad.skills.switches && pad.doing.on != null) (!pad.doing.on).let { on -> pad.control.run { it.power(on) } } else pad.control.press(if (Key.POWER in pad) Key.POWER else Key.POWER_ON)
 
 private val Doing.word: String get() = if (on == true) "On" else if (on == false) "Off" else ""
 

@@ -136,6 +136,15 @@ class LearnModel(application: Application) : ToolModel(application) {
     var remoteId by mutableStateOf("")
         private set
     private var before: IrRemote? = null
+
+    /** The button that the search is for, or null for whatever turns up. */
+    var wanted by mutableStateOf<Key?>(null)
+        private set
+
+    /** What has been sent already, now and earlier. It comes last the next time. */
+    var tried by mutableStateOf<Set<Long>>(emptySet())
+        private set
+    private var triedBefore: Set<Long> = emptySet()
     private var work: Job? = null
     private var line: BroadlinkLine? = null
 
@@ -152,7 +161,10 @@ class LearnModel(application: Application) : ToolModel(application) {
         if (argument.startsWith("via ")) recorder = argument.removePrefix("via ")
         val isEdit = argument.startsWith("edit ")
         owner = if (isEdit) argument.removePrefix("edit ").substringBeforeLast(' ') else ""
-        remoteId = if (isEdit) argument.substringAfterLast(' ') else ""
+        remoteId = if (isEdit) argument.substringAfterLast(' ').substringBefore('#') else ""
+        wanted = if (isEdit) Key.named(argument.substringAfterLast(' ').substringAfter('#', "")) else null
+        tried = emptySet()
+        triedBefore = tried
         viewModelScope.launch(Problems.handler) {
             hub.book.load()
             if (hubs().none { it.key == recorder }) recorder = hubs().firstOrNull()?.key.orEmpty()
@@ -161,6 +173,8 @@ class LearnModel(application: Application) : ToolModel(application) {
             before = saved.remote
             name = saved.remote.title
             kind = saved.remote.kind
+            tried = saved.tried
+            triedBefore = tried
             buttons.addAll(saved.remote.buttons)
             survey()
         }
@@ -207,8 +221,14 @@ class LearnModel(application: Application) : ToolModel(application) {
     /** Looks once more what is left to try. */
     fun survey() {
         halt()
-        free = IrRemote("", "", kind, buttons.toList()).free()
+        free = IrRemote("", "", kind, buttons.toList()).free().sortedBy { it.command in tried }
         at = -1
+    }
+
+    /** Begins with the most likely ones again, for when the device could not have reacted the last time. */
+    fun startOver() {
+        tried = emptySet()
+        survey()
     }
 
     /** Sends the next code that is still free. @param isSteady goes on by itself until somebody says stop */
@@ -219,6 +239,7 @@ class LearnModel(application: Application) : ToolModel(application) {
             do {
                 if (at >= free.lastIndex) break
                 at++
+                tried = tried + free[at].command
                 check(free[at])
                 if (isSteady) delay(1_800)
             } while (isSteady)
@@ -251,6 +272,11 @@ class LearnModel(application: Application) : ToolModel(application) {
 
     fun quit() {
         halt()
+        val (id, sent) = remoteId to tried
+        if (id.isNotEmpty() && sent != triedBefore) {
+            triedBefore = sent
+            viewModelScope.launch(Dispatchers.IO + Problems.handler) { hub.book.remote(id)?.let { hub.book.setRemote(it.copy(tried = sent)) } }
+        }
         work?.cancel()
         listening = null
         line?.let { old -> viewModelScope.launch(Dispatchers.IO + Problems.handler) { runCatching { old.close() } } }
@@ -313,7 +339,8 @@ class LearnModel(application: Application) : ToolModel(application) {
         viewModelScope.launch(Problems.handler) {
             try {
                 if (remoteId.isNotEmpty()) {
-                    withContext(Dispatchers.IO) { hub.book.remote(remoteId)?.let { hub.book.setRemote(it.copy(remote = remote)) } }
+                    withContext(Dispatchers.IO) { hub.book.remote(remoteId)?.let { hub.book.setRemote(it.copy(remote = remote, tried = tried)) } }
+                    triedBefore = tried
                     hub.book.update(owner) { whole -> whole.copy(ways = whole.ways.map { if (it.key == "ir:$remoteId") it.copy(maker = remote.brand, model = remote.model, kind = remote.kind, details = if (needsHub && recorder.isNotEmpty()) it.details + ("hub" to recorder) else it.details) else it }) }
                     hub.forgetLine("ir:$remoteId")
                     quit()
@@ -335,7 +362,7 @@ class LearnModel(application: Application) : ToolModel(application) {
 }
 
 /** The buttons that most remote controls of a kind have. */
-private fun usual(kind: GadgetKind): List<Key> = when (kind) {
+internal fun usual(kind: GadgetKind): List<Key> = when (kind) {
     GadgetKind.FAN, GadgetKind.CLIMATE -> listOf(Key.POWER, Key.SPEED_UP, Key.SPEED_DOWN, Key.SPEED, Key.SWING, Key.TIMER, Key.MODE, Key.BOOST, Key.NATURAL, Key.NIGHT, Key.LIGHT, Key.REVERSE, Key.D1, Key.D2, Key.D3, Key.D4, Key.D5, Key.D6)
     GadgetKind.LIGHT -> listOf(Key.POWER_ON, Key.POWER_OFF, Key.BRIGHTER, Key.DIMMER, Key.WARMER, Key.COOLER, Key.RED, Key.GREEN, Key.BLUE, Key.YELLOW, Key.WHITE, Key.NIGHT, Key.MODE, Key.TIMER)
     GadgetKind.SPEAKER, GadgetKind.HEADSET -> listOf(Key.POWER, Key.VOLUME_UP, Key.VOLUME_DOWN, Key.MUTE, Key.PLAY_PAUSE, Key.NEXT, Key.PREVIOUS, Key.SOURCE, Key.BLUETOOTH, Key.HDMI, Key.OPTICAL, Key.AUX, Key.BASS_UP, Key.BASS_DOWN, Key.EQUALIZER)
@@ -421,6 +448,19 @@ fun LearnScreen(entry: Entry, onBack: () -> Unit, swap: Open, model: LearnModel 
 /** The buttons that a remote may have besides those that people have published, such as for speech or an app. */
 private val rare = listOf(Key.HOME, Key.ASSISTANT, Key.APPS, Key.NETFLIX, Key.YOUTUBE, Key.PRIME, Key.DISNEY, Key.SETTINGS, Key.SEARCH, Key.GUIDE, Key.INFO, Key.SOURCE, Key.MENU, Key.LIVE_TV, Key.AUDIO, Key.SUBTITLE, Key.MUTE, Key.LAST, Key.ASPECT, Key.SLEEP)
 
+/** What a button is most likely for, those that nearly every remote has first. */
+internal fun likely(kind: GadgetKind): List<Key> = (usual(kind) + when (kind) {
+    GadgetKind.TV, GadgetKind.BOX, GadgetKind.PROJECTOR, GadgetKind.PLAYER -> rare + listOf(Key.PLAY_PAUSE, Key.STOP, Key.PREVIOUS, Key.NEXT, Key.REWIND, Key.FORWARD, Key.RECORD, Key.EXIT, Key.PICTURE, Key.EQUALIZER, Key.FREEZE, Key.TIMER, Key.TELETEXT, Key.RED, Key.GREEN, Key.YELLOW, Key.BLUE, Key.DASH, Key.USB, Key.HDMI, Key.EJECT, Key.POWER_ON, Key.POWER_OFF)
+    else -> Key.entries
+}).distinctBy { it.label }
+
+/** What has to be on the screen, so that a button can do anything at all. */
+private fun advice(wanted: Collection<Key>): String = when {
+    wanted.any { it in listOf(Key.UP, Key.DOWN, Key.LEFT, Key.RIGHT, Key.OK, Key.BACK) } -> "Arrows, OK and Back do nothing until a menu is on the screen. Open one first, and again whenever it has closed by itself."
+    wanted.any { it.digit != null || it == Key.CHANNEL_UP || it == Key.CHANNEL_DOWN } -> "Numbers and channels only work while the TV is on its own antenna or cable input."
+    else -> ""
+}
+
 /** Tries the codes that are still free. The device tells by what it does which button each of them is. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -434,9 +474,22 @@ private fun FreeCodes(model: LearnModel) {
     }
     Panel {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (isFound) "Which one was it?" else "Find missing buttons", style = MaterialTheme.typography.titleMedium)
+            Text(if (isFound) "Which one was it?" else model.wanted?.let { "Find “${it.label}”" } ?: "Find missing buttons", style = MaterialTheme.typography.titleMedium)
             if (!isFound) {
                 Text("The real remote may have buttons whose codes nobody has published. The app sends the ${model.free.size} codes that are still free, one by one. Watch the device, and say when something happens. A code may also open a menu or change a setting, so stop when that is not what you want.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val before = model.free.count { it.command in model.tried }
+                if (model.at < 0 && before > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$before of them were sent before and come last.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = model::startOver) { Text("Start over") }
+                }
+                val setting = advice(model.wanted?.let(::listOf) ?: usual(model.kind).filter { key -> model.buttons.none { it.key == key } })
+                if (setting.isNotEmpty()) {
+                    val menu = model.buttons.firstOrNull { it.key == Key.MENU } ?: model.buttons.firstOrNull { it.key == Key.SOURCE }
+                    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.primaryContainer).padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(setting, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        if (menu != null && setting.startsWith("Arrows")) TextButton(onClick = { model.check(menu.code) }) { Text("Open", color = MaterialTheme.colorScheme.onPrimaryContainer) }
+                    }
+                }
                 if (model.at >= 0) {
                     LinearProgressIndicator(progress = { (model.at + 1f) / model.free.size }, Modifier.fillMaxWidth())
                     Text("${model.at + 1} of ${model.free.size} · ${model.free[model.at].summary}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -463,7 +516,8 @@ private fun FreeCodes(model: LearnModel) {
                 }
                 Text("What did it do?", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (key in rare) if (model.buttons.none { it.key == key }) AssistChip(onClick = { name(key.plain) }, label = { Text(key.label) })
+                    val open = (listOfNotNull(model.wanted) + likely(model.kind)).distinct().filter { key -> model.buttons.none { it.key == key } }
+                    for (key in open) AssistChip(onClick = { name(key.plain) }, label = { Text(key.label) }, leadingIcon = key.icon?.let { picture -> ({ Icon(picture, contentDescription = null, Modifier.size(18.dp)) }) })
                     AssistChip(onClick = { isNaming = true }, label = { Text("Something else…") })
                 }
                 TextButton(onClick = { isFound = false }) { Text("It was nothing, go on") }
@@ -478,6 +532,7 @@ private fun LazyListScope.learned(model: LearnModel) {
     itemsIndexed(model.buttons, key = { index, button -> "button-$index-${button.name}" }) { index, button ->
         ListRow(index == 0, index == model.buttons.lastIndex) {
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                (button.key ?: Key.like(button.name))?.icon?.let { Icon(it, contentDescription = null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) } ?: Spacer(Modifier.size(22.dp))
                 Column(Modifier.weight(1f)) {
                     Text(button.key?.label ?: button.label, style = MaterialTheme.typography.titleSmall)
                     Text(button.code.summary, style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppTheme.mono.fontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -491,7 +546,7 @@ private fun LazyListScope.learned(model: LearnModel) {
 }
 
 @Composable
-private fun KeyTile(key: Key, isKnown: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun KeyTile(key: Key, isKnown: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Box(modifier.heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium).background(if (isKnown) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(6.dp)) {
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val picture = key.icon

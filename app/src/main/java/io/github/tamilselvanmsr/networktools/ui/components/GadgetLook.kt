@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoMode
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SettingsInputHdmi
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Shop
 import androidx.compose.material.icons.rounded.SkipNext
@@ -84,6 +86,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Watch
@@ -357,6 +360,10 @@ val Key.icon: ImageVector?
         Key.DRY -> Icons.Rounded.WaterDrop
         Key.BLUETOOTH -> Icons.Rounded.Bluetooth
         Key.EQUALIZER -> Icons.Rounded.Equalizer
+        Key.FREEZE -> Icons.Rounded.AcUnit
+        Key.TELETEXT -> Icons.Rounded.Article
+        Key.USB -> Icons.Rounded.Usb
+        Key.HDMI -> Icons.Rounded.SettingsInputHdmi
         else -> null
     }
 

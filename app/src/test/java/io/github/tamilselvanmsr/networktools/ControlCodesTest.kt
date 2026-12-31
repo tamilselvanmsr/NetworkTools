@@ -208,6 +208,47 @@ class ControlCodesTest {
     }
 
     @Test
+    fun `buttons change their meaning without losing a code`() {
+        val remote = IrRemote("", "My TV", GadgetKind.TV, listOf(IrButton("Left", IrCode.parse("NEC 2 4")!!), IrButton("Right", IrCode.parse("NEC 2 f")!!), IrButton("Button 3", IrCode.parse("NEC 2 40")!!)))
+        val swapped = remote.renamed(0, "Right")
+        assertEquals("two that were mixed up change places", listOf("Right", "Left", "Button 3"), swapped.buttons.map { it.name })
+        assertEquals(remote.buttons.map { it.code }, swapped.buttons.map { it.code })
+        assertEquals(setOf(Key.LEFT, Key.RIGHT, Key.DOWN), remote.renamed(2, "Down").keys)
+        assertEquals("another way to write the same name", listOf("cursor_right", "Left", "Button 3"), remote.renamed(0, "cursor_right").buttons.map { it.name })
+        assertEquals("the same button stays where it is", "arrow_left", remote.renamed(0, "arrow_left").buttons[0].name)
+        assertEquals(remote, remote.renamed(7, "Up"))
+        assertEquals("a new button", 4, remote.with("Up", IrCode.parse("NEC 2 41")!!).buttons.size)
+        val other = remote.with("dpad left", IrCode.parse("NEC 2 41")!!)
+        assertEquals(3, other.buttons.size)
+        assertEquals(IrCode.parse("NEC 2 41"), other[Key.LEFT])
+        assertEquals(listOf("Left", "Button 3"), remote.without(1).buttons.map { it.name })
+    }
+
+    @Test
+    fun `names with pictures and words of their own find their icon`() {
+        assertEquals(Key.SLEEP, Key.named("Sleep \uD83D\uDCA4"))
+        assertEquals(Key.FREEZE, Key.named("Freeze"))
+        assertNull(Key.named("\uD83D\uDCA4"))
+        assertNull(Key.named("Picture Mode D"))
+        assertEquals(Key.PICTURE, Key.like("Picture Mode D"))
+        assertNull("nothing may look like the power button that is none", Key.like("Power saver"))
+        assertNull(Key.like("Curtain"))
+        for (key in Key.entries) if (key.plain != "Dash") assertEquals(key, Key.named(key.plain))
+    }
+
+    @Test
+    fun `a pasted recording becomes the two numbers behind it`() {
+        val code = IrCode.parse("NEC 2 40")!!
+        assertEquals(code, IrFile.code(Pronto.write(code)))
+        assertEquals(code, RawIr(38_029, code.press().times).known())
+        val two = code.press().times + IrCode.parse("NEC 2 41")!!.press().times
+        assertNull("two commands in one recording stay as they are", RawIr(38_000, two).known())
+        assertNull(RawIr(38_000, List(20) { 300 + it * 40 }).known())
+        val saved = SavedRemote("ab", IrRemote("", "TV", GadgetKind.TV, listOf(IrButton("Power", code))), tried = setOf(6L, 9L))
+        assertEquals(saved, SavedRemote.fromJson(saved.toJson()))
+    }
+
+    @Test
     fun `speaks to the boxes of Airtel and Tata Play`() {
         val library = File("src/main/assets/remotes.dat").inputStream().use(IrLibrary::load)
         // Recorded from a real remote of Airtel: the digit 4 is 0x26002604. Two bits stand in each pause.
