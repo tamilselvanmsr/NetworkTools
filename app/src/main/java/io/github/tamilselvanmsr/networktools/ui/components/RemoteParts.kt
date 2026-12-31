@@ -180,11 +180,11 @@ fun LabelKey(label: String, onDown: () -> Unit, onUp: () -> Unit, modifier: Modi
     val scale by animateFloatAsState(if (isPressed) 0.94f else 1f, label = "scale")
     val (back, front) = keyColors(isPressed, tint)
     Column(
-        modifier.scale(scale).height(64.dp).clip(RoundedCornerShape(16.dp)).background(back).holdable(label, true, { isPressed = it }, onDown = onDown, onUp = onUp).padding(horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        modifier.scale(scale).height(68.dp).clip(RoundedCornerShape(16.dp)).background(back).holdable(label, true, { isPressed = it }, onDown = onDown, onUp = onUp).padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(24.dp))
-        Text(label, style = if (icon != null) MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp) else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = if (icon != null) 1 else 2, overflow = TextOverflow.Ellipsis)
+        if (icon != null) Icon(icon, contentDescription = null, tint = front, modifier = Modifier.size(22.dp))
+        Text(label, style = if (icon != null) MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp) else MaterialTheme.typography.labelLarge, color = front, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

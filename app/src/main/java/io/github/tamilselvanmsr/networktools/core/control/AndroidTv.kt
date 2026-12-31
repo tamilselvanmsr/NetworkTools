@@ -50,6 +50,9 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
     private var front = ""
     private val fronts = Object()
 
+    /** How often the TV has said what is in front. */
+    private var tellings = 0
+
     /** Counts the errors that the TV has sent back. */
     @Volatile
     private var errors = 0
@@ -173,6 +176,7 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
                     if (name.isNotEmpty()) {
                         synchronized(fronts) {
                             front = name
+                            tellings++
                             fronts.notifyAll()
                         }
                         // Somebody may have opened it with the TV's own remote. Then it is there after all, and its links get another chance.
@@ -459,9 +463,13 @@ class AndroidTvLine(gadget: Gadget, binder: NetBinder, private val remotePort: I
         Journal.step(gadget.address, gadget.way.label, "The TV has hung up, since it knows nobody for this link. The connection comes back by itself")
         for (pause in listOf(300L, 700L, 1_200L, 2_000L)) {
             Thread.sleep(pause)
+            val before = synchronized(fronts) { tellings }
             if (!runCatching { connect(identity) }.getOrDefault(false)) continue
             // It tells anew what is in front, which may have changed when it stumbled.
-            Thread.sleep(400)
+            synchronized(fronts) {
+                val end = System.nanoTime() + 1_200_000_000L
+                while (tellings == before && isAlive) fronts.wait(((end - System.nanoTime()) / 1_000_000).takeIf { it > 0 } ?: break)
+            }
             return
         }
         throw IOException("The TV has closed the connection")

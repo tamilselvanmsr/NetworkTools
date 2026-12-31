@@ -67,6 +67,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.tamilselvanmsr.networktools.core.Problems
@@ -552,7 +553,7 @@ internal fun KeyTile(key: Key, isKnown: Boolean, modifier: Modifier, onClick: ()
             val picture = key.icon
             if (picture != null) Icon(picture, contentDescription = null, Modifier.size(22.dp), tint = if (isKnown) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
             else if (key.digit != null) Text("${key.digit}", style = MaterialTheme.typography.titleLarge)
-            if (key.digit == null) Text(key.label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (key.digit == null) Text(key.label, style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (isKnown) Icon(Icons.Rounded.CheckCircle, contentDescription = "Recorded", Modifier.align(Alignment.TopEnd).size(16.dp), tint = MaterialTheme.colorScheme.primary)
     }
