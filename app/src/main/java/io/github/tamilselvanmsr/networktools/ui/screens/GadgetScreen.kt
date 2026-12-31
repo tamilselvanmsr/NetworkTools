@@ -320,7 +320,10 @@ fun GadgetScreen(id: String, onBack: () -> Unit, open: Open, model: ControlModel
         if (gadget.way == Way.INFRARED) item(key = "blind") { Text("Infrared goes one way only: the device never answers, so the app cannot know whether it has listened. ${if (sender == null) "Point the phone's upper edge at it." else "Nothing may stand between it and $sender."}", Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
     val now = touched
-    if (now != null && own != null) ButtonSheet(now, own.remote, { code -> control.run { (control.line as? IrLine)?.check(code) } }, { name -> open(Tool.LEARN, "edit $id ${own.id}" + Key.named(name)?.let { "#${it.plain}" }.orEmpty()) }, { changed ->
+    if (now != null && own != null) ButtonSheet(now, own.remote, { code -> control.run { (control.line as? IrLine)?.check(code) } }, { name ->
+        touched = null
+        open(Tool.LEARN, "edit $id ${own.id}" + Key.named(name)?.let { "#${it.plain}" }.orEmpty())
+    }, { changed ->
         touched = null
         model.change {
             withContext(Dispatchers.IO) { model.hub.book.remote(own.id)?.let { model.hub.book.setRemote(it.copy(remote = changed)) } }

@@ -548,7 +548,7 @@ private fun LazyListScope.learned(model: LearnModel) {
 
 @Composable
 internal fun KeyTile(key: Key, isKnown: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Box(modifier.heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium).background(if (isKnown) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(6.dp)) {
+    Box(modifier.heightIn(min = 72.dp).clip(MaterialTheme.shapes.medium).background(if (isKnown) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh).clickable(onClick = onClick).padding(6.dp)) {
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val picture = key.icon
             if (picture != null) Icon(picture, contentDescription = null, Modifier.size(22.dp), tint = if (isKnown) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface)
