@@ -370,7 +370,9 @@ fun TvExtras(pad: Pad) {
     val shortcuts = pad.of(Key.NETFLIX, Key.YOUTUBE, Key.PRIME, Key.DISNEY)
     val colors = pad.of(Key.RED, Key.GREEN, Key.YELLOW, Key.BLUE)
     val shown = buildSet {
-        addAll(pad.powerKeys + pad.secondRow + pad.playerKeys + shortcuts + colors)
+        // One button for both has taken the place of these two, whose codes may do something else.
+        val isApart = pad.control.gadget.way == Way.INFRARED && Key.PLAY_PAUSE in pad
+        addAll(pad.powerKeys + pad.secondRow + pad.playerKeys.filter { !isApart || it != Key.PLAY && it != Key.PAUSE } + shortcuts + colors)
         addAll(listOf(Key.UP, Key.DOWN, Key.LEFT, Key.RIGHT, Key.OK, Key.ASSISTANT, Key.VOLUME_UP, Key.VOLUME_DOWN))
         addAll(if (pad draws Key.CHANNEL_UP) listOf(Key.CHANNEL_UP, Key.CHANNEL_DOWN) else pad.besideArrows)
         if (pad draws Key.D1) addAll(Key.digits + if (Key.DASH in pad) Key.DASH else Key.LAST)
